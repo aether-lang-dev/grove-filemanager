@@ -101,6 +101,20 @@ one.
 
 ## Behaviour that works but not as well as it should
 
+### A split view takes two panes well and a third badly
+
+`splitview("h") { weight(1); pane_a; pane_b; pane_c }` gives the third
+pane zero width however wide it asks to be, and a widget made inside a
+plain function called from a builder block comes back unattached — a pane
+the split view never saw. The workaround the app uses is a split view
+inside a split view, and building every pane in the caller's own block.
+
+Repro: the third child of a horizontal split view reads back at `w: 0,
+h: 0` from `GET /widgets` while the second takes the whole width.
+
+Smallest API: nothing — this is a layout bug in the split view's pane
+distribution, and `examples/split_demo` should grow a three-pane case.
+
 ### A filling grid stops at the height of its first rows
 
 `datagrid(0, 0, 0, 0, 0)` is documented to fill the region it is given and

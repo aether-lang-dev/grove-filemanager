@@ -116,6 +116,8 @@ struct App {
     pane: ui.Widget        // the region the grid fills
     rename_bar: ui.Widget  // the in-place rename row, shown for one name
     rename_field: ui.Widget
+    preview: ui.Widget     // the pane that draws what is picked
+    show_preview: int      // 0 until someone asks for it
     rename_row: int        // the row being renamed, -1 for none
     rename_stage: int      // 0 the name, 1 the extension, 2 the whole name
     status: int            // a ui_state_s handle
@@ -168,6 +170,8 @@ app_new(path: string) -> *App {
     a.pane = ui.NO_WIDGET
     a.rename_bar = ui.NO_WIDGET
     a.rename_field = ui.NO_WIDGET
+    a.preview = ui.NO_WIDGET
+    a.show_preview = 0
     a.rename_row = -1
     a.rename_stage = 0
     a.status = 0

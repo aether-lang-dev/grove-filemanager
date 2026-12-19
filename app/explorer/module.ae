@@ -338,7 +338,11 @@ run_explorer(c: *Config) {
                 }
             }
 
-            // Sidebar | files. The divider opens at 220 and holds it.
+            // Sidebar | files, and inside the files a second split for
+            // the preview. A split view here takes two panes well and a
+            // third badly — the third comes back at zero width however
+            // wide it asks to be — so the preview gets a split of its own
+            // rather than a pane of the first.
             body = splitview("h") {
                 weight(1)
                 min_width(150)
@@ -358,50 +362,61 @@ run_explorer(c: *Config) {
                     drives_section(app)
                     spacer()
                 }
-                // The files: one grid, virtualised, filling whatever is
-                // left of the window.
-                pane = vstack(0) {
-                    g = views.details_grid(app)
-                    app.grid = g
-                }
-                // A filling grid is given the region's height, which is
-                // what the toolkit says to do with one (datagrid_fit_height
-                // in ui/module.ae). Left to its own on_layout the grid here
-                // stopped at the height of its first rows and did not follow
-                // the window; GAPS.md has the repro.
-                app.pane = pane
-                on_layout(pane) callback |w: int, h: int| {
-                    ui.datagrid_fit_height(app.grid, h)
-                }
-                // The rename row, above the grid and out of the way until
-                // F2 asks for it. Renaming in place is the one edit a file
-                // manager makes most, so it does not go through a dialog.
-                rbar = hstack(6) {
-                    height(34)
-                    bg_color(0.98, 0.96, 0.85, 1.0)
-                    text("Rename")
-                    rfield = textfield_bound("New name", rename_state) {
-                        onsubmit() callback |t: string| {
-                            session.rename_at(app, app.rename_row, t)
-                            ui.set_hidden(app.rename_bar, 1)
-                            app.rename_row = -1
+                inner = splitview("h") {
+                    weight(1)
+                    // The files pane: the rename row above the grid, and
+                    // the grid filling what is left. Both live inside the
+                    // pane — a split view takes its children as panes, so
+                    // a bar left outside would become a third pane of the
+                    // wrong width and hide the preview beside it.
+                    pane = vstack(0) {
+                        rbar = hstack(6) {
+                            height(34)
+                            bg_color(0.98, 0.96, 0.85, 1.0)
+                            text("Rename")
+                            rfield = textfield_bound("New name", rename_state) {
+                                onsubmit() callback |t: string| {
+                                    session.rename_at(app, app.rename_row, t)
+                                    ui.set_hidden(app.rename_bar, 1)
+                                    app.rename_row = -1
+                                }
+                                // F2 again moves the highlight: the name,
+                                // then the extension, then the whole name.
+                                onkey() callback |k: string| {
+                                    if string.equals(k, "F2") == 0 { return }
+                                    app.rename_stage = (app.rename_stage + 1) % 3
+                                    select_rename_part(app, app.rename_field)
+                                }
+                            }
+                            app.rename_field = rfield
+                            btn("Cancel") callback {
+                                ui.set_hidden(app.rename_bar, 1)
+                                app.rename_row = -1
+                            }
                         }
-                        // F2 again moves the highlight: the name, then the
-                        // extension, then the whole name.
-                        onkey() callback |k: string| {
-                            if string.equals(k, "F2") == 0 { return }
-                            app.rename_stage = (app.rename_stage + 1) % 3
-                            select_rename_part(app, app.rename_field)
-                        }
+                        ui.set_hidden(rbar, 1)
+                        app.rename_bar = rbar
+                        g = views.details_grid(app)
+                        app.grid = g
                     }
-                    app.rename_field = rfield
-                    btn("Cancel") callback {
-                        ui.set_hidden(app.rename_bar, 1)
-                        app.rename_row = -1
+                    app.pane = pane
+                    on_layout(pane) callback |w: int, h: int| {
+                        ui.datagrid_fit_height(app.grid, h)
                     }
+                    // The preview, out of the way until a key asks for it.
+                    // Built here rather than in a function of its own: a
+                    // widget made inside a plain function called from a
+                    // builder block comes back unattached, and a pane the
+                    // split view never saw is a pane at zero width.
+                    pv = vstack(4) {
+                        width(320)
+                        min_width(200)
+                        bg_color(0.97, 0.97, 0.98, 1.0)
+                    }
+                    app.preview = pv
+                    views.refresh_preview(app)
+                    ui.set_hidden(pv, 1)
                 }
-                ui.set_hidden(rbar, 1)
-                app.rename_bar = rbar
             }
             split_set_position(body, 220)
 
@@ -636,6 +651,7 @@ build_menu_bar(c: *Config, app: *session.App) {
 
     viewm = ui.menu("View")
     add_item(viewm, c, "view.toggle_hidden")
+    add_item(viewm, c, "view.toggle_preview")
     ui.menu_separator(viewm)
     add_item(viewm, c, "view.group_none")
     add_item(viewm, c, "view.group_kind")
@@ -737,6 +753,8 @@ declare_commands(c: *Config, app: *session.App) {
         ui.command("Delete permanently", "Cmd+Option+Backspace", || {
             session.delete_selected(app)
         }))
+    register(c, "view.toggle_preview", "Preview", "Cmd+Shift+P", "View",
+        ui.command("Preview", "Cmd+Shift+P", || { views.toggle_preview(app) }))
     register(c, "edit.rename", "Rename", "F2", "Edit",
         ui.command("Rename", "F2", || { begin_rename(app) }))
 

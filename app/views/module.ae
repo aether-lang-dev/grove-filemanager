@@ -12,11 +12,16 @@
 // each other. So the app keeps a flag per row and paints it through
 // cell_style, and the grid's rectangle is left to be the keyboard cursor.
 
-exports(details_grid, apply_selection_painting, selection_style, row_style)
+exports(details_grid, apply_selection_painting, selection_style, row_style,
+    preview_pane, refresh_preview, toggle_preview, looks_like_image, looks_like_text)
 
 import std.string
+import std.fs
 import std.map
 import ui
+// The in-block words, bare: a dotted `ui.width(320)` inside a block
+// compiles and sizes nothing.
+import ui (vstack, width, min_width, weight, bg_color, font_bold)
 import model
 import session
 
@@ -161,6 +166,7 @@ click_cell(app: *session.App, r: int, c: int) {
     } else {
         if extra == 1 {
             session.toggle_selected(app, r)
+            refresh_preview(app)
             return
         }
         session.clear_selection(app)
@@ -170,6 +176,7 @@ click_cell(app: *session.App, r: int, c: int) {
     }
     session.refresh(app)
     session.set_status(app, session.status_text(app))
+    refresh_preview(app)
 }
 
 // A header click sorts by that column; with Shift held it ADDS a key
@@ -186,4 +193,188 @@ header_clicked(app: *session.App, c: int) {
 
 apply_selection_painting(app: *session.App) {
     session.refresh(app)
+}
+
+// ── The preview pane ─────────────────────────────────────────────────
+//
+// What is under the cursor, drawn: a picture if it is one, the text of a
+// document with its lines numbered, and the first bytes of anything else
+// in hex. Beside it, an information strip: what the file is, how big, when
+// it changed, and what it is tagged.
+//
+// It is refilled rather than rebuilt: the pane is a box the app clears and
+// fills, so a selection change is a clear and a few widgets, not a new
+// window.
+
+const PREVIEW_BYTES = 200000    // a text preview of more than this is a wall
+
+// The pane itself is built by the caller, in its builder block: a widget
+// made inside a plain function called from one comes back unattached.
+// What lives here is what goes IN it.
+
+toggle_preview(app: *session.App) {
+    if app.preview == ui.NO_WIDGET { return }
+    app.show_preview = 1 - app.show_preview
+    ui.set_hidden(app.preview, 1 - app.show_preview)
+}
+
+// Is this the kind of file a picture viewer would open? The extension says
+// most of them; the first bytes settle the ones it cannot.
+looks_like_image(path: string) -> int {
+    name = fs.path_basename(path)
+    dot = model.index_of_last(name, ".")
+    if dot <= 0 { return 0 }
+    ext = string.to_lower(string.substring(name, dot + 1, string.length(name)))
+    if string.equals(ext, "png") == 1 { return 1 }
+    if string.equals(ext, "jpg") == 1 { return 1 }
+    if string.equals(ext, "jpeg") == 1 { return 1 }
+    if string.equals(ext, "gif") == 1 { return 1 }
+    if string.equals(ext, "bmp") == 1 { return 1 }
+    if string.equals(ext, "webp") == 1 { return 1 }
+    if string.equals(ext, "tiff") == 1 { return 1 }
+    if string.equals(ext, "heic") == 1 { return 1 }
+    return 0
+}
+
+// Is this a document rather than a blob? One NUL byte in the first eight
+// thousand is the answer; text does not hold one.
+looks_like_text(path: string) -> int {
+    data, err = fs.read(path)
+    if string.length(err) != 0 { return 0 }
+    n = string.length(data)
+    if n > 8000 { n = 8000 }
+    for (i = 0; i < n; i++) {
+        if string.char_at(data, i) == 0 { return 0 }
+    }
+    return 1
+}
+
+// Refill the pane for what is picked now.
+refresh_preview(app: *session.App) {
+    box = app.preview
+    if box == ui.NO_WIDGET { return }
+    ui.clear_children(box)
+
+    picked = 0
+    first = -1
+    for (i = 0; i < app.nrows; i++) {
+        if session.is_selected(app, i) == 0 { continue }
+        if app.rows[i].kind != model.ROW_ENTRY { continue }
+        picked = picked + 1
+        if first < 0 { first = i }
+    }
+
+    if picked == 0 {
+        add_text(box, "Nothing picked. Select a file to see it.")
+        return
+    }
+    if picked > 1 {
+        add_text(box, "${picked} items picked")
+        add_text(box, model.format_size(session.selection_size(app), app.size_units))
+        return
+    }
+
+    e = app.folder.entries[app.rows[first].index]
+    add_text(box, e.name) { ui.font_bold() }
+    add_text(box, "${model.kind_label(e)} · ${model.format_size(e.size, app.size_units)}")
+    if e.sized == 1 { add_text(box, "changed ${model.format_date(e.mtime, app.now)}") }
+    tags = tags_of(app, e.path)
+    if string.length(tags) > 0 { add_text(box, "tags: ${tags}") }
+
+    if e.kind == model.KIND_DIR {
+        add_text(box, "A folder. Double-click to open it.")
+        return
+    }
+    if looks_like_image(e.path) == 1 {
+        _im = ui.image(box as int, e.path)
+        ui.image_fill(_im, "contain")
+        ui.image_size(_im, 300, 220)
+        return
+    }
+    if looks_like_text(e.path) == 1 {
+        show_text_preview(app, box, e.path)
+        return
+    }
+    show_hex(app, box, e.path)
+}
+
+tags_of(app: *session.App, path: string) -> string {
+    if app.tags == null { return "" }
+    t, _e = map.get_string(app.tags, path)
+    return t
+}
+
+// A widget that says one line, parented explicitly: this function is not
+// inside a builder block, so a bare `text(…)` would have nothing to
+// attach to.
+add_text(box: ui.Widget, label: string) {
+    return ui.text(box as int, label)
+}
+
+// The text of a document, in a read-only editor with its lines numbered.
+show_text_preview(app: *session.App, box: ui.Widget, path: string) {
+    data, err = fs.read(path)
+    if string.length(err) != 0 {
+        add_text(box, err)
+        return
+    }
+    if string.length(data) > PREVIEW_BYTES {
+        data = string.substring(data, 0, PREVIEW_BYTES)
+        add_text(box, "the first ${PREVIEW_BYTES} bytes")
+    }
+    ta = ui.textarea(box as int, "", null)
+    ui.textarea_set_text(ta, data)
+    ui.textarea_read_only(ta, 1)
+    ui.textarea_line_numbers(ta, 1)
+    ui.textarea_font(ta, "monospace", 12.0)
+    ui.weight(ta as int, 1)
+}
+
+// The first bytes of anything that is not a picture or a document, in the
+// form a person reading a hex dump expects: sixteen to a line, an offset
+// at the left, and the bytes that are printable shown as themselves.
+show_hex(app: *session.App, box: ui.Widget, path: string) {
+    data, err = fs.read(path)
+    if string.length(err) != 0 {
+        add_text(box, err)
+        return
+    }
+    n = string.length(data)
+    if n > 4096 { n = 4096 }
+    out = ""
+    for (row = 0; row * 16 < n; row++) {
+        out = "${out}${hex_offset(row * 16)}  "
+        line = ""
+        for (k = 0; k < 16; k++) {
+            i = row * 16 + k
+            if i < n {
+                b = string.char_at(data, i)
+                if b < 0 { b = b + 256 }
+                out = "${out}${hex2(b)} "
+                if b >= 32 && b < 127 { line = "${line}${string.string_from_char(b)}" }
+                else { line = "${line}." }
+            } else {
+                out = "${out}   "
+            }
+        }
+        out = "${out} ${line}\n"
+    }
+    ta = ui.textarea(box as int, "", null)
+    ui.textarea_set_text(ta, out)
+    ui.textarea_read_only(ta, 1)
+    ui.textarea_font(ta, "monospace", 11.0)
+    ui.weight(ta as int, 1)
+}
+
+hex2(b: int) -> string {
+    digits = "0123456789abcdef"
+    hi = string.substring(digits, b / 16, b / 16 + 1)
+    lo = string.substring(digits, b % 16, b % 16 + 1)
+    return "${hi}${lo}"
+}
+
+hex_offset(v: int) -> string {
+    s = string.from_int(v)
+    while string.length(s) < 8 { s = "0${s}" }
+    return s
 }

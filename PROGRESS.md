@@ -84,6 +84,23 @@ casual look:
 - `format_size` divided an integer by 1024 and then looked for the fraction
   it had just thrown away: 37.9 KB came out as "0.0 KB".
 
+## Step 3 — the preview
+
+![the preview pane](shots/preview.png)
+
+A third region beside the files, out of the way until Cmd+Shift+P asks
+for it: a picture if the file is one, the text of a document with its
+lines numbered, and the first bytes of anything else in hex. Beside it,
+an information strip — what the file is, how big, when it changed, and
+what it is tagged. For several files it says how many and what they weigh
+together.
+
+Two things about aether-ui's split view cost real time and are in
+GAPS.md: it takes two panes well and a third badly (the third comes back
+at zero width), and a widget made inside a plain function called from a
+builder block comes back unattached. The preview is therefore a split
+view inside a split view, built in the caller's own block.
+
 ## Tests
 
 ```
