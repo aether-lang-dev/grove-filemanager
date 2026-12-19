@@ -47,8 +47,10 @@ import ui
 import ui (Widget, window, vstack, hstack, text, text_wrapped, btn, spacer, divider,
     height, width, weight, min_width, min_height, bg_color, text_color,
     font_size, font_bold, content_inset, textfield, textfield_bound,
-    text_bound, splitview, split_set_position, scrollview, datagrid,
-    clear_children, on_layout,
+    text_bound, textfield_bound, onsubmit, onkey, splitview,
+    split_set_position, scrollview, datagrid, clear_children, on_layout,
+    set_hidden, set_text, textfield_select, focus, sheet_create,
+    sheet_set_body, sheet_present, sheet_dismiss,
     menu_bar, menu, menu_item_command, menu_separator, menu_bar_add,
     attach_menu_bar, keymap, keymap_register, keymap_bind, keymap_attach,
     command, enable_test_server, is_dark_mode)
@@ -312,6 +314,7 @@ run_explorer(c: *Config) {
 
     path_state = ui.ui_state_s(start)
     status_state = ui.ui_state_s("")
+    rename_state = ui.ui_state_s("")
     app.path_state = path_state
     app.status = status_state
 
@@ -369,6 +372,35 @@ run_explorer(c: *Config) {
                 on_layout(pane) callback |w: int, h: int| {
                     ui.datagrid_fit_height(app.grid, h)
                 }
+                // The rename row, above the grid and out of the way until
+                // F2 asks for it. Renaming in place is the one edit a file
+                // manager makes most, so it does not go through a dialog.
+                rbar = hstack(6) {
+                    height(34)
+                    bg_color(0.98, 0.96, 0.85, 1.0)
+                    text("Rename")
+                    rfield = textfield_bound("New name", rename_state) {
+                        onsubmit() callback |t: string| {
+                            session.rename_at(app, app.rename_row, t)
+                            ui.set_hidden(app.rename_bar, 1)
+                            app.rename_row = -1
+                        }
+                        // F2 again moves the highlight: the name, then the
+                        // extension, then the whole name.
+                        onkey() callback |k: string| {
+                            if string.equals(k, "F2") == 0 { return }
+                            app.rename_stage = (app.rename_stage + 1) % 3
+                            select_rename_part(app, app.rename_field)
+                        }
+                    }
+                    app.rename_field = rfield
+                    btn("Cancel") callback {
+                        ui.set_hidden(app.rename_bar, 1)
+                        app.rename_row = -1
+                    }
+                }
+                ui.set_hidden(rbar, 1)
+                app.rename_bar = rbar
             }
             split_set_position(body, 220)
 
@@ -495,6 +527,47 @@ path_upto(parts: ptr, i: int) -> string {
     return out
 }
 
+// ── Renaming in place ────────────────────────────────────────────────
+//
+// F2 opens the rename row with the name under the cursor in it. F2 again
+// moves the highlight from the name, to the extension, to the whole name;
+// Return commits, Escape or Cancel puts it back.
+
+begin_rename(app: *session.App) {
+    r = app.cursel
+    if r < 0 || r >= app.nrows { return }
+    if app.rows[r].kind != model.ROW_ENTRY { return }
+    e = app.folder.entries[app.rows[r].index]
+    app.rename_row = r
+    app.rename_stage = 0
+    if app.rename_bar == ui.NO_WIDGET { return }
+    ui.set_text(app.rename_field, e.name)
+    ui.set_hidden(app.rename_bar, 0)
+    select_rename_part(app, app.rename_field)
+}
+
+// Which part of the name the highlight is on.
+select_rename_part(app: *session.App, field: ui.Widget) {
+    if app.rename_row < 0 || app.rename_row >= app.nrows { return }
+    if app.rows[app.rename_row].kind != model.ROW_ENTRY { return }
+    e = app.folder.entries[app.rows[app.rename_row].index]
+    name = e.name
+    total = string.length(name)
+    from = 0
+    to = total
+    if app.rename_stage == 0 {
+        // The name without its extension.
+        dot = model.index_of_last(name, ".")
+        if dot > 0 { to = dot }
+    }
+    if app.rename_stage == 1 {
+        dot = model.index_of_last(name, ".")
+        if dot > 0 { from = dot } else { from = 0; to = total }
+    }
+    _s = ui.textfield_select(field, from, to)
+    ui.focus(field)
+}
+
 // ── Menus ────────────────────────────────────────────────────────────
 
 build_menu_bar(c: *Config, app: *session.App) {
@@ -517,6 +590,19 @@ build_menu_bar(c: *Config, app: *session.App) {
     add_item(viewm, c, "view.group_size")
     add_item(viewm, c, "view.group_ext")
     ui.menu_bar_add(bar, viewm)
+
+    filem = ui.menu("File")
+    add_item(filem, c, "file.new_folder")
+    ui.menu_separator(filem)
+    add_item(filem, c, "edit.rename")
+    add_item(filem, c, "edit.copy")
+    add_item(filem, c, "edit.cut")
+    add_item(filem, c, "edit.paste")
+    add_item(filem, c, "edit.duplicate")
+    ui.menu_separator(filem)
+    add_item(filem, c, "file.trash")
+    add_item(filem, c, "file.delete")
+    ui.menu_bar_add(bar, filem)
 
     editm = ui.menu("Edit")
     add_item(editm, c, "edit.select_all")
@@ -580,12 +666,33 @@ declare_commands(c: *Config, app: *session.App) {
     register(c, "view.group_ext", "Group by extension", "", "View",
         ui.command("Group by extension", "", || { session.set_group(app, model.GROUP_EXT) }))
 
+    // The clipboard and the changes to the disk. Every one of them plans
+    // the whole batch and looks at every destination before writing.
+    register(c, "edit.copy", "Copy", "Cmd+C", "Edit",
+        ui.command("Copy", "Cmd+C", || { session.copy_selected(app) }))
+    register(c, "edit.cut", "Cut", "Cmd+X", "Edit",
+        ui.command("Cut", "Cmd+X", || { session.cut_selected(app) }))
+    register(c, "edit.paste", "Paste", "Cmd+V", "Edit",
+        ui.command("Paste", "Cmd+V", || { session.paste(app) }))
+    register(c, "edit.duplicate", "Duplicate", "Cmd+D", "Edit",
+        ui.command("Duplicate", "Cmd+D", || { session.duplicate_selected(app) }))
+    register(c, "file.new_folder", "New Folder", "Cmd+Shift+N", "File",
+        ui.command("New Folder", "Cmd+Shift+N", || { session.new_folder(app) }))
+    register(c, "file.trash", "Move to Trash", "Cmd+Backspace", "File",
+        ui.command("Move to Trash", "Cmd+Backspace", || { session.trash_selected(app) }))
+    register(c, "file.delete", "Delete permanently", "Cmd+Option+Backspace", "File",
+        ui.command("Delete permanently", "Cmd+Option+Backspace", || {
+            session.delete_selected(app)
+        }))
+    register(c, "edit.rename", "Rename", "F2", "Edit",
+        ui.command("Rename", "F2", || { begin_rename(app) }))
+
     // Edit
     register(c, "edit.select_all", "Select all", "Cmd+A", "Edit",
         ui.command("Select all", "Cmd+A", || { session.select_all(app) }))
     register(c, "edit.invert", "Invert selection", "Cmd+Shift+A", "Edit",
         ui.command("Invert selection", "Cmd+Shift+A", || { session.invert_selection(app) }))
-    register(c, "edit.clear_selection", "Clear selection", "Cmd+D", "Edit",
+    register(c, "edit.clear_selection", "Clear selection", "Cmd+Shift+D", "Edit",
         ui.command("Clear selection", "Cmd+D", || {
             session.clear_selection(app)
             session.refresh(app)

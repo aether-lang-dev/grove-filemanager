@@ -1,0 +1,166 @@
+// spec_fsops — the changes the explorer makes to the disk.
+//
+// The rule these specs exist to hold: nothing is written until the whole
+// batch has been checked. A copy whose third destination is taken does not
+// write the first two and then stop.
+//
+// Every case builds its own folders under a temporary directory and takes
+// them away again. None touches the real home folder or the real trash.
+
+import std.spec
+import std.string
+import std.fs
+import std.list
+import std.map
+import fsops
+import model
+
+// ── A folder to work on ──────────────────────────────────────────────
+
+fixture() -> string {
+    dir, err = fs.make_temp_dir("", "grove-fsops")
+    if string.length(err) != 0 { return "" }
+    fs.write(model.join(dir, "alpha.txt"), "one")
+    fs.write(model.join(dir, "beta.txt"), "two")
+    fs.create_dir(model.join(dir, "sub"))
+    fs.write(model.join(model.join(dir, "sub"), "inside.txt"), "three")
+    return dir
+}
+
+// ── The plan ─────────────────────────────────────────────────────────
+
+plans() {
+    fw = spec.init()
+    dir = fixture()
+    if string.length(dir) == 0 { return 1 }
+    dest, _derr = fs.make_temp_dir("", "grove-fsops-dest")
+
+    spec.describe(fw, "planning a batch") {
+        spec.it("a copy into an empty folder clashes with nothing") callback {
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, model.join(dir, "alpha.txt"),
+                model.join(dest, "alpha.txt"), fsops.CLASH_NONE)
+            spec.assert_eq(fsops.plan_clashes(p), 0, "no clash")
+            spec.assert_eq(p.n, 1, "one change")
+        }
+        spec.it("a copy onto something that is there is a clash") callback {
+            fs.write(model.join(dest, "alpha.txt"), "already here")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, model.join(dir, "alpha.txt"),
+                model.join(dest, "alpha.txt"), fsops.CLASH_NONE)
+            spec.assert_eq(fsops.plan_clashes(p), 1, "one clash")
+            // And the destination was NOT touched by planning.
+            body, _e = fs.read(model.join(dest, "alpha.txt"))
+            spec.assert_str_eq(body, "already here", "planning wrote nothing")
+        }
+        spec.it("resolving the plan sets every clash to one answer") callback {
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, model.join(dir, "alpha.txt"),
+                model.join(dest, "alpha.txt"), fsops.CLASH_NONE)
+            fsops.plan_add(p, fsops.OP_COPY, model.join(dir, "beta.txt"),
+                model.join(dest, "beta.txt"), fsops.CLASH_NONE)
+            fsops.plan_resolve(p, fsops.CLASH_KEEP)
+            n = 0
+            for (i = 0; i < p.n; i++) {
+                if p.changes[i].clash == fsops.CLASH_KEEP { n = n + 1 }
+            }
+            spec.assert_eq(n, 1, "the clash took the answer")
+            spec.assert_eq(p.changes[1].clash, fsops.CLASH_NONE,
+                "and the change with no clash was left alone")
+        }
+        spec.it("keep both writes to a name that is free") callback {
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, model.join(dir, "alpha.txt"),
+                model.join(dest, "alpha.txt"), fsops.CLASH_KEEP)
+            target = fsops.plan_target(p, 0)
+            spec.assert_true(string.ends_with(target, "alpha (1).txt") == 1,
+                "alpha (1).txt, got ${target}")
+        }
+        spec.it("a name that is free is left as it is") callback {
+            got = fsops.unique_name(dir, "nowhere.txt")
+            spec.assert_str_eq(got, "nowhere.txt", "nothing to dodge")
+        }
+        spec.it("unique_name dodges what is there, counting up") callback {
+            fs.write(model.join(dir, "taken.txt"), "")
+            fs.write(model.join(dir, "taken (1).txt"), "")
+            got = fsops.unique_name(dir, "taken.txt")
+            spec.assert_str_eq(got, "taken (2).txt", "taken (2).txt, got ${got}")
+        }
+    }
+    fs.remove_tree(dir)
+    fs.remove_tree(dest)
+    return spec.run_summary(fw)
+}
+
+// ── Applying ─────────────────────────────────────────────────────────
+
+applying() {
+    fw = spec.init()
+    dir = fixture()
+    if string.length(dir) == 0 { return 1 }
+    dest, _derr = fs.make_temp_dir("", "grove-fsops-dest2")
+
+    spec.describe(fw, "applying a plan") {
+        spec.it("a copy writes the file and leaves the source") callback {
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, model.join(dir, "alpha.txt"),
+                model.join(dest, "alpha.txt"), fsops.CLASH_NONE)
+            w, err = fsops.apply(p, null)
+            spec.assert_eq(w, 1, "one written")
+            spec.assert_eq(string.length(err), 0, "no error (${err})")
+            spec.assert_true(fs.exists(model.join(dest, "alpha.txt")) == 1, "it is there")
+            spec.assert_true(fs.exists(model.join(dir, "alpha.txt")) == 1, "and the source is too")
+        }
+        spec.it("a rename moves it") callback {
+            src = model.join(dir, "beta.txt")
+            dst, err = fsops.do_rename(src, "gamma.txt")
+            spec.assert_eq(string.length(err), 0, "no error (${err})")
+            spec.assert_true(fs.exists(src) == 0, "the old name is gone")
+            spec.assert_true(fs.exists(dst) == 1, "and the new one is there")
+        }
+        spec.it("a new folder is made, and a name already taken is dodged") callback {
+            first, _e1 = fsops.do_new_folder(dir, "New Folder")
+            second, _e2 = fsops.do_new_folder(dir, "New Folder")
+            spec.assert_true(string.length(_e1) == 0, "the first (${_e1})")
+            spec.assert_true(string.length(_e2) == 0, "the second (${_e2})")
+            spec.assert_true(string.equals(first, second) == 0,
+                "and they are different places: ${first} and ${second}")
+            spec.assert_true(fs.exists(second) == 1, "the second exists")
+        }
+        spec.it("a copy of a whole batch writes all of them") callback {
+            // gamma.txt is what beta.txt was renamed to two cases ago.
+            paths = list.list_new()
+            list.list_add(paths, model.join(dir, "alpha.txt"))
+            list.list_add(paths, model.join(dir, "gamma.txt"))
+            _w, err = fsops.do_copy(paths, dest, fsops.CLASH_NONE)
+            spec.assert_eq(string.length(err), 0, "no error (${err})")
+            spec.assert_true(fs.exists(model.join(dest, "alpha.txt")) == 1, "alpha copied")
+            spec.assert_true(fs.exists(model.join(dest, "gamma.txt")) == 1, "gamma copied")
+        }
+        spec.it("a duplicate does not overwrite the original") callback {
+            paths = list.list_new()
+            list.list_add(paths, model.join(dir, "alpha.txt"))
+            _w, err = fsops.do_duplicate(paths, dir, fsops.CLASH_KEEP)
+            spec.assert_eq(string.length(err), 0, "no error (${err})")
+            spec.assert_true(fs.exists(model.join(dir, "alpha.txt")) == 1, "the original")
+            spec.assert_true(fs.exists(model.join(dir, "alpha (1).txt")) == 1, "and the copy")
+        }
+        spec.it("a permanent delete takes the file") callback {
+            paths = list.list_new()
+            list.list_add(paths, model.join(dest, "alpha.txt"))
+            _w, err = fsops.do_delete_permanent(paths)
+            spec.assert_eq(string.length(err), 0, "no error (${err})")
+            spec.assert_true(fs.exists(model.join(dest, "alpha.txt")) == 0, "it is gone")
+        }
+    }
+    fs.remove_tree(dir)
+    fs.remove_tree(dest)
+    return spec.run_summary(fw)
+}
+
+main() {
+    rc = 0
+    rc = rc + plans()
+    rc = rc + applying()
+    return rc
+}

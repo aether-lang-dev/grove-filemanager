@@ -22,16 +22,22 @@ exports(
     is_selected, set_selected, toggle_selected, clear_selection, select_all,
     select_matching, invert_selection, move_cursor, cursor_row,
     open_cursor, activate_row,
-    status_text, set_status,
-    history_label
+    status_text, set_status, set_message,
+    history_label,
+    selected_paths, copy_selected, cut_selected, paste, rename_at,
+    new_folder, new_file, duplicate_selected, trash_selected, delete_selected,
+    begin_batch, resolve_and_apply, reload
 )
 
 import std.string
 import std.fs
+import std.list
 import std.time
 import std.map
+import std.os (os_getenv)
 import ui
 import model
+import fsops
 
 // ── The columns ──────────────────────────────────────────────────────
 //
@@ -108,12 +114,24 @@ struct App {
     grid: ptr
     crumb: ui.Widget       // the breadcrumb's box, refilled on every folder
     pane: ui.Widget        // the region the grid fills
+    rename_bar: ui.Widget  // the in-place rename row, shown for one name
+    rename_field: ui.Widget
+    rename_row: int        // the row being renamed, -1 for none
+    rename_stage: int      // 0 the name, 1 the extension, 2 the whole name
     status: int            // a ui_state_s handle
     title: int             // a ui_state_s handle
     filter: int            // a ui_state_s handle
     path_state: int        // the breadcrumb's, or the typed path's
     after_navigate: fn     // the chrome's hook, run once a folder is under way
     crumb_full: int        // the breadcrumb's middle folded open
+
+    // what is on the clipboard for the app's own copy and cut, and the
+    // way back from the trash
+    clipboard: ptr         // a list of paths
+    cut: int               // 1 when they were cut, not copied
+    trashed: ptr           // a map: the trashed name -> where it came from
+    pending: ptr           // a fsops.Plan waiting on the clash prompt
+    last_message: string   // what the last operation said
 
     // what the app has learned about files itself, which the disk does not
     // tell it: tags, and when something appeared
@@ -147,12 +165,21 @@ app_new(path: string) -> *App {
     a.grid = null
     a.crumb = ui.NO_WIDGET
     a.pane = ui.NO_WIDGET
+    a.rename_bar = ui.NO_WIDGET
+    a.rename_field = ui.NO_WIDGET
+    a.rename_row = -1
+    a.rename_stage = 0
     a.status = 0
     a.title = 0
     a.filter = 0
     a.path_state = 0
     a.after_navigate = null
     a.crumb_full = 0
+    a.clipboard = list.list_new()
+    a.cut = 0
+    a.trashed = map.map_new()
+    a.pending = null
+    a.last_message = ""
     a.tags = map.map_new()
     a.seen = map.map_new()
     return a
@@ -529,6 +556,170 @@ open_cursor(a: *App) {
     r = a.cursel
     if r < 0 { return }
     activate_row(a, r)
+}
+
+// ── The selection as paths ───────────────────────────────────────────
+
+selected_paths(a: *App) -> ptr {
+    out = list.list_new()
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        if is_selected(a, i) == 0 { continue }
+        e = a.folder.entries[a.rows[i].index]
+        list.list_add(out, e.path)
+    }
+    return out
+}
+
+// ── File operations ──────────────────────────────────────────────────
+//
+// Every one of them goes the same road: gather what was picked, plan the
+// whole batch, look at every destination BEFORE anything is written, and
+// only then write. A clash stops the batch and asks once.
+
+set_message(a: *App, msg: string) {
+    a.last_message = msg
+    set_status(a, "${msg} · ${visible_of(a)} items")
+}
+
+// What the clipboard holds, and whether it was cut.
+copy_selected(a: *App) {
+    list.list_clear(a.clipboard)
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(paths, i)
+        list.list_add(a.clipboard, p)
+    }
+    a.cut = 0
+    set_message(a, "Copied ${n} item${plural(n)}")
+}
+
+cut_selected(a: *App) {
+    list.list_clear(a.clipboard)
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(paths, i)
+        list.list_add(a.clipboard, p)
+    }
+    a.cut = 1
+    set_message(a, "Cut ${n} item${plural(n)}")
+}
+
+plural(n: int) -> string {
+    if n == 1 { return "" }
+    return "s"
+}
+
+// Paste: copy or move what is on the clipboard into the folder on screen.
+paste(a: *App) {
+    n = list.list_size(a.clipboard)
+    if n == 0 { return }
+    if a.cut == 1 {
+        _w, err = fsops.do_move(a.clipboard, a.path, fsops.CLASH_KEEP)
+        if string.length(err) != 0 { set_message(a, err); return }
+        set_message(a, "Moved ${n} item${plural(n)}")
+    } else {
+        _w, err = fsops.do_copy(a.clipboard, a.path, fsops.CLASH_KEEP)
+        if string.length(err) != 0 { set_message(a, err); return }
+        set_message(a, "Copied ${n} item${plural(n)}")
+    }
+    list.list_clear(a.clipboard)
+    a.cut = 0
+    reload(a)
+}
+
+// Rename what is under the cursor, in place.
+rename_at(a: *App, r: int, newname: string) {
+    if r < 0 || r >= a.nrows { return }
+    if a.rows[r].kind != model.ROW_ENTRY { return }
+    e = a.folder.entries[a.rows[r].index]
+    if string.equals(e.name, newname) == 1 { return }
+    dst, err = fsops.do_rename(e.path, newname)
+    if string.length(err) != 0 { set_message(a, err); return }
+    set_message(a, "Renamed to ${newname}")
+    reload(a)
+}
+
+new_folder(a: *App) {
+    dst, err = fsops.do_new_folder(a.path, "New Folder")
+    if string.length(err) != 0 { set_message(a, err); return }
+    set_message(a, "New folder ${fs.path_basename(dst)}")
+    reload(a)
+}
+
+new_file(a: *App) {
+    dst, err = fsops.do_new_file(a.path, "New File.txt")
+    if string.length(err) != 0 { set_message(a, err); return }
+    set_message(a, "New file ${fs.path_basename(dst)}")
+    reload(a)
+}
+
+duplicate_selected(a: *App) {
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 { return }
+    _w, err = fsops.do_duplicate(paths, a.path, fsops.CLASH_KEEP)
+    if string.length(err) != 0 { set_message(a, err); return }
+    set_message(a, "Duplicated ${n} item${plural(n)}")
+    reload(a)
+}
+
+// Delete: the trash by default, and a permanent delete only when asked.
+trash_selected(a: *App) {
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 { return }
+    w, err = fsops.do_trash(paths, a.trashed)
+    if string.length(err) != 0 { set_message(a, err); return }
+    set_message(a, "Moved ${w} item${plural(w)} to the trash")
+    clear_selection(a)
+    reload(a)
+}
+
+delete_selected(a: *App) {
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 { return }
+    _w, err = fsops.do_delete_permanent(paths)
+    if string.length(err) != 0 { set_message(a, err); return }
+    set_message(a, "Deleted ${n} item${plural(n)}")
+    clear_selection(a)
+    reload(a)
+}
+
+// A batch that met a clash: plan it, and hand it to whoever asks.
+begin_batch(a: *App, op: int, destdir: string) -> int {
+    p = fsops.plan_new()
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    for (i = 0; i < n; i++) {
+        src, _e = list.get_string(paths, i)
+        name = fs.path_basename(src)
+        fsops.plan_add(p, op, src, model.join(destdir, name), fsops.CLASH_NONE)
+    }
+    a.pending = p
+    return fsops.plan_clashes(p)
+}
+
+// The clash prompt's answer, and then the batch runs.
+resolve_and_apply(a: *App, resolution: int) {
+    p = a.pending
+    if p == null { return }
+    fsops.plan_resolve(p, resolution)
+    _w, err = fsops.apply(p, null)
+    a.pending = null
+    if string.length(err) != 0 { set_message(a, err); return }
+    set_message(a, "Done")
+    reload(a)
+}
+
+// Read the folder again. The selection does not survive: the rows are not
+// the same rows after a rename or a move, and a selection that pointed at
+// the wrong file is worse than none.
+reload(a: *App) {
+    navigate(a, a.path)
 }
 
 // ── The status line ──────────────────────────────────────────────────
