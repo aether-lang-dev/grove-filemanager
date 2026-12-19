@@ -1,0 +1,15 @@
+[submodule "inputs/EdenExplorer"]
+	path = inputs/EdenExplorer
+	url = https://github.com/mtucciarone/EdenExplorer.git
+[submodule "inputs/FileManagerNet"]
+	path = inputs/FileManagerNet
+	url = https://github.com/virtuamesh/FileManagerNet.git
+[submodule "inputs/FileExplorer"]
+	path = inputs/FileExplorer
+	url = https://github.com/omeryanar/FileExplorer.git
+[submodule "inputs/Shell"]
+	path = inputs/Shell
+	url = https://github.com/moudey/Shell.git
+[submodule "ext/aether-ui"]
+	path = ext/aether-ui
+	url = https://github.com/aether-lang-dev/aether-ui.git
