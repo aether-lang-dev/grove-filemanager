@@ -48,11 +48,48 @@ a long path folds its middle into "…" which opens it. The colour rules from
 the config are live: `.log` and `.tmp` rows are grey, and the emoji in
 `café ☕.txt` sorts and renders.
 
+## Step 2 — the changes to the disk
+
+Copy, cut, paste, duplicate, new folder, rename, move to trash and delete
+permanently, in the File and Edit menus and on their keys.
+
+![a row picked](shots/selected.png)
+
+The rule the whole of `app/fsops` is built around: **nothing is written
+until the whole batch has been checked.** A copy of forty files whose third
+destination is taken does not write the first two and then stop — it plans
+all forty, finds the clash, and asks once. The prompt is one sheet for the
+whole batch: Replace, Skip, Keep both, and "Keep both for the rest",
+because a batch of forty should not be asked forty times. Keep both writes
+to a free name beside the one asked for, counting up.
+
+F2 opens a rename row above the grid with the name under the cursor in it;
+F2 again moves the highlight from the name, to the extension, to the whole
+name. Renaming in place is the edit a file manager makes most, so it does
+not go through a dialog.
+
+The trash is not the OS's trash. `std.fs` cannot put a file in the recycle
+bin, so this moves it to `~/.Trash` under a free name and writes the way
+back into the app's own state, which "put back" reads. `GAPS.md` has the
+row and the call that would replace it.
+
+Two bugs the specs found, both fixed, and both of the kind that pass a
+casual look:
+
+- A plan whose batch had not been asked yet decided `CLASH_NONE` for every
+  clash, and `clash != CLASH_NONE` could not tell that from a change that
+  never clashed — so `plan_resolve` returned the plan unchanged and the
+  batch ran with no answer at all. `clashed` now says a destination was
+  taken; `clash` says what to do about it.
+- `format_size` divided an integer by 1024 and then looked for the fraction
+  it had just thrown away: 37.9 KB came out as "0.0 KB".
+
 ## Tests
 
 ```
 ./run_tests.sh unit    spec_model: natural order, the two listing phases,
                        the view's switches, grouping, colour rules
+                       spec_fsops: the plan, the clash check, the operations
 ./run_tests.sh ui      spec_window: the window, the listing, going somewhere
 ```
 

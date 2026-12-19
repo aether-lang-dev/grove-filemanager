@@ -131,6 +131,7 @@ struct App {
     cut: int               // 1 when they were cut, not copied
     trashed: ptr           // a map: the trashed name -> where it came from
     pending: ptr           // a fsops.Plan waiting on the clash prompt
+    on_clash: fn           // the chrome's hook: ask, once, for the batch
     last_message: string   // what the last operation said
 
     // what the app has learned about files itself, which the disk does not
@@ -179,6 +180,7 @@ app_new(path: string) -> *App {
     a.cut = 0
     a.trashed = map.map_new()
     a.pending = null
+    a.on_clash = null
     a.last_message = ""
     a.tags = map.map_new()
     a.seen = map.map_new()
@@ -613,21 +615,32 @@ plural(n: int) -> string {
 }
 
 // Paste: copy or move what is on the clipboard into the folder on screen.
+//
+// The batch is planned first and every destination looked at. Where one is
+// taken, nothing is written and the chrome is asked once for the whole
+// batch; where none is, it runs.
 paste(a: *App) {
     n = list.list_size(a.clipboard)
     if n == 0 { return }
-    if a.cut == 1 {
-        _w, err = fsops.do_move(a.clipboard, a.path, fsops.CLASH_KEEP)
-        if string.length(err) != 0 { set_message(a, err); return }
-        set_message(a, "Moved ${n} item${plural(n)}")
-    } else {
-        _w, err = fsops.do_copy(a.clipboard, a.path, fsops.CLASH_KEEP)
-        if string.length(err) != 0 { set_message(a, err); return }
-        set_message(a, "Copied ${n} item${plural(n)}")
+    op = fsops.OP_COPY
+    if a.cut == 1 { op = fsops.OP_MOVE }
+    clashes = begin_batch(a, op, a.path, a.clipboard)
+    if clashes > 0 {
+        if a.on_clash != null { call(a.on_clash, a) }
+        return
     }
+    _w, err = fsops.apply(a.pending, null)
+    a.pending = null
+    if string.length(err) != 0 { set_message(a, err); return }
+    set_message(a, "${op_word(op)}d ${n} item${plural(n)}")
     list.list_clear(a.clipboard)
     a.cut = 0
     reload(a)
+}
+
+op_word(op: int) -> string {
+    if op == fsops.OP_MOVE { return "Moved" }
+    return "Copied"
 }
 
 // Rename what is under the cursor, in place.
@@ -660,6 +673,8 @@ duplicate_selected(a: *App) {
     paths = selected_paths(a)
     n = list.list_size(paths)
     if n == 0 { return }
+    // A duplicate never overwrites: it goes to a free name beside the
+    // original, so there is nothing to ask about.
     _w, err = fsops.do_duplicate(paths, a.path, fsops.CLASH_KEEP)
     if string.length(err) != 0 { set_message(a, err); return }
     set_message(a, "Duplicated ${n} item${plural(n)}")
@@ -690,9 +705,9 @@ delete_selected(a: *App) {
 }
 
 // A batch that met a clash: plan it, and hand it to whoever asks.
-begin_batch(a: *App, op: int, destdir: string) -> int {
+// Returns how many destinations were taken.
+begin_batch(a: *App, op: int, destdir: string, paths: ptr) -> int {
     p = fsops.plan_new()
-    paths = selected_paths(a)
     n = list.list_size(paths)
     for (i = 0; i < n; i++) {
         src, _e = list.get_string(paths, i)
@@ -710,6 +725,7 @@ resolve_and_apply(a: *App, resolution: int) {
     fsops.plan_resolve(p, resolution)
     _w, err = fsops.apply(p, null)
     a.pending = null
+    a.on_clash = null
     if string.length(err) != 0 { set_message(a, err); return }
     set_message(a, "Done")
     reload(a)

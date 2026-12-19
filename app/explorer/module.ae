@@ -40,6 +40,7 @@ import std.fs
 import std.list
 import std.os (os_getenv)
 import ui
+import fsops
 // The in-block words and the builders, called bare. A dotted `ui.height(40)`
 // inside a block does NOT get the ambient receiver injected — it compiles,
 // sizes nothing, and the bar quietly balloons to half the window. The bare
@@ -426,6 +427,12 @@ run_explorer(c: *Config) {
             a = x as *session.App
             rebuild_crumb(a)
         }
+        // A clash asks once, for the whole batch: Replace, Skip, Keep
+        // both. Nothing is written until an answer comes.
+        app.on_clash = |x: ptr| {
+            a = x as *session.App
+            clash_sheet(a)
+        }
 
         // The first folder, once the grid exists to receive it.
         session.navigate(app, start)
@@ -525,6 +532,52 @@ path_upto(parts: ptr, i: int) -> string {
     }
     if string.length(out) == 0 { return "/" }
     return out
+}
+
+// ── The clash prompt ─────────────────────────────────────────────────
+//
+// One sheet for the whole batch, because the question is one question:
+// these names are taken, what should happen? "Keep both for the rest" is
+// the fourth button because a batch of forty should not be asked forty
+// times.
+//
+// A sheet is modal and the driver answers it, so this is testable; headless
+// it does not present, and the batch waits for an answer that headless
+// will not give — which is the honest behaviour, not a hang.
+
+clash_sheet(app: *session.App) {
+    p = app.pending
+    if p == null { return }
+    n = fsops.plan_clashes(p)
+    sh = 0
+    body = vstack(10) {
+        text("${n} name${plural_of(n)} already in that folder.")
+        text("Replace overwrites them. Skip leaves these alone. Keep both writes them beside, as \"name (1)\".")
+        btn("Replace") callback {
+            session.resolve_and_apply(app, fsops.CLASH_REPLACE)
+            ui.sheet_dismiss(sh)
+        }
+        btn("Skip") callback {
+            session.resolve_and_apply(app, fsops.CLASH_SKIP)
+            ui.sheet_dismiss(sh)
+        }
+        btn("Keep both") callback {
+            session.resolve_and_apply(app, fsops.CLASH_KEEP)
+            ui.sheet_dismiss(sh)
+        }
+        btn("Keep both for the rest") callback {
+            session.resolve_and_apply(app, fsops.CLASH_KEEP)
+            ui.sheet_dismiss(sh)
+        }
+    }
+    sh = ui.sheet_create("Already there", 420, 220)
+    ui.sheet_set_body(sh, body)
+    ui.sheet_present(sh)
+}
+
+plural_of(n: int) -> string {
+    if n == 1 { return "" }
+    return "s"
 }
 
 // ── Renaming in place ────────────────────────────────────────────────
