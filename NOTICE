@@ -1,0 +1,53 @@
+Notice
+------
+
+Grove is MIT licensed (see LICENSE). This file names what was carried over
+from the projects in `inputs/`, as aether-ui does for its own apps.
+
+Nothing below is code taken from an input. Every line of Grove is written
+here, in Aether, against aether-ui. What the inputs gave is the list of
+behaviours worth having and, in a few cases, an algorithm's shape — named
+so that anyone comparing the two can see what came from where.
+
+EdenExplorer (https://github.com/mtucciarone/EdenExplorer), MIT
+  Ideas only: several sort keys built up by Shift-clicking a header; tags
+  and folder colours shown as chips; a folder-size column filled in the
+  background rather than blocking the listing; breadcrumb segments that are
+  drop targets; a listing streamed off the UI thread so a slow folder does
+  not freeze the window.
+
+FileManagerNet (https://github.com/virtuamesh/FileManagerNet), MIT
+  Ideas only: a text preview that guesses an encoding and remembers a
+  manual choice; image-viewer keys; a clash check run over the whole batch
+  before anything is written, with one prompt for it; a long path folded
+  into "…" in the breadcrumb; one disk scan shared by listings that arrive
+  together; its eighty-seven end-to-end tests as a checklist of behaviours.
+
+FileExplorer (https://github.com/omeryanar/FileExplorer), MIT
+  Ideas only. Its best features (the combined tree-grid, the spreadsheet
+  filters, the conditional formatting) are DevExpress's grid, so there is
+  no code to carry over; what is here is its own: saved layouts per folder
+  with inheritance, tags that survive a move, one expression language
+  shared by computed columns and batch rename, user-defined menu items
+  with conditions.
+
+Shell / Nilesoft (https://github.com/moudey/Shell), MIT
+  The shape of the context-action language: conditions as properties on
+  each item rather than a DSL of its own, a modify layer that hides,
+  moves or renames a built-in by its id instead of rewriting it, items
+  revealed only while a modifier key is held, and command kinds (a program
+  with arguments built from the selection, a command in a terminal, once
+  per item or once for all). Grove writes it as Aether trailing blocks.
+
+Double Commander and Explorer++ are GPL. Their source is not in this
+folder and was not read. `inputs/gpl-pictures/` holds pictures and
+feature notes only, and the behaviours taken from them — two panes with a
+source and a target, a flat view, queued pausable transfers, the
+synchronise-directories grid, multi-rename with a live preview, quick
+filter, tab locks, the stash, browser-grade tabs, the display strip, F2
+cycling, colour rules, grouping independent of sorting — were designed
+here from those descriptions.
+
+aether-ui (https://github.com/aether-lang-dev/aether-ui), MIT
+  The toolkit Grove is built on: its widget DSL, its virtualised data grid,
+  its command and keymap machinery, and its HTTP test driver.

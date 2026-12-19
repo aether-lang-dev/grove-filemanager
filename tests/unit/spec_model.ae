@@ -1,0 +1,312 @@
+// spec_model — the explorer's data layer, with no window in sight.
+//
+// Every case here builds its own folder under a temporary directory and
+// removes it afterwards: nothing reads or changes the real home folder,
+// the trash or the app's settings.
+
+import std.spec
+import std.string
+import std.fs
+import model
+
+// ── fixtures ─────────────────────────────────────────────────────────
+
+// A folder with the awkward cases in it: mixed kinds, names that sort
+// differently by hand and by machine, a hidden file, an emoji, a very
+// long name, and a symlink.
+make_fixture(dir: string) {
+    fs.mkdir_p(dir)
+    fs.write(join(dir, "file10.txt"), "aaaaaaaaaa")
+    fs.write(join(dir, "file2.txt"), "bb")
+    fs.write(join(dir, "file1.txt"), "ccc")
+    fs.write(join(dir, "notes.md"), "# notes")
+    fs.write(join(dir, "archive.tar.gz"), "")
+    fs.write(join(dir, ".hidden"), "")
+    fs.write(join(dir, "café.txt"), "")
+    fs.write(join(dir, "Zebra"), "")
+    fs.write(join(dir, "apple"), "")
+    long_name = ""
+    for (i = 0; i < 40; i++) { long_name = "${long_name}x" }
+    fs.write(join(dir, long_name), "")
+    fs.create_dir(join(dir, "subfolder"))
+    fs.symlink(join(dir, "file1.txt"), join(dir, "link.txt"))
+}
+
+join(a: string, b: string) -> string { return model.join(a, b) }
+
+// ── natural order ────────────────────────────────────────────────────
+
+natural_order() {
+    fw = spec.init()
+    spec.describe(fw, "natural order") {
+        spec.it("puts file2 before file10") callback {
+            spec.assert_true(model.natural_cmp("file2.txt", "file10.txt", 1) < 0,
+                "file2 before file10")
+            spec.assert_true(model.natural_cmp("file10.txt", "file2.txt", 1) > 0,
+                "and the other way round")
+        }
+        spec.it("ignores leading zeros in a run") callback {
+            spec.assert_true(model.natural_cmp("v007", "v7", 1) == 0, "v007 == v7")
+            spec.assert_true(model.natural_cmp("v08", "v7", 1) > 0, "v08 after v7")
+        }
+        spec.it("folds case when asked and not when told not to") callback {
+            spec.assert_true(model.natural_cmp("Apple", "apple", 1) == 0, "folded")
+            spec.assert_true(model.natural_cmp("Apple", "apple", 0) != 0, "not folded")
+        }
+        spec.it("is a total order: nothing compares greater than itself") callback {
+            names = make([]string, 10)
+            names[0] = "a"; names[1] = "a1"; names[2] = "a01"; names[3] = "a10"
+            names[4] = "B"; names[5] = "b2"; names[6] = ""; names[7] = "z"
+            names[8] = "za"; names[9] = "zz100"
+            nn = names.len
+            for (i = 0; i < nn; i++) {
+                for (j = 0; j < nn; j++) {
+                    a = names[i]
+                    b = names[j]
+                    spec.assert_true(model.natural_cmp(a, a, 1) == 0, "${a} equals itself")
+                    r1 = model.natural_cmp(a, b, 1)
+                    r2 = model.natural_cmp(b, a, 1)
+                    if r1 > 0 {
+                        spec.assert_true(r2 < 0, "${a} > ${b} means ${b} < ${a}")
+                    } else {
+                        if r1 == 0 { spec.assert_true(r2 == 0, "equal both ways") }
+                        else { spec.assert_true(r2 > 0, "antisymmetric") }
+                    }
+                }
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+// ── listing and the two phases ───────────────────────────────────────
+
+listing() {
+    fw = spec.init()
+    dir, derr = fs.make_temp_dir("", "grove-model")
+    if string.length(derr) != 0 {
+        println("cannot make a fixture directory: ${derr}")
+        return 1
+    }
+    make_fixture(dir)
+
+    spec.describe(fw, "listing a folder") {
+        spec.it("phase one has every name and kind, and no sizes yet") callback {
+            f = model.list_folder(dir)
+            spec.assert_str_eq(f.error, "", "no error listing ${dir}")
+            spec.assert_eq(f.count, 12, "twelve entries")
+            spec.assert_eq(f.listed, 1, "listed")
+            spec.assert_eq(f.entries[0].sized, 0, "phase one leaves size unknown")
+            found = 0
+            for (i = 0; i < f.count; i++) {
+                if string.equals(f.entries[i].name, "file2.txt") == 1 { found = 1 }
+            }
+            spec.assert_eq(found, 1, "file2.txt is in the listing")
+        }
+        spec.it("phase two fills size and mtime, and says a kind") callback {
+            f = model.list_folder(dir)
+            model.stat_folder(f, 0, -1)
+            spec.assert_eq(f.entries[0].sized, 1, "sized")
+            sized = 0
+            for (i = 0; i < f.count; i++) {
+                if f.entries[i].sized == 1 { sized = sized + 1 }
+            }
+            spec.assert_eq(sized, f.count, "every entry stat-ed")
+            // file10.txt was written with ten bytes.
+            idx = model.folder_find(f, "file10.txt")
+            spec.assert_true(idx >= 0, "found file10.txt")
+            spec.assert_eq(f.entries[idx].size, 10, "ten bytes")
+        }
+        spec.it("a hidden name is marked hidden, and only that") callback {
+            f = model.list_folder(dir)
+            h = model.folder_find(f, ".hidden")
+            spec.assert_true(h >= 0, "found .hidden")
+            spec.assert_eq(f.entries[h].hidden, 1, "hidden")
+            n = model.folder_find(f, "notes.md")
+            spec.assert_eq(f.entries[n].hidden, 0, "notes.md is not")
+        }
+        spec.it("a symlink is reported as a symlink, not as its target") callback {
+            f = model.list_folder(dir)
+            l = model.folder_find(f, "link.txt")
+            spec.assert_true(l >= 0, "found link.txt")
+            spec.assert_eq(f.entries[l].kind, model.KIND_SYMLINK, "kind is symlink")
+        }
+        spec.it("a folder that cannot be listed says so and lists nothing") callback {
+            f = model.list_folder(join(dir, "does-not-exist"))
+            spec.assert_true(string.length(f.error) > 0, "an error is reported")
+            spec.assert_eq(f.count, 0, "no entries")
+            spec.assert_eq(f.listed, 0, "not listed")
+        }
+        spec.it("phase two can be resumed where it stopped") callback {
+            f = model.list_folder(dir)
+            got = model.stat_folder(f, 0, 3)
+            spec.assert_eq(got, 3, "stopped at three")
+            done = 0
+            for (i = 0; i < f.count; i++) { if f.entries[i].sized == 1 { done = done + 1 } }
+            spec.assert_eq(done, 3, "three sized")
+            rest = model.stat_folder(f, 3, -1)
+            spec.assert_eq(rest, f.count, "the rest ran to the end")
+            done2 = 0
+            for (i = 0; i < f.count; i++) { if f.entries[i].sized == 1 { done2 = done2 + 1 } }
+            spec.assert_eq(done2, f.count, "all sized")
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
+
+// ── the view ─────────────────────────────────────────────────────────
+
+views() {
+    fw = spec.init()
+    dir, derr = fs.make_temp_dir("", "grove-view")
+    if string.length(derr) != 0 { return 1 }
+    make_fixture(dir)
+    f = model.list_folder(dir)
+    model.stat_folder(f, 0, -1)
+
+    spec.describe(fw, "building a view") {
+        spec.it("with no switches, folders come first and the rest sort naturally") callback {
+            o = model.view_opts_new()
+            rows = model.build_rows(f.entries, f.count, o)
+            // Hidden files are out by default, so one row fewer than the folder.
+            spec.assert_eq(rows.len, f.count - 1, "one row per visible entry")
+            // The first row must be a folder: subfolder.
+            e = f.entries[rows[0].index]
+            spec.assert_eq(e.kind, model.KIND_DIR, "the first row is the folder")
+            spec.assert_str_eq(e.name, "subfolder", "and it is subfolder")
+            // Then the files in natural order: apple, archive.tar.gz, ...
+            names = ""
+            for (i = 1; i < rows.len; i++) {
+                names = "${names}${f.entries[rows[i].index].name} "
+            }
+            spec.assert_true(string.starts_with(names, "apple archive.tar.gz") == 1,
+                "apple then archive.tar.gz, got: ${names}")
+            spec.assert_true(string.contains(names, "file1.txt file2.txt file10.txt") == 1,
+                "natural order within the files, got: ${names}")
+        }
+        spec.it("hidden files are out unless asked for") callback {
+            o = model.view_opts_new()
+            rows = model.build_rows(f.entries, f.count, o)
+            hid = 0
+            for (i = 0; i < rows.len; i++) {
+                if f.entries[rows[i].index].hidden == 1 { hid = hid + 1 }
+            }
+            spec.assert_eq(hid, 0, "no hidden rows")
+            o.show_hidden = 1
+            rows2 = model.build_rows(f.entries, f.count, o)
+            spec.assert_eq(rows2.len, f.count, "the hidden file is back")
+        }
+        spec.it("a filter narrows as you type, fuzzy by default") callback {
+            o = model.view_opts_new()
+            o.filter = "f2"
+            rows = model.build_rows(f.entries, f.count, o)
+            spec.assert_eq(rows.len, 1, "f2 matches file2.txt only")
+            spec.assert_str_eq(f.entries[rows[0].index].name, "file2.txt", "and it is file2.txt")
+            o.filter = "a"
+            rows2 = model.build_rows(f.entries, f.count, o)
+            spec.assert_true(rows2.len >= 4, "a matches several, got ${rows2.len}")
+            o.filter = ""
+            rows3 = model.build_rows(f.entries, f.count, o)
+            spec.assert_eq(rows3.len, f.count - 1, "an empty filter keeps everything visible")
+        }
+        spec.it("a filter with a star is a wildcard, not a fuzzy hunt") callback {
+            o = model.view_opts_new()
+            o.fuzzy = 0
+            o.filter = "*.txt"
+            rows = model.build_rows(f.entries, f.count, o)
+            spec.assert_eq(rows.len, 5, "five .txt files, got ${rows.len}")
+        }
+        spec.it("several sort keys apply in order") callback {
+            o = model.view_opts_new()
+            o.keys = make([]model.SortKey, 2)
+            o.keys[0] = model.SortKey { col: model.COL_EXT, desc: 0 }
+            o.keys[1] = model.SortKey { col: model.COL_NAME, desc: 0 }
+            o.nkeys = 2
+            o.folders_first = 0
+            rows = model.build_rows(f.entries, f.count, o)
+            // By extension, the entries with no extension come first (an
+            // empty string sorts before ".gz"), then .gz, then .md, then
+            // the .txt files in name order.
+            exts = make([]string, rows.len)
+            for (i = 0; i < rows.len; i++) {
+                exts[i] = model.entry_ext(f.entries[rows[i].index])
+            }
+            spec.assert_str_eq(exts[0], "", "no extension first")
+            // Every extension is never less than the one before it.
+            for (i = 1; i < rows.len; i++) {
+                spec.assert_true(model.natural_cmp(exts[i - 1], exts[i], 1) <= 0,
+                    "${exts[i - 1]} then ${exts[i]}")
+            }
+            // Within one extension, names ascend.
+            run = exts[0]
+            prev = f.entries[rows[0].index].name
+            for (i = 1; i < rows.len; i++) {
+                e = f.entries[rows[i].index]
+                if string.equals(exts[i], run) == 1 {
+                    spec.assert_true(model.natural_cmp(prev, e.name, 1) <= 0,
+                        "${prev} then ${e.name} within ${run}")
+                    prev = e.name
+                } else {
+                    run = exts[i]
+                    prev = e.name
+                }
+            }
+        }
+        spec.it("grouping puts a header row above each group") callback {
+            o = model.view_opts_new()
+            o.group = model.GROUP_KIND
+            o.now = 1700000000
+            rows = model.build_rows(f.entries, f.count, o)
+            headers = 0
+            last = ""
+            for (i = 0; i < rows.len; i++) {
+                if rows[i].kind == model.ROW_GROUP {
+                    headers = headers + 1
+                    spec.assert_true(string.equals(rows[i].group, last) == 0,
+                        "no two headers in a row: ${rows[i].group}")
+                    last = rows[i].group
+                }
+            }
+            spec.assert_true(headers >= 3, "at least three groups, got ${headers}")
+            spec.assert_eq(rows.len, f.count - 1 + headers, "headers plus the visible entries")
+        }
+        spec.it("group and sort are independent: grouped by kind, sorted by name inside") callback {
+            o = model.view_opts_new()
+            o.group = model.GROUP_KIND
+            o.keys = make([]model.SortKey, 1)
+            o.keys[0] = model.SortKey { col: model.COL_NAME, desc: 0 }
+            o.nkeys = 1
+            o.now = 1700000000
+            rows = model.build_rows(f.entries, f.count, o)
+            // Walk the File group and check its names ascend.
+            prev = ""
+            in_files = 0
+            for (i = 0; i < rows.len; i++) {
+                if rows[i].kind == model.ROW_GROUP {
+                    in_files = 0
+                    if string.equals(rows[i].group, "File") == 1 { in_files = 1 }
+                    continue
+                }
+                if in_files == 1 {
+                    n = f.entries[rows[i].index].name
+                    if string.length(prev) > 0 {
+                        spec.assert_true(model.natural_cmp(prev, n, 1) <= 0,
+                            "${prev} then ${n} inside the File group")
+                    }
+                    prev = n
+                }
+            }
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
+
+main() {
+    rc = 0
+    rc = rc + natural_order()
+    rc = rc + listing()
+    rc = rc + views()
+    return rc
+}

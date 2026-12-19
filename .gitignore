@@ -3,3 +3,6 @@
 /inputs/FileExplorer-screenshots/
 /inputs/gpl-pictures/*/*.png
 /inputs/gpl-pictures/*/*.gif
+/build/
+/ext/aether-ui/build/
+*.dSYM/

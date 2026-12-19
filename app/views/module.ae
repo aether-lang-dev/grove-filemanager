@@ -1,0 +1,189 @@
+// views — the windows onto the model: the details grid, and what it does
+// when someone clicks, double-clicks, sorts or types in it.
+//
+// The grid is virtualised and made with zero visible rows and columns, so
+// it fills whatever region it is given and follows the window as it grows
+// and shrinks. A folder of 100,000 files shows its rows because the grid
+// builds the twenty that are on screen, not because the model is small.
+//
+// Selection is the app's, not the grid's. The grid's own selection is one
+// rectangle, and a file manager needs a set: ctrl-click toggles one row
+// out of ten thousand, "select all .txt" picks rows that are nowhere near
+// each other. So the app keeps a flag per row and paints it through
+// cell_style, and the grid's rectangle is left to be the keyboard cursor.
+
+exports(details_grid, apply_selection_painting, selection_style, row_style)
+
+import std.string
+import std.map
+import ui
+import model
+import session
+
+// ── Painting ─────────────────────────────────────────────────────────
+//
+// Two styles the grid asks for per cell: the row's own (a group header, a
+// colour rule) and the selection over it. They are separate functions so
+// the colour rules can be edited without touching the selection.
+
+// The selection's background and foreground, light or dark.
+selection_style(dark: int) -> string {
+    if dark == 1 { return "background: #2a4d7a; color: #ffffff" }
+    return "background: #cfe2ff; color: #101418"
+}
+
+// One row's own style: a group header stands out, and a colour rule's
+// pattern may have said something about the file.
+row_style(app: *session.App, row: model.Row) -> string {
+    if row.kind == model.ROW_GROUP {
+        if ui.is_dark_mode() == 1 {
+            return "background: #1b1f24; color: #9fb4cc; font-weight: bold"
+        }
+        return "background: #eef1f5; color: #40506a; font-weight: bold"
+    }
+    e = app.folder.entries[row.index]
+    if app.rules != null {
+        n = 0
+        while n < app.nrules {
+            r = app.rules[n]
+            if string.length(r.pattern) == 0 || model.glob_match(r.pattern, e.name) == 1 {
+                return r.attr
+            }
+            n = n + 1
+        }
+    }
+    return ""
+}
+
+// ── The grid ─────────────────────────────────────────────────────────
+
+details_grid(app: *session.App) -> ptr {
+    g = ui.datagrid(0, session.NCOLS, 0, 0, 0) {
+        ui.cells() callback |r: int, c: int| {
+            return cell_text(app, r, c)
+        }
+        ui.headers() callback |c: int| {
+            return session.col_title(c)
+        }
+        ui.cell_style() callback |r: int, c: int| {
+            return cell_style(app, r, c)
+        }
+        ui.on_cell_click() callback |r: int, c: int| {
+            click_cell(app, r, c)
+        }
+        ui.on_cell_activate() callback |r: int, c: int| {
+            session.activate_row(app, r)
+        }
+        ui.on_cell_double_click() callback |r: int, c: int| {
+            session.activate_row(app, r)
+        }
+        ui.on_header_click() callback |c: int| {
+            header_clicked(app, c)
+        }
+    }
+    _w = ui.datagrid_set_col_width(g, session.C_NAME, 460)
+    _w2 = ui.datagrid_set_col_width(g, session.C_SIZE, 90)
+    _w3 = ui.datagrid_set_col_width(g, session.C_KIND, 110)
+    _w4 = ui.datagrid_set_col_width(g, session.C_MTIME, 150)
+    _w5 = ui.datagrid_set_col_width(g, session.C_EXT, 90)
+    _w6 = ui.datagrid_set_col_width(g, session.C_TAGS, 130)
+    app.grid = g
+    return g
+}
+
+// What a cell says.
+cell_text(app: *session.App, r: int, c: int) -> string {
+    if r < 0 || r >= app.nrows { return "" }
+    row = app.rows[r]
+    if row.kind == model.ROW_GROUP {
+        if c == 0 { return row.group }
+        return ""
+    }
+    e = app.folder.entries[row.index]
+    if c == session.C_NAME { return e.name }
+    if c == session.C_SIZE {
+        if e.kind == model.KIND_DIR { return "" }
+        if e.sized == 0 { return "…" }
+        return model.format_size(e.size, app.size_units)
+    }
+    if c == session.C_KIND { return model.kind_label(e) }
+    if c == session.C_MTIME {
+        if e.sized == 0 { return "" }
+        return model.format_date(e.mtime, app.now)
+    }
+    if c == session.C_EXT {
+        x = model.entry_ext(e)
+        if string.length(x) == 0 { return "" }
+        return string.substring(x, 1, string.length(x))
+    }
+    if c == session.C_TAGS {
+        if app.tags == null { return "" }
+        t, _te = map.get_string(app.tags, e.path)
+        return t
+    }
+    return ""
+}
+
+// What a cell looks like: the row's own style, then the selection over it.
+cell_style(app: *session.App, r: int, c: int) -> string {
+    if r < 0 || r >= app.nrows { return "" }
+    base = row_style(app, app.rows[r])
+    if session.is_selected(app, r) == 1 {
+        sel = selection_style(ui.is_dark_mode())
+        if string.length(base) > 0 { return "${base}; ${sel}" }
+        return sel
+    }
+    return base
+}
+
+// ── Clicks ───────────────────────────────────────────────────────────
+
+// A click on a cell: the cursor moves, and the selection follows whatever
+// the modifier keys were doing when the menu or the click opened.
+click_cell(app: *session.App, r: int, c: int) {
+    if r < 0 || r >= app.nrows { return }
+    if app.rows[r].kind == model.ROW_GROUP { return }
+    mods = ui.modifiers()
+    shift = mods & 1
+    ctrl = (mods & 2) / 2
+    cmd = (mods & 8) / 8
+    extra = ctrl + cmd
+    if shift == 1 && app.anchor >= 0 {
+        // From the anchor to here, and nothing else changes.
+        session.clear_selection(app)
+        lo = app.anchor
+        hi = r
+        if lo > hi { lo = r; hi = app.anchor }
+        for (i = lo; i <= hi; i++) {
+            if app.rows[i].kind == model.ROW_ENTRY { session.set_selected(app, i, 1) }
+        }
+        app.cursel = r
+    } else {
+        if extra == 1 {
+            session.toggle_selected(app, r)
+            return
+        }
+        session.clear_selection(app)
+        session.set_selected(app, r, 1)
+        app.cursel = r
+        app.anchor = r
+    }
+    session.refresh(app)
+    session.set_status(app, session.status_text(app))
+}
+
+// A header click sorts by that column; with Shift held it ADDS a key
+// rather than replacing the order, which is how several sort keys are
+// built up.
+header_clicked(app: *session.App, c: int) {
+    mods = ui.modifiers()
+    if (mods & 1) == 1 {
+        session.add_sort(app, session.col_sort_of(c))
+    } else {
+        session.set_sort(app, session.col_sort_of(c))
+    }
+}
+
+apply_selection_painting(app: *session.App) {
+    session.refresh(app)
+}

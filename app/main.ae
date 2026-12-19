@@ -1,0 +1,60 @@
+// Grove — the shipped configuration.
+//
+// This file IS the app's defaults, written in the same language a user
+// writes their own configuration in (PROMPT.md §9). A user's
+// `my-explorer.ae` imports the explorer, says what it wants differently,
+// and is the program's entry point:
+//
+//   import explorer (*)
+//
+//   main() {
+//       explorer("My Files") {
+//           start_in("~/Projects")
+//           key("Cmd+Shift+H", "view.toggle_hidden")
+//           colour_rule("*.log", "color: #6b7280")
+//           place("Work", "~/work")
+//       }
+//   }
+//
+// `ae run my-explorer.ae` starts it. There is no YAML, JSON or INI file
+// for anything a person would write by hand; what the app changes about
+// itself (window size, column widths, the last tabs) goes to its own
+// state file, which is not here.
+
+import explorer (*)
+import std.string
+import std.fs
+import std.os (os_getenv, args_count, args_get)
+
+main() {
+    explorer("Grove") {
+        // Where it opens. The environment wins, so a test or a screenshot
+        // can start it anywhere without editing this file.
+        start_in("~")
+        window_size(1280, 800)
+
+        // The order a folder opens in: folders above files, names in
+        // natural order, case ignored.
+        folders_first_at(1)
+        size_units_at(1024)
+
+        // The places in the sidebar, after the ones the app always shows.
+        place("Projects", "~/Projects")
+        place("Trash", "~/.Trash")
+
+        // What a row looks like. First match wins, so these sit above
+        // anything the app ships.
+        colour_rule("*.log", "color: #6b7280")
+        colour_rule("*~", "color: #9aa3ad")
+        colour_rule("*.tmp", "color: #9aa3ad")
+        colour_rule("*.bak", "color: #9aa3ad")
+
+        // Keys the app does not bind itself.
+        key("Cmd+Shift+G", "view.group_none")
+
+        // An action of the user's own: run a program with the selection's
+        // folder as its working directory.
+        action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",
+               "terminal", "cd \${sel.dir}")
+    }
+}

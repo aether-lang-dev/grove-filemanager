@@ -1,0 +1,641 @@
+// explorer — the app's shape, written as a DSL.
+//
+// The window, the commands, the keys, the menus, the columns, the colour
+// rules and the places in the sidebar are declared in one trailing block,
+// in the same language a user writes their own configuration in.
+// `app/main.ae` is that block with the shipped defaults; a user's
+// `my-explorer.ae` imports this module, overrides what it wants, and is
+// the program's entry point. There is no settings file for anything a
+// person would write by hand.
+//
+//   import explorer (*)
+//
+//   main() {
+//       explorer("Files") {
+//           start_in("~/Projects")
+//           key("Cmd+Shift+H", "view.toggle_hidden")
+//           colour_rule("*.log", "color: #6b7280")
+//           action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",
+//                  "terminal", "cd ${sel.dir}")
+//           hide_action("view.group_size")
+//       }
+//   }
+//
+// `ae run my-explorer.ae` starts it.
+//
+// The window itself is built by `run_explorer`, which takes the finished
+// config and nothing else: the DSL declares, the builder assembles, and
+// the session holds what changes. Keeping those three apart is what lets
+// a spec build a config, run it, and read the window back.
+
+exports(
+    explorer, Config, Cmd, cfg_new,
+    start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
+    key, colour_rule, place, favourite, action, hide_action, rename_action,
+    group_actions, run_explorer, expand
+)
+
+import std.string
+import std.fs
+import std.list
+import std.os (os_getenv)
+import ui
+// The in-block words and the builders, called bare. A dotted `ui.height(40)`
+// inside a block does NOT get the ambient receiver injected — it compiles,
+// sizes nothing, and the bar quietly balloons to half the window. The bare
+// form is the one the toolkit's own examples use, and the one that works.
+import ui (Widget, window, vstack, hstack, text, text_wrapped, btn, spacer, divider,
+    height, width, weight, min_width, min_height, bg_color, text_color,
+    font_size, font_bold, content_inset, textfield, textfield_bound,
+    text_bound, splitview, split_set_position, scrollview, datagrid,
+    clear_children, on_layout,
+    menu_bar, menu, menu_item_command, menu_separator, menu_bar_add,
+    attach_menu_bar, keymap, keymap_register, keymap_bind, keymap_attach,
+    command, enable_test_server, is_dark_mode)
+import model
+import session
+import views
+
+// ── The configuration ────────────────────────────────────────────────
+
+// A command: an id, a label, the key it answers to, what it does and the
+// argument it does it with. Every action in the app is one of these, so
+// the menus, the toolbar and the keystrokes grey out and fire together,
+// and a user's config can add to the list or change what is in it.
+struct Cmd {
+    id: string
+    label: string
+    accel: string
+    kind: string       // "builtin" for the app's own, else what it runs
+    arg: string        // its argument, a template over ${sel.…} and ${dir}
+    group: string      // the menu it belongs to
+    hidden: int
+}
+
+struct Config {
+    // The command handles live in a list beside the commands, not in them:
+    // a value struct inside an array cannot carry a pointer the borrow
+    // checker thinks outlives the call, and a list can.
+    handles: ptr
+    title: string
+    width: int
+    height: int
+    start: string
+    start_hidden: int
+    folders_first: int
+    units: int
+    cmds: Cmd[]
+    ncmds: int
+    keys: string[]       // "combo<TAB>id"
+    nkeys: int
+    rules: model.ColourRule[]
+    nrules: int
+    places: string[]     // "label<TAB>path"
+    nplaces: int
+    favs: string[]       // "label<TAB>path"
+    nfavs: int
+}
+
+cmd_make(id: string, label: string, accel: string, kind: string, arg: string, group: string) -> Cmd {
+    return Cmd {
+        id: id, label: label, accel: accel, kind: kind, arg: arg,
+        group: group, hidden: 0
+    }
+}
+
+cfg_new(title: string, w: int, h: int) -> *Config {
+    c = heap.new(Config)
+    c.title = title
+    c.width = w
+    c.height = h
+    c.start = ""
+    c.start_hidden = 0
+    c.folders_first = 1
+    c.units = 1024
+    c.cmds = make([]Cmd, 0)
+    c.ncmds = 0
+    c.handles = list.list_new()
+    c.keys = make([]string, 0)
+    c.nkeys = 0
+    c.rules = make([]model.ColourRule, 0)
+    c.nrules = 0
+    c.places = make([]string, 0)
+    c.nplaces = 0
+    c.favs = make([]string, 0)
+    c.nfavs = 0
+    return c
+}
+
+// ── The configuration's words ────────────────────────────────────────
+//
+// Each takes the config as its hidden first parameter, so inside
+// `explorer(…) { … }` they read as statements about the app.
+
+start_in(_ctx: ptr, path: string) {
+    c = _ctx as *Config
+    c.start = path
+}
+
+window_size(_ctx: ptr, w: int, h: int) {
+    c = _ctx as *Config
+    c.width = w
+    c.height = h
+}
+
+show_hidden_at_start(_ctx: ptr) {
+    c = _ctx as *Config
+    c.start_hidden = 1
+}
+
+folders_first_at(_ctx: ptr, on: int) {
+    c = _ctx as *Config
+    c.folders_first = on
+}
+
+size_units_at(_ctx: ptr, units: int) {
+    c = _ctx as *Config
+    c.units = units
+}
+
+// A key. The combo is aether-ui's spelling: "Cmd+Shift+H", "Ctrl+F", "F2".
+key(_ctx: ptr, combo: string, id: string) {
+    c = _ctx as *Config
+    wider = make([]string, c.nkeys + 1)
+    for (i = 0; i < c.nkeys; i++) { wider[i] = c.keys[i] }
+    wider[c.nkeys] = "${combo}\t${id}"
+    c.keys = wider
+    c.nkeys = c.nkeys + 1
+}
+
+// A colour rule: a wildcard over the name, and the style it gives the
+// row. First match wins, so a user's rules go above the shipped ones.
+colour_rule(_ctx: ptr, pattern: string, attr: string) {
+    c = _ctx as *Config
+    r = model.colour_rule_new(pattern, attr)
+    wider = make([]model.ColourRule, c.nrules + 1)
+    for (i = 0; i < c.nrules; i++) { wider[i] = c.rules[i] }
+    wider[c.nrules] = r
+    c.rules = wider
+    c.nrules = c.nrules + 1
+}
+
+// A place in the sidebar: a label and where it goes.
+place(_ctx: ptr, label: string, path: string) {
+    c = _ctx as *Config
+    wider = make([]string, c.nplaces + 1)
+    for (i = 0; i < c.nplaces; i++) { wider[i] = c.places[i] }
+    wider[c.nplaces] = "${label}\t${path}"
+    c.places = wider
+    c.nplaces = c.nplaces + 1
+}
+
+// A favourite, which the sidebar reorders and groups.
+favourite(_ctx: ptr, label: string, path: string) {
+    c = _ctx as *Config
+    wider = make([]string, c.nfavs + 1)
+    for (i = 0; i < c.nfavs; i++) { wider[i] = c.favs[i] }
+    wider[c.nfavs] = "${label}\t${path}"
+    c.favs = wider
+    c.nfavs = c.nfavs + 1
+}
+
+// An action: an id, a label, the key it answers to, what it does and the
+// argument it does it with. The id is stable, so `hide_action`,
+// `rename_action` and `group_actions` can change a built-in without
+// rewriting it — the modify layer PROMPT.md §8 asks for.
+action(_ctx: ptr, id: string, label: string, accel: string, kind: string, arg: string) {
+    c = _ctx as *Config
+    cm = cmd_make(id, label, accel, kind, arg, "Tools")
+    wider = make([]Cmd, c.ncmds + 1)
+    for (i = 0; i < c.ncmds; i++) { wider[i] = c.cmds[i] }
+    wider[c.ncmds] = cm
+    c.cmds = wider
+    c.ncmds = c.ncmds + 1
+}
+
+hide_action(_ctx: ptr, id: string) {
+    c = _ctx as *Config
+    for (i = 0; i < c.ncmds; i++) {
+        if string.equals(c.cmds[i].id, id) == 1 { c.cmds[i].hidden = 1 }
+    }
+}
+
+rename_action(_ctx: ptr, id: string, label: string) {
+    c = _ctx as *Config
+    for (i = 0; i < c.ncmds; i++) {
+        if string.equals(c.cmds[i].id, id) == 1 { c.cmds[i].label = label }
+    }
+}
+
+group_actions(_ctx: ptr, id: string, group: string) {
+    c = _ctx as *Config
+    for (i = 0; i < c.ncmds; i++) {
+        if string.equals(c.cmds[i].id, id) == 1 { c.cmds[i].group = group }
+    }
+}
+
+// The command object for a command, or 0 when there is none.
+cmd_handle(c: *Config, i: int) -> ptr {
+    if c.handles == null { return null }
+    if i < 0 || i >= list.list_size(c.handles) { return null }
+    h = list.get_raw(c.handles, i)
+    if h == null { return null }
+    return h
+}
+
+cmd_index(c: *Config, id: string) -> int {
+    for (i = 0; i < c.ncmds; i++) {
+        if string.equals(c.cmds[i].id, id) == 1 { return i }
+    }
+    return -1
+}
+
+// ── "~", "$NAME" and "${NAME}" in a path ─────────────────────────────
+
+expand(p: string) -> string {
+    if string.length(p) == 0 { return p }
+    if string.equals(p, "~") == 1 {
+        home = os_getenv("HOME")
+        if string.length(home) > 0 { return home }
+        return p
+    }
+    if string.starts_with(p, "~/") == 1 {
+        home = os_getenv("HOME")
+        if string.length(home) > 0 {
+            return "${home}${string.substring(p, 1, string.length(p))}"
+        }
+    }
+    if string.starts_with(p, "$") == 1 {
+        name = string.substring(p, 1, string.length(p))
+        v = os_getenv(name)
+        if string.length(v) > 0 { return v }
+    }
+    return p
+}
+
+// ── The builder ──────────────────────────────────────────────────────
+
+_explorer_factory() -> ptr {
+    return cfg_new("Grove", 1280, 800)
+}
+
+builder explorer(title: string) with _explorer_factory {
+    c = _builder as *Config
+    c.title = title
+    run_explorer(c)
+}
+
+// ── Running ──────────────────────────────────────────────────────────
+
+run_explorer(c: *Config) {
+    // Where to start: the config says, then the environment, then home.
+    start = c.start
+    env_start = os_getenv("EXPLORER_START")
+    if string.length(env_start) > 0 { start = env_start }
+    if string.length(start) == 0 {
+        home = os_getenv("HOME")
+        if string.length(home) > 0 { start = home } else { start = "/" }
+    }
+    start = expand(start)
+
+    app = session.app_new(start)
+    app.show_hidden = c.start_hidden
+    app.size_units = c.units
+    app.opts.folders_first = c.folders_first
+    app.rules = c.rules
+    app.nrules = c.nrules
+
+    // Every command the app has, as a handle the menus, the toolbar and
+    // the keymap can all attach to. Built here, once, because each one
+    // closes over `app` — and `app` does not change.
+    declare_commands(c, app)
+
+    path_state = ui.ui_state_s(start)
+    status_state = ui.ui_state_s("")
+    app.path_state = path_state
+    app.status = status_state
+
+    window(c.title, c.width, c.height) {
+        root = vstack(0) {
+            // The toolbar: where you have been, where you are, and the
+            // filter you are typing into. A bar of its own height, not a
+            // share of the window — `height(40)` and `weight(1)` in the
+            // same block fight, and weight wins.
+            hstack(6) {
+                height(40)
+                bg_color(0.95, 0.96, 0.97, 1.0)
+                btn("‹") callback { session.go_back(app) }
+                btn("›") callback { session.go_forward(app) }
+                btn("↑") callback { session.go_up(app) }
+                app.crumb = hstack(3) { }
+                spacer()
+                textfield("Filter…") callback |val: string| {
+                    session.set_filter(app, val)
+                }
+            }
+
+            // Sidebar | files. The divider opens at 220 and holds it.
+            body = splitview("h") {
+                weight(1)
+                min_width(150)
+                // The sidebar: places, favourites, and the volumes with
+                // how much of each is gone.
+                vstack(3) {
+                    width(220)
+                    min_width(150)
+                    bg_color(0.92, 0.93, 0.95, 1.0)
+                    text("Places") { font_bold() }
+                    btn("Home") callback { session.navigate(app, expand("~")) }
+                    btn("Desktop") callback { session.navigate(app, expand("~/Desktop")) }
+                    btn("Documents") callback { session.navigate(app, expand("~/Documents")) }
+                    btn("Downloads") callback { session.navigate(app, expand("~/Downloads")) }
+                    divider()
+                    text("This computer") { font_bold() }
+                    drives_section(app)
+                    spacer()
+                }
+                // The files: one grid, virtualised, filling whatever is
+                // left of the window.
+                pane = vstack(0) {
+                    g = views.details_grid(app)
+                    app.grid = g
+                }
+                // A filling grid is given the region's height, which is
+                // what the toolkit says to do with one (datagrid_fit_height
+                // in ui/module.ae). Left to its own on_layout the grid here
+                // stopped at the height of its first rows and did not follow
+                // the window; GAPS.md has the repro.
+                app.pane = pane
+                on_layout(pane) callback |w: int, h: int| {
+                    ui.datagrid_fit_height(app.grid, h)
+                }
+            }
+            split_set_position(body, 220)
+
+            // The status bar: what is here, what is picked, what is free.
+            hstack(8) {
+                height(24)
+                bg_color(0.95, 0.96, 0.97, 1.0)
+                text_bound(status_state, "", "")
+                spacer()
+            }
+        }
+        content_inset(root)
+
+        build_menu_bar(c, app)
+        build_keymap(c)
+
+        port = os_getenv("AETHER_UI_TEST_PORT")
+        if string.length(port) > 0 { enable_test_server(9222) }
+
+        // The breadcrumb follows the folder, wherever the folder comes
+        // from: a click, a key, a double click, a drag.
+        app.after_navigate = |x: ptr| {
+            a = x as *session.App
+            rebuild_crumb(a)
+        }
+
+        // The first folder, once the grid exists to receive it.
+        session.navigate(app, start)
+        session.set_status(app, session.status_text(app))
+    }
+}
+
+// ── The sidebar's volumes ────────────────────────────────────────────
+
+// The volumes, each with how much of it is gone. Read from the mount
+// table once: a drive coming and going while the app is open is a gap
+// (GAPS.md), not something to poll for.
+drives_section(app: *session.App) {
+    n, _merr = fs.mounts()
+    if n <= 0 { return }
+    for (i = 0; i < n; i++) {
+        pt = fs.mount_point(i)
+        if string.length(pt) == 0 { continue }
+        // The root, and the volumes under /Volumes — and nothing else the
+        // mount table lists, which is mostly system corners and asset
+        // mounts no one browses to.
+        root_only = string.equals(pt, "/") == 1
+        volume = string.starts_with(pt, "/Volumes/") == 1
+        if root_only == 0 && volume == 0 { continue }
+        // A volume mounted under another one is not a place of its own.
+        under = 0
+        for (j = 0; j < n; j++) {
+            other = fs.mount_point(j)
+            if string.equals(other, pt) == 1 { continue }
+            if string.starts_with(pt, "${other}/") == 1 { under = 1 }
+        }
+        if under == 1 { continue }
+        tot, fr, _av, serr = fs.statvfs(pt)
+        if string.length(serr) != 0 { continue }
+        long used = 0
+        if tot > 0 { used = (tot - fr) * 100 / tot }
+        btn(pt) callback { session.navigate(app, pt) }
+        text("   ${model.format_size(fr, 1024)} free · ${used}% used") { font_size(11) }
+    }
+}
+
+// ── The breadcrumb ───────────────────────────────────────────────────
+//
+// Each segment is a button that goes there. A long path folds its middle
+// into "…", which shows the whole thing when pressed: a path of twenty
+// folders is not twenty buttons across a toolbar.
+
+const CRUMB_FIT = 8
+
+rebuild_crumb(app: *session.App) {
+    box = app.crumb
+    if box == ui.NO_WIDGET { return }
+    clear_children(box)
+    path = app.path
+    if string.length(path) == 0 { return }
+    parts = string.string_split(path, "/")
+    n = string.string_array_size(parts)
+    // A leading empty piece is the root's; the root button stands for it.
+    first = 0
+    if n > 0 && string.length(string.string_array_get(parts, 0)) == 0 { first = 1 }
+    // Every segment is a button whose parent is named: this function is
+    // not inside a builder block, so there is no ambient receiver for a
+    // bare `btn(…)` to attach to, and without the handle the buttons would
+    // be made and left floating at the end of the window.
+    btn(box as int, "/") callback { session.navigate(app, "/") }
+    shown_from = first
+    if app.crumb_full == 0 && n - first > CRUMB_FIT {
+        // The first segments, a fold, and the last few.
+        for (i = first; i < first + 2; i++) {
+            seg = string.string_array_get(parts, i)
+            prefix = path_upto(parts, i)
+            btn(box as int, seg) callback { session.navigate(app, prefix) }
+        }
+        btn(box as int, "…") callback {
+            app.crumb_full = 1
+            rebuild_crumb(app)
+        }
+        shown_from = n - 5
+        if shown_from < first + 2 { shown_from = first + 2 }
+    }
+    for (i = shown_from; i < n; i++) {
+        seg = string.string_array_get(parts, i)
+        if string.length(seg) == 0 { continue }
+        prefix = path_upto(parts, i)
+        btn(box as int, seg) callback { session.navigate(app, prefix) }
+    }
+    string.string_array_free(parts)
+}
+
+// The path up to and including segment `i`.
+path_upto(parts: ptr, i: int) -> string {
+    out = ""
+    for (k = 0; k <= i; k++) {
+        seg = string.string_array_get(parts, k)
+        if string.length(seg) == 0 { continue }
+        if string.length(out) == 0 { out = "/${seg}" } else { out = "${out}/${seg}" }
+    }
+    if string.length(out) == 0 { return "/" }
+    return out
+}
+
+// ── Menus ────────────────────────────────────────────────────────────
+
+build_menu_bar(c: *Config, app: *session.App) {
+    bar = ui.menu_bar()
+
+    gonav = ui.menu("Go")
+    add_item(gonav, c, "nav.back")
+    add_item(gonav, c, "nav.forward")
+    add_item(gonav, c, "nav.up")
+    ui.menu_separator(gonav)
+    add_item(gonav, c, "nav.reload")
+    ui.menu_bar_add(bar, gonav)
+
+    viewm = ui.menu("View")
+    add_item(viewm, c, "view.toggle_hidden")
+    ui.menu_separator(viewm)
+    add_item(viewm, c, "view.group_none")
+    add_item(viewm, c, "view.group_kind")
+    add_item(viewm, c, "view.group_date")
+    add_item(viewm, c, "view.group_size")
+    add_item(viewm, c, "view.group_ext")
+    ui.menu_bar_add(bar, viewm)
+
+    editm = ui.menu("Edit")
+    add_item(editm, c, "edit.select_all")
+    add_item(editm, c, "edit.invert")
+    add_item(editm, c, "edit.clear_selection")
+    ui.menu_bar_add(bar, editm)
+
+    toolsm = ui.menu("Tools")
+    for (i = 0; i < c.ncmds; i++) {
+        cm = c.cmds[i]
+        if cm.hidden == 1 { continue }
+        if string.equals(cm.group, "Tools") == 0 { continue }
+        h = cmd_handle(c, i)
+        if h == null { continue }
+        ui.menu_item_command(toolsm, h)
+    }
+    ui.menu_bar_add(bar, toolsm)
+
+    ui.attach_menu_bar(0, bar)
+}
+
+add_item(menu_handle: int, c: *Config, id: string) {
+    for (i = 0; i < c.ncmds; i++) {
+        cm = c.cmds[i]
+        if string.equals(cm.id, id) == 0 { continue }
+        if cm.hidden == 1 { return }
+        h = cmd_handle(c, i)
+        if h != null { ui.menu_item_command(menu_handle, h) }
+        return
+    }
+}
+
+// ── The commands ─────────────────────────────────────────────────────
+//
+// Every action the app has, declared once here with the id the config
+// refers to. A user's `action(…)` adds to this list; `hide_action`,
+// `rename_action` and `group_actions` change it without rewriting it.
+
+declare_commands(c: *Config, app: *session.App) {
+    // Go
+    register(c, "nav.back", "Back", "Cmd+[", "Go",
+        ui.command("Back", "Cmd+[", || { session.go_back(app) }))
+    register(c, "nav.forward", "Forward", "Cmd+]", "Go",
+        ui.command("Forward", "Cmd+]", || { session.go_forward(app) }))
+    register(c, "nav.up", "Up one folder", "Cmd+↑", "Go",
+        ui.command("Up one folder", "Cmd+↑", || { session.go_up(app) }))
+    register(c, "nav.reload", "Reload", "Cmd+R", "Go",
+        ui.command("Reload", "Cmd+R", || { session.navigate(app, app.path) }))
+
+    // View
+    register(c, "view.toggle_hidden", "Show hidden files", "Cmd+Shift+.", "View",
+        ui.command("Show hidden files", "Cmd+Shift+.", || { session.toggle_hidden(app) }))
+    register(c, "view.group_none", "No grouping", "Cmd+Shift+G", "View",
+        ui.command("No grouping", "Cmd+Shift+G", || { session.set_group(app, model.GROUP_NONE) }))
+    register(c, "view.group_kind", "Group by kind", "", "View",
+        ui.command("Group by kind", "", || { session.set_group(app, model.GROUP_KIND) }))
+    register(c, "view.group_date", "Group by date", "", "View",
+        ui.command("Group by date", "", || { session.set_group(app, model.GROUP_DATE) }))
+    register(c, "view.group_size", "Group by size", "", "View",
+        ui.command("Group by size", "", || { session.set_group(app, model.GROUP_SIZE) }))
+    register(c, "view.group_ext", "Group by extension", "", "View",
+        ui.command("Group by extension", "", || { session.set_group(app, model.GROUP_EXT) }))
+
+    // Edit
+    register(c, "edit.select_all", "Select all", "Cmd+A", "Edit",
+        ui.command("Select all", "Cmd+A", || { session.select_all(app) }))
+    register(c, "edit.invert", "Invert selection", "Cmd+Shift+A", "Edit",
+        ui.command("Invert selection", "Cmd+Shift+A", || { session.invert_selection(app) }))
+    register(c, "edit.clear_selection", "Clear selection", "Cmd+D", "Edit",
+        ui.command("Clear selection", "Cmd+D", || {
+            session.clear_selection(app)
+            session.refresh(app)
+            session.set_status(app, session.status_text(app))
+        }))
+}
+
+// Put one command in the config: a handle the menus, the toolbar and the
+// keymap all attach to, so greying it out greys all three. A config that
+// already named this id keeps its label, its key and its menu; only the
+// handle is replaced, which is what makes `hide_action` and friends work
+// on a built-in without rewriting it.
+register(c: *Config, id: string, label: string, accel: string, group: string, handle: @keep ptr) {
+    at = cmd_index(c, id)
+    if at >= 0 {
+        // A config that named this id keeps its label, its key and its
+        // menu; only the handle is replaced.
+        list.list_set(c.handles, at, handle)
+        return
+    }
+    cm = cmd_make(id, label, accel, "builtin", "", group)
+    wider = make([]Cmd, c.ncmds + 1)
+    for (i = 0; i < c.ncmds; i++) { wider[i] = c.cmds[i] }
+    wider[c.ncmds] = cm
+    c.cmds = wider
+    c.ncmds = c.ncmds + 1
+    // A slot per command, so the handles line up with the commands.
+    while list.list_size(c.handles) < c.ncmds { list.list_add(c.handles, null) }
+    list.list_set(c.handles, c.ncmds - 1, handle)
+}
+
+// ── The keymap ───────────────────────────────────────────────────────
+
+build_keymap(c: *Config) {
+    km = ui.keymap(null)
+    for (i = 0; i < c.ncmds; i++) {
+        cm = c.cmds[i]
+        h = cmd_handle(c, i)
+        if h == null { continue }
+        if string.length(cm.accel) == 0 { continue }
+        ui.keymap_register(km, cm.id, h)
+        ui.keymap_bind(km, cm.accel, cm.id)
+    }
+    // A key the config binds to one of those ids.
+    for (i = 0; i < c.nkeys; i++) {
+        binding = c.keys[i]
+        tab = model.index_of_last(binding, "\t")
+        combo = string.substring(binding, 0, tab)
+        id = string.substring(binding, tab + 1, string.length(binding))
+        ui.keymap_bind(km, combo, id)
+    }
+    ui.keymap_attach(km)
+}

@@ -1,0 +1,570 @@
+// session — what the explorer holds, and every way it changes.
+//
+// One struct, passed explicitly to the views and the chrome, which is what
+// keeps a folder refresh from disturbing the selection and the scroll
+// position: the refresh reads this and nothing else.
+//
+// The listing is the slow part and it never happens here. `load` hands the
+// disk to a worker and paints twice — once as soon as the names are in,
+// once more when the sizes and the sorted order are — so a folder of
+// 100,000 files shows rows in about ten milliseconds and settles in
+// about a third of a second.
+
+exports(
+    App, app_new, app_free,
+    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS,
+    col_title, col_sort_of,
+    load, rebuild, refresh,
+    navigate, go_up, go_back, go_forward, can_back, can_forward,
+    set_sort, add_sort, clear_sort, set_group, toggle_hidden, set_filter,
+    set_folders_first, set_fold_case, set_fuzzy,
+    row_at, entry_at, selected_count, selection_size,
+    is_selected, set_selected, toggle_selected, clear_selection, select_all,
+    select_matching, invert_selection, move_cursor, cursor_row,
+    open_cursor, activate_row,
+    status_text, set_status,
+    history_label
+)
+
+import std.string
+import std.fs
+import std.time
+import std.map
+import ui
+import model
+
+// ── The columns ──────────────────────────────────────────────────────
+//
+// What the details view shows, in the order it shows it. `col_sort_of`
+// names the model's column each one sorts by, so a header click and the
+// model's comparator can never disagree about what "size" means.
+
+const NCOLS = 6
+const C_NAME = 0
+const C_SIZE = 1
+const C_KIND = 2
+const C_MTIME = 3
+const C_EXT = 4
+const C_TAGS = 5
+
+col_title(c: int) -> string {
+    if c == C_NAME { return "Name" }
+    if c == C_SIZE { return "Size" }
+    if c == C_KIND { return "Kind" }
+    if c == C_MTIME { return "Modified" }
+    if c == C_EXT { return "Extension" }
+    if c == C_TAGS { return "Tags" }
+    return ""
+}
+
+// The model column a view column sorts by.
+col_sort_of(c: int) -> int {
+    if c == C_SIZE { return model.COL_SIZE }
+    if c == C_KIND { return model.COL_KIND }
+    if c == C_MTIME { return model.COL_MTIME }
+    if c == C_EXT { return model.COL_EXT }
+    return model.COL_NAME
+}
+
+// ── The app ──────────────────────────────────────────────────────────
+
+struct App {
+    // where we are
+    path: string
+    folder: *model.Folder
+    rows: model.Row[]
+    nrows: int
+
+    // the switches that change the order
+    opts: *model.ViewOpts
+    show_hidden: int
+    size_units: int        // 1024 or 1000
+
+    // the selection: a flag per row, so a paint is one read however many
+    // rows are selected, and the count travels beside it
+    sel: int[]
+    nsel: int
+    cursel: int
+    anchor: int
+
+    // history
+    hist: string[]
+    nhist: int
+    hpos: int
+
+    nvis: int               // the rows that are entries, not group headers
+    now: long               // "now", fixed per rebuild, so friendly dates
+                            // and date groups do not shift under a refresh
+    rules: model.ColourRule[]   // the colour rules, first match wins
+    nrules: int
+    // the listing in flight
+    gen: int               // bumped by every load; a late result from an
+                           // older one is dropped, not painted
+    loading: int
+    load_err: string
+
+    // the widgets that follow this state. The grid is a ptr, not a Widget:
+    // aether-ui's datagrid is its own handle space.
+    grid: ptr
+    crumb: ui.Widget       // the breadcrumb's box, refilled on every folder
+    pane: ui.Widget        // the region the grid fills
+    status: int            // a ui_state_s handle
+    title: int             // a ui_state_s handle
+    filter: int            // a ui_state_s handle
+    path_state: int        // the breadcrumb's, or the typed path's
+    after_navigate: fn     // the chrome's hook, run once a folder is under way
+    crumb_full: int        // the breadcrumb's middle folded open
+
+    // what the app has learned about files itself, which the disk does not
+    // tell it: tags, and when something appeared
+    tags: ptr              // a std.map of path -> tags
+    seen: ptr              // a std.map of path -> first-seen unix seconds
+}
+
+app_new(path: string) -> *App {
+    a = heap.new(App)
+    a.path = path
+    a.folder = model.folder_new(path)
+    a.rows = make([]model.Row, 0)
+    a.nrows = 0
+    a.opts = model.view_opts_new()
+    a.show_hidden = 0
+    a.size_units = 1024
+    a.sel = make([]int, 0)
+    a.nsel = 0
+    a.cursel = -1
+    a.anchor = -1
+    a.hist = make([]string, 0)
+    a.nhist = 0
+    a.hpos = -1
+    a.nvis = 0
+    a.now = time.now_ms() / 1000
+    a.rules = make([]model.ColourRule, 0)
+    a.nrules = 0
+    a.gen = 0
+    a.loading = 0
+    a.load_err = ""
+    a.grid = null
+    a.crumb = ui.NO_WIDGET
+    a.pane = ui.NO_WIDGET
+    a.status = 0
+    a.title = 0
+    a.filter = 0
+    a.path_state = 0
+    a.after_navigate = null
+    a.crumb_full = 0
+    a.tags = map.map_new()
+    a.seen = map.map_new()
+    return a
+}
+
+app_free(a: *App) {
+    if a.folder != null { heap.free(a.folder) }
+    heap.free(a)
+}
+
+// ── Loading ──────────────────────────────────────────────────────────
+//
+// Two deliveries from one navigation. The first is the names, which the
+// disk gives up in milliseconds; the second is everything else. A result
+// that arrives after the user has moved on is dropped by its generation,
+// so a slow network folder cannot paint over a folder that has since
+// changed.
+
+load(a: *App, path: string) {
+    a.gen = a.gen + 1
+    mygen = a.gen
+    a.loading = 1
+    a.load_err = ""
+    a.path = path
+    // A new folder means a new selection: the rows are not the same rows.
+    clear_selection(a)
+    a.cursel = -1
+    a.anchor = -1
+    a.nrows = 0
+    a.rows = make([]model.Row, 0)
+    a.sel = make([]int, 0)
+    a.nvis = 0
+    // The app owns the folder and the worker fills it, so no listing ever
+    // crosses the thread boundary as a pointer the app must keep.
+    a.folder = model.folder_new(path)
+    a.opts.quick = 1
+    refresh(a)
+
+    _job = ui.background(|| {
+        _n = model.list_into(a.folder, path)
+        return null
+    }) callback |_result: ptr| {
+        if a.gen != mygen { return }
+        a.opts.quick = 0
+        if a.folder.listed == 1 {
+            // First paint: the names, in the order they came off the disk.
+            // Sorting 100,000 of them is the second delivery's work, and
+            // waiting for it is the difference between instant and a third
+            // of a second.
+            rebuild(a)
+            set_status(a, status_text(a))
+            // Second: the sizes, and then the order they settle into.
+            _j2 = ui.background(|| {
+                model.stat_folder(a.folder, 0, -1)
+                return null
+            }) callback |_r2: ptr| {
+                if a.gen != mygen { return }
+                a.loading = 0
+                rebuild(a)
+                set_status(a, status_text(a))
+            }
+            if _j2 == 0 { a.loading = 0 }
+        } else {
+            a.loading = 0
+            a.load_err = a.folder.error
+            set_status(a, a.load_err)
+            refresh(a)
+        }
+    }
+    if _job == 0 {
+        // No thread could be had; list on the spot rather than show nothing.
+        _n = model.list_into(a.folder, path)
+        a.opts.quick = 0
+        if a.folder.listed == 1 {
+            model.stat_folder(a.folder, 0, -1)
+            rebuild(a)
+        } else {
+            a.loading = 0
+            a.load_err = a.folder.error
+        }
+        set_status(a, status_text(a))
+        refresh(a)
+    }
+}
+
+// Widen or shrink the selection's flag array to fit the rows now showing.
+grow_selection(a: *App) {
+    n = a.nrows
+    if a.sel.len == n { return }
+    fresh = make([]int, n)
+    keep = n
+    if a.sel.len < keep { keep = a.sel.len }
+    for (i = 0; i < keep; i++) { fresh[i] = a.sel[i] }
+    a.sel = fresh
+    if a.nsel > 0 {
+        // Recount: rows that are gone must not still be counted.
+        c = 0
+        for (i = 0; i < n; i++) { if a.sel[i] == 1 { c = c + 1 } }
+        a.nsel = c
+    }
+    if a.cursel >= n { a.cursel = -1 }
+    if a.anchor >= n { a.anchor = -1 }
+}
+
+refresh(a: *App) {
+    if a.grid == null { return }
+    _r = ui.datagrid_set_rows(a.grid, a.nrows)
+    // The region's height, handed to the grid: a filling grid is given the
+    // room it has (that is what datagrid_fit_height is for), and left to
+    // its own layout it stopped at the height of its first rows.
+    if a.pane != ui.NO_WIDGET {
+        ph = ui.get_height(a.pane)
+        if ph > 0 { ui.datagrid_fit_height(a.grid, ph) }
+    }
+    _f = ui.datagrid_refresh(a.grid)
+}
+
+// ── History ──────────────────────────────────────────────────────────
+
+navigate(a: *App, path: string) {
+    real, _k, _e = fs.realpath(path)
+    if string.length(real) > 0 { path = real }
+    // Walking back through history and then forward again drops the
+    // forward branch, the way a browser's does.
+    if a.hpos < a.nhist - 1 {
+        a.nhist = a.hpos + 1
+    }
+    if a.nhist == a.hist.len {
+        wider = make([]string, a.nhist + 16)
+        for (i = 0; i < a.nhist; i++) { wider[i] = a.hist[i] }
+        a.hist = wider
+    }
+    a.hist[a.nhist] = path
+    a.nhist = a.nhist + 1
+    a.hpos = a.nhist - 1
+    if a.path_state != 0 { ui.ui_set_s(a.path_state, path) }
+    load(a, path)
+    // The chrome follows: the breadcrumb, the title, the sidebar's idea of
+    // where you are. Held here so every road to a new folder — a click, a
+    // key, a double click, a drag — takes the same one.
+    if a.after_navigate != null { call(a.after_navigate, a) }
+}
+
+go_up(a: *App) {
+    p = fs.path_dirname(a.path)
+    if string.length(p) == 0 { return }
+    if string.equals(p, a.path) == 1 { return }
+    navigate(a, p)
+}
+
+can_back(a: *App) -> int { return a.hpos > 0 }
+can_forward(a: *App) -> int { return a.hpos < a.nhist - 1 }
+
+go_back(a: *App) {
+    if can_back(a) == 0 { return }
+    a.hpos = a.hpos - 1
+    load(a, a.hist[a.hpos])
+}
+
+go_forward(a: *App) {
+    if can_forward(a) == 0 { return }
+    a.hpos = a.hpos + 1
+    load(a, a.hist[a.hpos])
+}
+
+history_label(a: *App) -> string {
+    return "${a.hpos + 1} of ${a.nhist}"
+}
+
+// ── The switches ─────────────────────────────────────────────────────
+
+rebuild(a: *App) {
+    if a.folder == null { return }
+    a.now = time.now_ms() / 1000
+    a.opts.show_hidden = a.show_hidden
+    a.rows = model.build_rows(a.folder.entries, a.folder.count, a.opts)
+    a.nrows = a.rows.len
+    count_visible(a)
+    grow_selection(a)
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+set_sort(a: *App, col: int) {
+    // A header click replaces the order, and toggles it when the click
+    // lands on the column already leading.
+    if a.opts.nkeys == 1 && a.opts.keys[0].col == col {
+        a.opts.keys[0].desc = 1 - a.opts.keys[0].desc
+    } else {
+        a.opts.keys = make([]model.SortKey, 1)
+        a.opts.keys[0] = model.SortKey { col: col, desc: 0 }
+        a.opts.nkeys = 1
+    }
+    rebuild(a)
+}
+
+// Shift-click a header adds a key rather than replacing the order.
+add_sort(a: *App, col: int) {
+    for (i = 0; i < a.opts.nkeys; i++) {
+        if a.opts.keys[i].col == col {
+            a.opts.keys[i].desc = 1 - a.opts.keys[i].desc
+            rebuild(a)
+            return
+        }
+    }
+    wider = make([]model.SortKey, a.opts.nkeys + 1)
+    for (i = 0; i < a.opts.nkeys; i++) { wider[i] = a.opts.keys[i] }
+    wider[a.opts.nkeys] = model.SortKey { col: col, desc: 0 }
+    a.opts.keys = wider
+    a.opts.nkeys = a.opts.nkeys + 1
+    rebuild(a)
+}
+
+clear_sort(a: *App) {
+    a.opts.keys = make([]model.SortKey, 1)
+    a.opts.keys[0] = model.SortKey { col: model.COL_NAME, desc: 0 }
+    a.opts.nkeys = 1
+    rebuild(a)
+}
+
+set_group(a: *App, mode: int) {
+    a.opts.group = mode
+    a.opts.now = time.now_ms() / 1000
+    rebuild(a)
+}
+
+toggle_hidden(a: *App) {
+    a.show_hidden = 1 - a.show_hidden
+    rebuild(a)
+}
+
+set_filter(a: *App, text: string) {
+    a.opts.filter = text
+    rebuild(a)
+}
+
+set_folders_first(a: *App, on: int) {
+    a.opts.folders_first = on
+    rebuild(a)
+}
+
+set_fold_case(a: *App, on: int) {
+    a.opts.fold = on
+    a.opts.case_sensitive = 1 - on
+    rebuild(a)
+}
+
+set_fuzzy(a: *App, on: int) {
+    a.opts.fuzzy = on
+    rebuild(a)
+}
+
+// ── The selection ────────────────────────────────────────────────────
+
+row_at(a: *App, r: int) -> model.Row {
+    if r < 0 || r >= a.nrows { return model.row_new(model.ROW_GROUP, -1, "") }
+    return a.rows[r]
+}
+
+entry_at(a: *App, r: int) -> model.Entry {
+    row = row_at(a, r)
+    if row.kind != model.ROW_ENTRY { return model.entry_blank() }
+    return a.folder.entries[row.index]
+}
+
+is_selected(a: *App, r: int) -> int {
+    if r < 0 || r >= a.sel.len { return 0 }
+    return a.sel[r]
+}
+
+set_selected(a: *App, r: int, on: int) {
+    if r < 0 || r >= a.sel.len { return }
+    if a.sel[r] == on { return }
+    if on == 1 { a.nsel = a.nsel + 1 } else { a.nsel = a.nsel - 1 }
+    a.sel[r] = on
+}
+
+toggle_selected(a: *App, r: int) {
+    set_selected(a, r, 1 - is_selected(a, r))
+    a.cursel = r
+    a.anchor = r
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+clear_selection(a: *App) {
+    for (i = 0; i < a.sel.len; i++) { a.sel[i] = 0 }
+    a.nsel = 0
+}
+
+select_all(a: *App) {
+    clear_selection(a)
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind == model.ROW_ENTRY { set_selected(a, i, 1) }
+    }
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+// Select every row whose name matches a wildcard.
+select_matching(a: *App, pattern: string) {
+    clear_selection(a)
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        e = a.folder.entries[a.rows[i].index]
+        if model.glob_match(pattern, e.name) == 1 { set_selected(a, i, 1) }
+    }
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+invert_selection(a: *App) {
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        set_selected(a, i, 1 - is_selected(a, i))
+    }
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+selected_count(a: *App) -> int { return a.nsel }
+
+// The total size of what is selected, folders counted as zero until their
+// size is known.
+selection_size(a: *App) -> long {
+    long total = 0
+    for (i = 0; i < a.nrows; i++) {
+        if is_selected(a, i) == 0 { continue }
+        e = a.folder.entries[a.rows[i].index]
+        if e.kind != model.KIND_DIR { total = total + e.size }
+    }
+    return total
+}
+
+move_cursor(a: *App, delta: int) {
+    if a.nrows == 0 { return }
+    r = a.cursel
+    if r < 0 { r = 0 } else { r = r + delta }
+    step = 1
+    if delta < 0 { step = -1 }
+    while r >= 0 && r < a.nrows && a.rows[r].kind == model.ROW_GROUP {
+        r = r + step
+    }
+    if r < 0 { r = 0 }
+    if r >= a.nrows { r = a.nrows - 1 }
+    a.cursel = r
+    _s = ui.datagrid_select(a.grid, r, 0)
+    set_status(a, status_text(a))
+}
+
+cursor_row(a: *App) -> int { return a.cursel }
+
+// ── Opening ──────────────────────────────────────────────────────────
+
+activate_row(a: *App, r: int) {
+    if r < 0 || r >= a.nrows { return }
+    if a.rows[r].kind != model.ROW_ENTRY { return }
+    e = a.folder.entries[a.rows[r].index]
+    if e.kind == model.KIND_DIR {
+        navigate(a, e.path)
+        return
+    }
+    if e.kind == model.KIND_SYMLINK {
+        t, terr = fs.readlink(e.path)
+        if string.length(terr) == 0 && string.length(t) > 0 {
+            k2, _s2, _m2, _e2 = fs.file_stat(t)
+            if k2 == model.KIND_DIR { navigate(a, t); return }
+        }
+    }
+    ui.open_url(e.path)
+}
+
+open_cursor(a: *App) {
+    r = a.cursel
+    if r < 0 { return }
+    activate_row(a, r)
+}
+
+// ── The status line ──────────────────────────────────────────────────
+
+set_status(a: *App, text: string) {
+    if a.status == 0 { return }
+    _s = ui.ui_set_s(a.status, text)
+}
+
+status_text(a: *App) -> string {
+    if string.length(a.load_err) > 0 { return a.load_err }
+    if a.loading == 1 {
+        return "${visible_of(a)} of ${a.folder.count} — listing…"
+    }
+    parts = "${visible_of(a)} items"
+    if a.nsel > 0 {
+        parts = "${parts}, ${a.nsel} selected (${model.format_size(selection_size(a), a.size_units)})"
+    }
+    _tot, fr, _av, err = fs.statvfs(a.path)
+    if string.length(err) == 0 {
+        parts = "${parts} · ${model.format_size(fr, a.size_units)} free"
+    }
+    return parts
+}
+
+visible_of(a: *App) -> string {
+    return string.from_int(a.nvis)
+}
+
+// How many rows are entries rather than group headers. Counted once per
+// rebuild: the status line reads it on every selection change, and walking
+// 100,000 rows to answer that would be the slow part of clicking.
+count_visible(a: *App) {
+    n = 0
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind == model.ROW_ENTRY { n = n + 1 }
+    }
+    a.nvis = n
+}
