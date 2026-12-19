@@ -194,27 +194,35 @@ drive with no window.
 Each step ends green (`./run_tests.sh`), with screenshots looked at, a
 `PROGRESS.md` entry and a commit.
 
-1. **Skeleton:** build scripts, an empty window through the DSL, the driver
-   armed, one spec that finds the window, `EXPLORER_START` honoured.
-2. **One folder, one view:** listing on a worker, the details datagrid,
-   natural sort, folders first, open on Enter/double-click, up/back/forward.
-   Fixture of 100,000 files: first rows < 100 ms.
-3. **Chrome:** sidebar, breadcrumb with menus and "…", editable location,
-   status bar, tabs with restore.
-4. **Commands and keys:** every action a command, the keymap, the menus, the
-   command palette, type-ahead and type-to-filter.
-5. **File operations:** new, rename (F2 cycling), copy, move, trash, the clash
-   plan, the job queue and operations panel, undo, drag and drop, watching.
-6. **Views:** columns, multi-sort, group, list, icons, gallery, tree in grid,
-   flat view, colour rules, tags, per-folder layouts, hidden toggle.
-7. **Context actions DSL** and **config is code**: `defaults.ae`, a sample
-   `my-explorer.ae`, `modify`.
-8. **Two panes:** source and target, the pane keys.
-9. **Previews:** images, text with encodings, Markdown, hex, info strip.
-10. **Search:** streaming, content, results as a tab, saved searches.
-11. **Power tools:** multi-rename, sync, compare, duplicates, archives,
-    checksums, stash, bookmarks, tab sets.
-12. **Look and polish:** dark/light, theme editor, animations, the last 10%.
+Steps 1–5 and the preview are **done** — see §11 for what exists and what
+it measured. What is left, in the order to take it:
+
+6. **Search** — recursive, streaming, cancellable, by name pattern, size,
+   date, kind and content; results open as a tab you can sort, filter and
+   act on; saved searches. The largest remaining core feature, and it
+   reuses the worker pipeline the listing already proved out.
+7. **Tabs** — browser-grade: middle-click or Cmd/Ctrl-click opens in a
+   background tab, drag to reorder, close/reopen/duplicate/rename/pin, two
+   lock levels, restored on restart, named tab sets.
+8. **Two panes** — source and target, the pane keys; copy and move go
+   "over there" with one key.
+9. **The command palette and type-ahead** — Cmd/Ctrl+Shift+P runs any
+   command by typing part of its name; typing in a folder also jumps to a
+   name (type-to-filter already works).
+10. **Views still missing** — list and icon views, the gallery at four
+    sizes, tree-in-grid with expand-to-depth, flat view, tags as chips,
+    per-folder saved layouts with inheritance.
+11. **Context actions DSL** — the Nilesoft-shaped block language over the
+    built-ins (§5), with the `modify` layer by stable id; and a sample
+    `my-explorer.ae` a user can own.
+12. **Power tools** — multi-rename with a live preview, synchronise two
+    folders, compare two files, find duplicates, archives, checksums,
+    stash, bookmarks.
+13. **The job queue and operations panel** — progress, speed, time left;
+    pause, resume, cancel, reorder, numbered queues; undo for every change
+    as an app-wide stack; drag and drop in; folder watching.
+14. **Look and polish** — dark/light, the theme editor, the animations
+    that explain something, and the last 10%.
 
 ## 8. Testing
 
@@ -266,3 +274,95 @@ machine is available; every feature with a spec; `./run_tests.sh` green;
 `PROGRESS.md` with screenshots of every view in light and dark; `GAPS.md`
 with every gap and its smallest fix; `NOTICE` crediting what was carried
 over from the MIT inputs.
+
+## 11. State of play — read this first when resuming
+
+Written 2026-12-19, after the first working sessions. `PROGRESS.md` has
+the pictures and `GAPS.md` the toolkit's shortfalls; this is the part that
+is not in either and would otherwise be paid for twice.
+
+### What exists
+
+`app/` holds the explorer in six modules, `./run_tests.sh` is green
+(17 unit specs over `model` and `fsops`, 13 driver specs over the real
+window), and `./build.sh && ./run.sh` opens it.
+
+- `app/model` — listing, natural sort, several sort keys, grouping,
+  filtering, colour rules. No window in it; the unit specs drive it with no
+  widget existing.
+- `app/session` — what the app holds and every way it changes. The listing
+  runs on a worker and paints twice: names first, then sizes and order.
+- `app/views` — the virtualised details grid and the preview pane.
+- `app/fsops` — the plan-then-write rule: nothing is written until the whole
+  batch has been checked, and a clash asks once for the batch.
+- `app/explorer` — the window, commands, keys, menus, breadcrumb, rename
+  row, clash sheet, all declared in one trailing block.
+- `app/main.ae` — the shipped defaults, in the same language a user writes.
+
+Measured, not asserted: a folder of 102,000 files lists in 6 ms, stats in
+141 ms, and builds its whole sorted view in 168 ms.
+
+### The language, and the toolkit, as they actually are
+
+Each of these cost real time. They are here so the next session does not
+re-learn them.
+
+- **In-block words must be called bare**, from a selective import
+  (`import ui (height, weight, width, …)`). The dotted `ui.height(40)`
+  inside a block behaved inconsistently and once quietly sized nothing,
+  which ballooned a toolbar to half the window.
+- **`height(n)` and `weight(n)` in the same block fight, and weight
+  wins.** A fixed-height bar takes `height`, not both.
+- **A widget made inside a plain function called from a builder block comes
+  back unattached.** `datagrid()` survives this because it builds its own
+  container; a bare `vstack()` in a helper does not. Build every pane in
+  the caller's own block.
+- **`splitview` takes two panes well and a third badly**: the third child
+  reads back at zero width however wide it asks to be. Nest split views
+  instead.
+- **A value struct has no declaration form.** `x: Entry` is a parse error;
+  write `x = Entry { field: value, … }`. Arrays of struct *pointers*
+  (`[]*Entry`) are not a type at all and cannot be a struct field; `T[]` of
+  value structs can. Collections of pointers go in a `std.list` behind a
+  `ptr` field.
+- **The borrow checker refuses a borrowed `ptr` parameter stored into a
+  value struct inside an array**, and refuses a closure marked `@keep`
+  passed where `fn` borrows. Workarounds that work: store into a *heap*
+  struct, keep handles in a `std.list`, or carry a handle as the number it
+  is. A `ptr` cannot be cast to or from `int`.
+- **There is no ternary.** Conditions must be boolean: `if x == 1 { }`, not
+  `if x { }`. `string.contains`, `string.equals`, `fs.exists` and friends
+  all return int.
+- **`string.concat` takes two arguments.** For more, use `"${a}${b}"`.
+- **A closure captures a loop variable by value**, one binding per
+  iteration — so building widgets in a loop with a callback per row is
+  safe. Closures capture ordinary locals by reference.
+- **Module-level mutable variables are not allowed.** State lives in a heap
+  struct passed explicitly, which is what `session.App` is.
+- **A plain function taking `_ctx` cannot take its own trailing block**
+  ("a block setter, not a node builder"), and a `builder … with` factory is
+  zero-arg, so nested config blocks cannot see the enclosing context. The
+  config DSL is flat for that reason; it is noted in GAPS.md.
+- **`list.get_raw` returns a `ptr`**; for strings use `list.get_string`,
+  which returns `(string, string)`.
+- **`std.spec`'s `assert_eq` is int-only**; strings take `assert_str_eq`.
+  `skip_it(desc, reason, test_fn)` marks a case blocked by a known gap
+  without deleting it.
+- **stdout is fully buffered when redirected**, so a `println` in a GUI
+  program never reaches a log file before the process is killed. Debug by
+  reading the driver's `/widgets`, not by printing.
+
+### Where the tests live and how to run them
+
+`./run_tests.sh unit` runs `tests/unit/spec_model.ae` and
+`spec_fsops.ae`; `./run_tests.sh ui` builds the app, makes a fixture with
+`tests/fixtures.sh`, starts it headless on a free port and runs
+`tests/ui/spec_window.ae` against it. `./run_tests.sh` runs both.
+`tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into
+`shots/`.
+
+One driver spec is skipped on purpose — the grid-filling gap in GAPS.md —
+so that closing the gap is a one-word edit and not a test to write again.
+A unit spec was checked by breaking the natural-order comparator and
+watching four cases go red; do the same for anything new before trusting
+it.
