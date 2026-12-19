@@ -92,6 +92,36 @@ so the sidebar's volumes are read when the window is built and never again.
 
 Smallest API: `fs.watch_mounts(cb)` or a notification on the backend.
 
+### Text encoding for content search
+
+The search's content mode reads bytes: a UTF-8 or ASCII file matches its
+text, but a UTF-16 file — or anything else that is not byte-compatible —
+matches nothing at all, silently, because the bytes of "hello" in UTF-16
+are not the bytes of "hello". FileManagerNet detects a file's encoding and
+remembers a manual choice when it is wrong; `std.encoding` is codecs
+(hex, base64, csv), not detection, and nothing in `std.fs` says what
+encoding a file is in.
+
+Smallest API: `std.encoding.detect(path, sample_len) -> (name, err)`, or
+`ui.text_from_bytes(bytes, encoding) -> (string, err)` with the encoding
+names the platform's loader already knows.
+
+Where it would be called: `search.content_allowed`, before the match —
+decode to UTF-8 once per file, then match. Until then the app searches
+bytes and the docs say so.
+
+### A search a person ran cannot be saved
+
+`saved_search(…)` in the config DSL is a saved search, and the Search menu
+runs them; but a search run from the bar dies with the window, because the
+app has no state file yet to write one into. (The state file is not a gap
+in the toolkit — `std.json` writes and reads — it simply does not exist
+yet; the polish step builds it.)
+
+Smallest API: none in the toolkit. The fix is the app's own: a state file
+under `~/.config/grove`, and a "Save this search" button on the results
+banner that appends to it.
+
 ### A settings file the app writes is not a gap — but one is
 
 `std.json` writes and reads, so the app's own state (window size, column

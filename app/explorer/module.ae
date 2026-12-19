@@ -32,15 +32,17 @@ exports(
     explorer, Config, Cmd, cfg_new,
     start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
     key, colour_rule, place, favourite, action, hide_action, rename_action,
-    group_actions, run_explorer, expand
+    group_actions, saved_search, run_explorer, expand
 )
 
 import std.string
 import std.fs
 import std.list
+import std.time
 import std.os (os_getenv)
 import ui
 import fsops
+import search
 // The in-block words and the builders, called bare. A dotted `ui.height(40)`
 // inside a block does NOT get the ambient receiver injected — it compiles,
 // sizes nothing, and the bar quietly balloons to half the window. The bare
@@ -97,6 +99,8 @@ struct Config {
     nplaces: int
     favs: string[]       // "label<TAB>path"
     nfavs: int
+    searches: string[]   // saved searches: "label<TAB>pattern<TAB>content<TAB>min_bytes<TAB>newer_days"
+    nsearches: int
 }
 
 cmd_make(id: string, label: string, accel: string, kind: string, arg: string, group: string) -> Cmd {
@@ -126,6 +130,8 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.nplaces = 0
     c.favs = make([]string, 0)
     c.nfavs = 0
+    c.searches = make([]string, 0)
+    c.nsearches = 0
     return c
 }
 
@@ -237,6 +243,21 @@ group_actions(_ctx: ptr, id: string, group: string) {
     }
 }
 
+// A saved search: a label for the menu, and the criteria it runs with —
+// a name pattern, content to look for, a minimum size in bytes (-1 for
+// either) and "newer than N days" (0 for either). The config DSL is flat
+// (a nested block cannot see the enclosing context), so one word carries
+// the whole search rather than a block of them.
+saved_search(_ctx: ptr, label: string, pattern: string, content: string,
+             min_bytes: int, newer_days: int) {
+    c = _ctx as *Config
+    wider = make([]string, c.nsearches + 1)
+    for (i = 0; i < c.nsearches; i++) { wider[i] = c.searches[i] }
+    wider[c.nsearches] = "${label}\t${pattern}\t${content}\t${string.from_int(min_bytes)}\t${string.from_int(newer_days)}"
+    c.searches = wider
+    c.nsearches = c.nsearches + 1
+}
+
 // The command object for a command, or 0 when there is none.
 cmd_handle(c: *Config, i: int) -> ptr {
     if c.handles == null { return null }
@@ -319,6 +340,17 @@ run_explorer(c: *Config) {
     app.path_state = path_state
     app.status = status_state
 
+    // The search bar's fields, each two-way bound to a state: typing
+    // fills the state, and "Find" reads them from there — so the bar and
+    // whatever runs a saved search write the same fields the same way.
+    app.s_name = ui.ui_state_s("")
+    app.s_content = ui.ui_state_s("")
+    app.s_root = ui.ui_state_s("")
+    app.s_min = ui.ui_state_s("")
+    app.s_max = ui.ui_state_s("")
+    app.s_newer = ui.ui_state_s("")
+    app.s_older = ui.ui_state_s("")
+
     window(c.title, c.width, c.height) {
         root = vstack(0) {
             // The toolbar: where you have been, where you are, and the
@@ -333,6 +365,7 @@ run_explorer(c: *Config) {
                 btn("↑") callback { session.go_up(app) }
                 app.crumb = hstack(3) { }
                 spacer()
+                btn("Search") callback { open_search_bar(app) }
                 textfield("Filter…") callback |val: string| {
                     session.set_filter(app, val)
                 }
@@ -370,6 +403,63 @@ run_explorer(c: *Config) {
                     // a bar left outside would become a third pane of the
                     // wrong width and hide the preview beside it.
                     pane = vstack(0) {
+                        // The results banner: what the search was, how it
+                        // is going, and the way back to the folder. Shown
+                        // only while results are on the screen.
+                        resbar = hstack(6) {
+                            height(30)
+                            bg_color(0.93, 0.97, 0.90, 1.0)
+                            rl = text("Search results")
+                            app.res_label = rl
+                            spacer()
+                            btn("Close results") callback {
+                                session.close_results(app)
+                                ui.set_hidden(app.res_bar, 1)
+                            }
+                        }
+                        ui.set_hidden(resbar, 1)
+                        app.res_bar = resbar
+                        // The search bar: name pattern, content, and where
+                        // to search from. Find runs it; Stop ends a search
+                        // in flight; Details opens the criteria below.
+                        sbar = hstack(6) {
+                            height(34)
+                            bg_color(0.90, 0.93, 0.98, 1.0)
+                            text("Search")
+                            nf = textfield_bound("name", app.s_name) {
+                                onsubmit() callback |t: string| {
+                                    do_search(app)
+                                }
+                            }
+                            app.s_name_field = nf
+                            textfield_bound("contains", app.s_content)
+                            textfield_bound("in folder", app.s_root)
+                            btn("Find") callback { do_search(app) }
+                            btn("Stop") callback { session.stop_search(app) }
+                            btn("Details") callback { toggle_search_details(app) }
+                        }
+                        ui.set_hidden(sbar, 1)
+                        app.sbar = sbar
+                        // The criteria a search can be narrowed by: which
+                        // kinds, which sizes, which dates, and whether the
+                        // content is text or a regex.
+                        sadv = hstack(6) {
+                            height(34)
+                            bg_color(0.90, 0.93, 0.98, 1.0)
+                            kb = btn("Kind: everything") callback { cycle_search_kind(app) }
+                            app.s_kind_btn = kb
+                            rb = btn("Content: text") callback { cycle_search_regex(app) }
+                            app.s_regex_btn = rb
+                            text("size") { font_size(11) }
+                            textfield_bound("min", app.s_min)
+                            textfield_bound("max", app.s_max)
+                            text("newer (days)") { font_size(11) }
+                            textfield_bound("", app.s_newer)
+                            text("older (days)") { font_size(11) }
+                            textfield_bound("", app.s_older)
+                        }
+                        ui.set_hidden(sadv, 1)
+                        app.sadv = sadv
                         rbar = hstack(6) {
                             height(34)
                             bg_color(0.98, 0.96, 0.85, 1.0)
@@ -636,6 +726,95 @@ select_rename_part(app: *session.App, field: ui.Widget) {
     ui.focus(field)
 }
 
+// ── The search bar ───────────────────────────────────────────────────
+//
+// What the bar's fields say, turned into criteria and handed to the
+// session. Blank fields are "don't care"; the folder field defaults to
+// where you are, because searching from here is what almost always meant.
+
+open_search_bar(app: *session.App) {
+    if app.sbar == ui.NO_WIDGET { return }
+    ui.set_hidden(app.sbar, 0)
+    if string.length(ui.ui_get_s(app.s_root)) == 0 {
+        ui.ui_set_s(app.s_root, app.path)
+    }
+    if app.s_name_field != ui.NO_WIDGET { ui.focus(app.s_name_field) }
+}
+
+toggle_search_details(app: *session.App) {
+    if app.sadv == ui.NO_WIDGET { return }
+    app.sadv_shown = 1 - app.sadv_shown
+    ui.set_hidden(app.sadv, 1 - app.sadv_shown)
+}
+
+// The kind mask, cycled: everything, files and folders, files, folders.
+cycle_search_kind(app: *session.App) {
+    if app.s_kind == search.SK_ALL {
+        app.s_kind = search.SK_FILE + search.SK_DIR
+    } else if app.s_kind == search.SK_FILE + search.SK_DIR {
+        app.s_kind = search.SK_FILE
+    } else if app.s_kind == search.SK_FILE {
+        app.s_kind = search.SK_DIR
+    } else {
+        app.s_kind = search.SK_ALL
+    }
+    label = "Kind: everything"
+    if app.s_kind == search.SK_FILE + search.SK_DIR { label = "Kind: files & folders" }
+    if app.s_kind == search.SK_FILE { label = "Kind: files" }
+    if app.s_kind == search.SK_DIR { label = "Kind: folders" }
+    if app.s_kind_btn != ui.NO_WIDGET { ui.set_text(app.s_kind_btn, label) }
+}
+
+// The content mode: a substring, or a regex.
+cycle_search_regex(app: *session.App) {
+    app.s_regex = 1 - app.s_regex
+    label = "Content: text"
+    if app.s_regex == 1 { label = "Content: regex" }
+    if app.s_regex_btn != ui.NO_WIDGET { ui.set_text(app.s_regex_btn, label) }
+}
+
+do_search(app: *session.App) {
+    crit = search.criteria_new()
+    crit.name_pat = ui.ui_get_s(app.s_name)
+    crit.content = ui.ui_get_s(app.s_content)
+    crit.content_regex = app.s_regex
+    root = ui.ui_get_s(app.s_root)
+    if string.length(root) == 0 { root = app.path }
+    roots = make([]string, 1)
+    roots[0] = expand(root)
+    crit.roots = roots
+    crit.nroots = 1
+    crit.want = app.s_kind
+    crit.min_size = search.parse_size(ui.ui_get_s(app.s_min))
+    crit.max_size = search.parse_size(ui.ui_get_s(app.s_max))
+    now = time.now_ms() / 1000
+    days = search.parse_days(ui.ui_get_s(app.s_newer))
+    if days > 0 { crit.newer_than = now - days * 86400 }
+    days2 = search.parse_days(ui.ui_get_s(app.s_older))
+    if days2 > 0 { crit.older_than = now - days2 * 86400 }
+    session.start_search(app, crit)
+}
+
+// A saved search from the config: its criteria into the bar's fields, so
+// what runs is what you can see and change, and then off it goes.
+run_saved(app: *session.App, c: *Config, i: int) {
+    if i < 0 || i >= c.nsearches { return }
+    entry = c.searches[i]
+    parts = string.string_split(entry, "\t")
+    n = string.string_array_size(parts)
+    open_search_bar(app)
+    if n > 1 { ui.ui_set_s(app.s_name, string.string_array_get(parts, 1)) }
+    if n > 2 { ui.ui_set_s(app.s_content, string.string_array_get(parts, 2)) }
+    ui.ui_set_s(app.s_root, app.path)
+    if n > 3 { ui.ui_set_s(app.s_min, string.string_array_get(parts, 3)) }
+    if n > 4 {
+        days = string.string_array_get(parts, 4)
+        ui.ui_set_s(app.s_newer, days)
+    }
+    string.string_array_free(parts)
+    do_search(app)
+}
+
 // ── Menus ────────────────────────────────────────────────────────────
 
 build_menu_bar(c: *Config, app: *session.App) {
@@ -659,6 +838,24 @@ build_menu_bar(c: *Config, app: *session.App) {
     add_item(viewm, c, "view.group_size")
     add_item(viewm, c, "view.group_ext")
     ui.menu_bar_add(bar, viewm)
+
+    searchm = ui.menu("Search")
+    add_item(searchm, c, "search.open")
+    add_item(searchm, c, "search.stop")
+    add_item(searchm, c, "search.close")
+    // The saved searches, each a command of its own: the closure takes
+    // the loop's `i` by value, one binding per iteration, so every item
+    // runs the search it was made for.
+    if c.nsearches > 0 { ui.menu_separator(searchm) }
+    for (i = 0; i < c.nsearches; i++) {
+        entry = c.searches[i]
+        tab = string.index_of(entry, "\t")
+        label = entry
+        if tab > 0 { label = string.substring(entry, 0, tab) }
+        h = ui.command(label, "", || { run_saved(app, c, i) })
+        ui.menu_item_command(searchm, h)
+    }
+    ui.menu_bar_add(bar, searchm)
 
     filem = ui.menu("File")
     add_item(filem, c, "file.new_folder")
@@ -757,6 +954,17 @@ declare_commands(c: *Config, app: *session.App) {
         ui.command("Preview", "Cmd+Shift+P", || { views.toggle_preview(app) }))
     register(c, "edit.rename", "Rename", "F2", "Edit",
         ui.command("Rename", "F2", || { begin_rename(app) }))
+
+    // Search
+    register(c, "search.open", "Find…", "Cmd+F", "Search",
+        ui.command("Find…", "Cmd+F", || { open_search_bar(app) }))
+    register(c, "search.stop", "Stop search", "", "Search",
+        ui.command("Stop search", "", || { session.stop_search(app) }))
+    register(c, "search.close", "Close results", "", "Search",
+        ui.command("Close results", "", || {
+            session.close_results(app)
+            if app.res_bar != ui.NO_WIDGET { ui.set_hidden(app.res_bar, 1) }
+        }))
 
     // Edit
     register(c, "edit.select_all", "Select all", "Cmd+A", "Edit",

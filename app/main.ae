@@ -52,6 +52,12 @@ main() {
         // Keys the app does not bind itself.
         key("Cmd+Shift+G", "view.group_none")
 
+        // Saved searches, in the Search menu: a label, a name pattern,
+        // content to look for, a minimum size in bytes (-1 for either)
+        // and "newer than N days" (0 for either).
+        saved_search("New this week", "", "", -1, 7)
+        saved_search("Large logs", "*.log", "", 1048576, 0)
+
         // An action of the user's own: run a program with the selection's
         // folder as its working directory.
         action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",

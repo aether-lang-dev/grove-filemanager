@@ -194,34 +194,30 @@ drive with no window.
 Each step ends green (`./run_tests.sh`), with screenshots looked at, a
 `PROGRESS.md` entry and a commit.
 
-Steps 1–5 and the preview are **done** — see §11 for what exists and what
+Steps 1–6 and the preview are **done** — see §11 for what exists and what
 it measured. What is left, in the order to take it:
 
-6. **Search** — recursive, streaming, cancellable, by name pattern, size,
-   date, kind and content; results open as a tab you can sort, filter and
-   act on; saved searches. The largest remaining core feature, and it
-   reuses the worker pipeline the listing already proved out.
-7. **Tabs** — browser-grade: middle-click or Cmd/Ctrl-click opens in a
+6. **Tabs** — browser-grade: middle-click or Cmd/Ctrl-click opens in a
    background tab, drag to reorder, close/reopen/duplicate/rename/pin, two
    lock levels, restored on restart, named tab sets.
-8. **Two panes** — source and target, the pane keys; copy and move go
+7. **Two panes** — source and target, the pane keys; copy and move go
    "over there" with one key.
-9. **The command palette and type-ahead** — Cmd/Ctrl+Shift+P runs any
+8. **The command palette and type-ahead** — Cmd/Ctrl+Shift+P runs any
    command by typing part of its name; typing in a folder also jumps to a
    name (type-to-filter already works).
-10. **Views still missing** — list and icon views, the gallery at four
+9. **Views still missing** — list and icon views, the gallery at four
     sizes, tree-in-grid with expand-to-depth, flat view, tags as chips,
     per-folder saved layouts with inheritance.
-11. **Context actions DSL** — the Nilesoft-shaped block language over the
+10. **Context actions DSL** — the Nilesoft-shaped block language over the
     built-ins (§5), with the `modify` layer by stable id; and a sample
     `my-explorer.ae` a user can own.
-12. **Power tools** — multi-rename with a live preview, synchronise two
+11. **Power tools** — multi-rename with a live preview, synchronise two
     folders, compare two files, find duplicates, archives, checksums,
     stash, bookmarks.
-13. **The job queue and operations panel** — progress, speed, time left;
+12. **The job queue and operations panel** — progress, speed, time left;
     pause, resume, cancel, reorder, numbered queues; undo for every change
     as an app-wide stack; drag and drop in; folder watching.
-14. **Look and polish** — dark/light, the theme editor, the animations
+13. **Look and polish** — dark/light, the theme editor, the animations
     that explain something, and the last 10%.
 
 ## 8. Testing
@@ -283,9 +279,9 @@ is not in either and would otherwise be paid for twice.
 
 ### What exists
 
-`app/` holds the explorer in six modules, `./run_tests.sh` is green
-(17 unit specs over `model` and `fsops`, 13 driver specs over the real
-window), and `./build.sh && ./run.sh` opens it.
+`app/` holds the explorer in seven modules, `./run_tests.sh` is green
+(43 unit specs over `model`, `fsops` and `search`; 20 driver specs over the
+real window), and `./build.sh && ./run.sh` opens it.
 
 - `app/model` — listing, natural sort, several sort keys, grouping,
   filtering, colour rules. No window in it; the unit specs drive it with no
@@ -295,12 +291,26 @@ window), and `./build.sh && ./run.sh` opens it.
 - `app/views` — the virtualised details grid and the preview pane.
 - `app/fsops` — the plan-then-write rule: nothing is written until the whole
   batch has been checked, and a clash asks once for the batch.
+- `app/search` — the search engine: criteria, the filters, and the slice
+  that walks a budget of time per call. No window in it, and no thread of
+  its own: the session chains slices through `ui.background`, and each
+  slice's completion — on the UI thread — drains the matches, repaints and
+  posts the next slice. That is the only shape the worker contract allows
+  (one ptr in, one ptr out), and it is what makes results stream.
 - `app/explorer` — the window, commands, keys, menus, breadcrumb, rename
-  row, clash sheet, all declared in one trailing block.
+  row, clash sheet, search bar, all declared in one trailing block.
 - `app/main.ae` — the shipped defaults, in the same language a user writes.
 
+Two decisions worth remembering when the tabs come: search results are
+the session's `folder` itself while they are on screen (the browse folder
+is kept aside in `browse_folder`), which is why results sort, filter and
+act like any folder for free; and a search that is running is abandoned,
+not awaited, by anything that changes what is on screen — the slice chain
+checks the app's state on every delivery and walks away.
+
 Measured, not asserted: a folder of 102,000 files lists in 6 ms, stats in
-141 ms, and builds its whole sorted view in 168 ms.
+141 ms, and builds its whole sorted view in 168 ms; the same folder is
+searched end to end in 65 ms.
 
 ### The language, and the toolkit, as they actually are
 
@@ -330,6 +340,18 @@ re-learn them.
   passed where `fn` borrows. Workarounds that work: store into a *heap*
   struct, keep handles in a `std.list`, or carry a handle as the number it
   is. A `ptr` cannot be cast to or from `int`.
+- **A bare `ptr` parameter that a `@keep` closure captures must itself be
+  declared `@keep ptr`** (E0902 says so); a typed pointer like `*App`
+  captures without complaint. And a bare `ptr` has no fields — cast it to
+  its struct at the top of the function (`x = s as *Search`) and work
+  through that.
+- **A closure cannot see the local it is inside declaring**: inside a
+  widget block, a button's callback must reference the app's field
+  (`app.res_bar`), not the local being assigned (`resbar`) — E0300. The
+  rename bar already worked this way; the search bar does too.
+- **An int constant expression over 2^31 wraps at runtime** — the compiler
+  warns (W1003) and the value is 0: `1024 * 1024 * 1024 * 1024` is not a
+  terabyte. Declare a `long` local and multiply through that.
 - **There is no ternary.** Conditions must be boolean: `if x == 1 { }`, not
   `if x { }`. `string.contains`, `string.equals`, `fs.exists` and friends
   all return int.

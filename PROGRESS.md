@@ -101,13 +101,85 @@ at zero width), and a widget made inside a plain function called from a
 builder block comes back unattached. The preview is therefore a split
 view inside a split view, built in the caller's own block.
 
+## Steps 4–5 — planned before they are written (written up late)
+
+The disk work — copy, move, duplicate, new folder, rename, trash, delete —
+all goes through `app/fsops`: the whole batch is planned and every
+destination looked at BEFORE anything is written, so a copy of forty files
+whose third destination is taken does not write the first two and then
+stop. A clash stops the batch and asks once, for the whole batch: one
+sheet, four buttons — Replace, Skip, Keep both, Keep both for the rest —
+and nothing is written until an answer comes. `spec_fsops` drives the plan,
+the clash check and the operations with no window in sight.
+
+## Step 6 — searching from here
+
+Cmd+F, the toolbar's Search button, or the Search menu opens the search
+bar: a name pattern, content to look for, and the folder to search from —
+and behind "Details", which kinds, which sizes, which dates, and whether
+the content is text or a regex. Results stream into the grid as they are
+found, under a green banner that names the query and counts them, and they
+sort, group, filter, select and act like any folder — because in every way
+that matters they are one. Closing the results puts the folder back
+exactly as it was.
+
+![search results](shots/search.png)
+
+How it works, and why it streams:
+
+- **A search is a chain of background jobs, one slice each.** Each slice
+  spends forty milliseconds walking whole directories on a pool thread and
+  hands its state back through the worker's completion — the one shape the
+  worker contract allows, a single ptr in and a single ptr out. The
+  completion runs on the UI thread: it drains that slice's matches into
+  the results folder, repaints the grid, and posts the next slice. Results
+  arrive continuously instead of all at once at the end, and the window
+  never waits on the disk.
+- **Descent and reporting are separate things.** The kind mask decides
+  what REPORTS, never what is walked through: "files only" still searches
+  through folders, and a folder whose name does not match the pattern is
+  still where the matches are. This was the bug the specs caught: folders
+  that did not match were never entered, and thirteen cases went red.
+- **Cancellation is cooperative, checked in two places** — between
+  directories and every 256 entries — so Stop ends a scan of a million
+  non-matches too, and a broken regex ends the search on the spot instead
+  of failing the same way in every folder.
+- **Symlinked folders are followed only when asked, and only once each:**
+  the realpath of every target visited, so a `loop -> ..` ends instead of
+  walking forever.
+- **Filters run cheapest first.** Hidden, kind and name come from the
+  directory listing alone; size and date after one stat per surviving
+  candidate; content after a capped read of the file's first megabyte, a
+  NUL in the first eight kilobytes meaning binary, skip. Text or regex —
+  PCRE2, case-folding unless told otherwise — compiled once per search.
+- **A search stops at ten thousand matches**, and the banner says so when
+  the cap bites.
+
+Measured, not asserted: the 102,000-file fixture folder — two thousand
+`.log` matches among them — is searched in 65 ms.
+
+What you can do: search by name (wildcards or substring, case folded), by
+content (text or regex), by kind, by size range and by date range, from
+any folder; sort, group, filter, select, copy and trash the results; stop
+a search in flight; close the results and get your folder back; run the
+saved searches the config declares (`saved_search` in `app/main.ae`, in
+the Search menu).
+
+Results live in the browse pane under a banner rather than in a tab: tabs
+are step 7, and a results tab is where they will land.
+
 ## Tests
 
 ```
 ./run_tests.sh unit    spec_model: natural order, the two listing phases,
                        the view's switches, grouping, colour rules
                        spec_fsops: the plan, the clash check, the operations
+                       spec_search: the filters on their own, and over a
+                       tree — recursion, hidden, kinds, sizes, content,
+                       the loop, the stop, the cap, the slices
 ./run_tests.sh ui      spec_window: the window, the listing, going somewhere
+                       spec_search: the bar, a name search, a content
+                       search, closing, a saved search from the menu
 ```
 
 Both green. The unit specs build their own folders under a temporary
@@ -115,9 +187,11 @@ directory; the UI specs drive the real app over its HTTP test server against
 a fixture `tests/fixtures.sh` makes, and read back what a person would see
 — a cell's text, a region's height — never the app's own variables.
 
-One spec was checked by breaking the thing it tests: reversing the natural
+Specs were checked by breaking the thing they test: reversing the natural
 order comparator's digit-run comparison turns four of them red, and putting
-it back turns them green.
+it back turns them green; ignoring the search bar's name pattern turns two
+of the search cases red. The search engine's own first red came from the
+descent bug above, before any of it was green.
 
 ## Known shortfalls
 

@@ -1,0 +1,525 @@
+// search — recursive, streaming, cancellable file search.
+//
+// The engine, with no window in it: criteria in, matches out, one slice at
+// a time. The session drives it from `ui.background` — each slice runs on a
+// pool thread and hands its state back through the completion, which is the
+// one shape the worker contract allows (a single ptr in, a single ptr out),
+// so results stream to the screen every slice instead of arriving all at
+// once at the end.
+//
+// A slice is a budget of wall-clock time (SLICE_MS) spent walking whole
+// directories: a directory is never left half-listed, so a slice always
+// makes visible progress, and one folder of 100,000 files costs one long
+// slice — the same 141 ms the browse listing already pays — rather than
+// freezing anything. Cancellation is cooperative and checked every 256
+// entries: `stop` is set on the UI thread, polled here, and the walk ends
+// where it stands.
+//
+// Filters, cheapest first, so the disk is asked for as little as possible:
+//
+//   1. hidden, kind and name pattern — from the directory listing alone;
+//   2. size and date — after one stat per surviving candidate;
+//   3. content — after a capped read of the file's first bytes, text or
+//      regex, with a NUL in the first eight kilobytes meaning "binary, skip".
+//
+// Nothing here touches a widget or anything the UI thread reads; the
+// session owns the hand-off.
+
+exports(
+    SK_FILE, SK_DIR, SK_LINK, SK_ALL,
+    Criteria, criteria_new,
+    Search, search_new, search_slice, search_free, describe,
+    name_allowed, kind_allowed, size_allowed, date_allowed,
+    parse_size, parse_days,
+    SLICE_MS, MAX_RESULTS
+)
+
+import std.string
+import std.fs
+import std.time
+import std.regex
+import std.map
+import model
+
+// The kind mask: which kinds a search reports. A bit per kind, AND-ed
+// against the entry's own, so "files and folders" is one number.
+const SK_FILE = 1
+const SK_DIR = 2
+const SK_LINK = 4
+const SK_ALL = 7
+
+// How long one slice walks for, in milliseconds, and the ceiling on
+// matches: a search of a whole home folder should not be able to fill the
+// memory of the machine, and a person has never read past ten thousand
+// results anyway.
+const SLICE_MS = 40
+const MAX_RESULTS = 10000
+
+// ── The criteria ─────────────────────────────────────────────────────
+//
+// What a search is for. Every field has a "don't care" value (-1 or 0 or
+// the empty string), so an empty Criteria matches everything visible and
+// the UI can leave fields blank.
+
+struct Criteria {
+    name_pat: string       // wildcards (* ? []) or a plain substring
+    case_sensitive: int
+    want: int              // SK_ bits; an entry reports only if its kind is set
+    min_size: long         // bytes, -1 for either
+    max_size: long
+    newer_than: long       // unix seconds; modified after this, 0 for either
+    older_than: long       // unix seconds; modified before this, 0 for either
+    content: string        // "" for no content search
+    content_regex: int     // 1: content is a regex, else a substring
+    max_content_bytes: long// read no more of each file than this
+    include_hidden: int
+    follow_links: int      // descend into symlinked folders
+    roots: string[]        // where to search from
+    nroots: int
+}
+
+criteria_new() -> *Criteria {
+    c = heap.new(Criteria)
+    c.name_pat = ""
+    c.case_sensitive = 0
+    c.want = SK_ALL
+    c.min_size = -1
+    c.max_size = -1
+    c.newer_than = 0
+    c.older_than = 0
+    c.content = ""
+    c.content_regex = 0
+    c.max_content_bytes = 1048576
+    c.include_hidden = 0
+    c.follow_links = 0
+    c.roots = make([]string, 0)
+    c.nroots = 0
+    return c
+}
+
+// ── The search ───────────────────────────────────────────────────────
+//
+// One struct, owned by the job for the duration of a slice and by the UI
+// thread between slices. `pending` is this slice's matches, not yet drained;
+// the rest is the walk's own bookkeeping and progress for the status line.
+
+struct Search {
+    id: int                // the session's search id, so a late slice knows it is stale
+    crit: *Criteria
+    stack: string[]        // directories left to visit
+    nstack: int
+    cap_stack: int
+    pending: model.Entry[] // matches found so far in this slice
+    npending: int
+    cap_pending: int
+    matches: long          // every match found, across slices
+    files_seen: long       // files encountered, for the status line
+    dirs_seen: long
+    skipped: long          // directories that could not be read
+    stop: int              // set on the UI thread; polled here
+    stopped: int           // the worker noticed
+    done: int              // the stack ran out (or the cap was reached)
+    capped: int            // `matches` reached MAX_RESULTS
+    error: string          // a bad regex, or the first thing that went wrong
+    re: ptr                // the compiled content regex, compiled on the worker
+    limit: long            // the ceiling on matches; MAX_RESULTS unless a spec lowers it
+    visited: ptr           // realpath of symlinked folders followed, so a loop ends
+    slice_ms: int
+}
+
+search_new(crit: *Criteria, id: int, slice_ms: int) -> *Search {
+    s = heap.new(Search)
+    s.id = id
+    s.crit = crit
+    s.cap_stack = 64
+    s.stack = make([]string, s.cap_stack)
+    s.nstack = 0
+    s.cap_pending = 256
+    s.pending = make([]model.Entry, s.cap_pending)
+    s.npending = 0
+    s.matches = 0
+    s.files_seen = 0
+    s.dirs_seen = 0
+    s.skipped = 0
+    s.stop = 0
+    s.stopped = 0
+    s.done = 0
+    s.capped = 0
+    s.error = ""
+    s.re = null
+    s.limit = MAX_RESULTS
+    s.visited = null
+    s.slice_ms = slice_ms
+    for (i = 0; i < crit.nroots; i++) {
+        push_dir(s, crit.roots[i])
+    }
+    return s
+}
+
+// The whole of a search, freed once the last slice has been drained. The
+// regex is the worker's compilation and dies with the search.
+search_free(s: ptr) {
+    if s == null { return }
+    x = s as *Search
+    if x.re != null { regex.free(x.re) }
+    if x.visited != null { map.map_free(x.visited) }
+    if x.crit != null { heap.free(x.crit) }
+    heap.free(s)
+}
+
+push_dir(s: ptr, p: string) {
+    x = s as *Search
+    if x.nstack >= x.cap_stack {
+        fresh = make([]string, x.cap_stack * 2)
+        for (i = 0; i < x.nstack; i++) { fresh[i] = x.stack[i] }
+        x.stack = fresh
+        x.cap_stack = x.cap_stack * 2
+    }
+    x.stack[x.nstack] = p
+    x.nstack = x.nstack + 1
+}
+
+// ── The filters ──────────────────────────────────────────────────────
+//
+// Plain functions over plain data, so a spec can drive them with no disk
+// and no window: each takes what it needs and nothing else.
+
+// Does the kind report? The listing's own kind decides, before any stat:
+// a symlink is a symlink even where it points.
+kind_allowed(k: int, c: *Criteria) -> int {
+    if k == model.KIND_FILE {
+        if (c.want & SK_FILE) == SK_FILE { return 1 }
+        return 0
+    }
+    if k == model.KIND_DIR {
+        if (c.want & SK_DIR) == SK_DIR { return 1 }
+        return 0
+    }
+    if k == model.KIND_SYMLINK {
+        if (c.want & SK_LINK) == SK_LINK { return 1 }
+        return 0
+    }
+    // Sockets, fifos and devices are never what a search is after.
+    return 0
+}
+
+// The name pattern: wildcards make it a glob, anything else a substring.
+// Case folds unless the criteria say otherwise, the way the filter bar
+// already does.
+name_allowed(name: string, c: *Criteria) -> int {
+    pat = c.name_pat
+    if string.length(pat) == 0 { return 1 }
+    if string.contains(pat, "*") == 1 || string.contains(pat, "?") == 1 ||
+            string.contains(pat, "[") == 1 {
+        if c.case_sensitive == 1 {
+            return string.glob_match(pat, name)
+        }
+        return string.glob_match(string.to_lower(pat), string.to_lower(name))
+    }
+    if c.case_sensitive == 0 {
+        return string.contains(string.to_lower(name), string.to_lower(pat))
+    }
+    return string.contains(name, pat)
+}
+
+// The size bounds. An entry that was never stat-ed has no size to judge,
+// so a size criterion skips it — honest, if rare.
+size_allowed(e: model.Entry, c: *Criteria) -> int {
+    if e.sized == 0 {
+        if c.min_size >= 0 || c.max_size >= 0 { return 0 }
+        return 1
+    }
+    if c.min_size >= 0 && e.size < c.min_size { return 0 }
+    if c.max_size >= 0 && e.size > c.max_size { return 0 }
+    return 1
+}
+
+// The date bounds, in unix seconds. 0 on either bound is "don't care".
+date_allowed(e: model.Entry, c: *Criteria) -> int {
+    if c.newer_than == 0 && c.older_than == 0 { return 1 }
+    if e.sized == 0 {
+        // No stat yet: the date is unknown, and a date search means it.
+        if c.newer_than != 0 || c.older_than != 0 { return 0 }
+    }
+    if c.newer_than != 0 && e.mtime <= c.newer_than { return 0 }
+    if c.older_than != 0 && e.mtime >= c.older_than { return 0 }
+    return 1
+}
+
+// ── The content ──────────────────────────────────────────────────────
+//
+// A capped read of the file's first bytes — a search is not a backup, and
+// a 4 GB log should not be read to answer "does this say hello". A NUL in
+// the first eight kilobytes means binary, and binary is skipped: a match
+// inside a .app bundle or a JPEG is noise, not a result.
+
+content_allowed(path: string, s: ptr) -> int {
+    x = s as *Search
+    c = x.crit
+    h = fs.file_open_raw(path, "rb")
+    if h == null { return 0 }
+    data, n, perr = fs.pread(h, c.max_content_bytes as int, 0)
+    fs.file_close_raw(h)
+    if string.length(perr) != 0 { return 0 }
+    if n == 0 { return 0 }
+    // The binary sniff.
+    sn = n
+    if sn > 8000 { sn = 8000 }
+    for (i = 0; i < sn; i++) {
+        if string.char_at(data, i) == 0 { return 0 }
+    }
+    if c.content_regex == 1 {
+        if x.re == null {
+            flags = 0
+            if c.case_sensitive == 0 { flags = regex.FLAG_CASELESS }
+            re, rerr = regex.compile_flags(c.content, flags)
+            if string.length(rerr) != 0 {
+                x.error = "bad pattern: ${rerr}"
+                x.done = 1
+                return 0
+            }
+            x.re = re
+        }
+        return regex.matches(x.re, data)
+    }
+    hay = data
+    needle = c.content
+    if c.case_sensitive == 0 {
+        hay = string.to_lower(hay)
+        needle = string.to_lower(needle)
+    }
+    return string.contains(hay, needle)
+}
+
+// ── The slice ────────────────────────────────────────────────────────
+//
+// One budget of wall-clock time, spent walking whole directories. Runs on
+// a worker thread; touches nothing the UI thread reads. Returns the number
+// of matches found in this slice, sitting in `pending` for the drain.
+
+search_slice(s: ptr) -> int {
+    x = s as *Search
+    if x.done == 1 { return 0 }
+    start = time.now_ms()
+    worked = 0
+    quit = 0
+    while x.nstack > 0 {
+        // Cancellation is checked between directories too, so a stop on a
+        // tree of nothing but non-matches still ends the walk.
+        if x.stop == 1 {
+            x.stopped = 1
+            break
+        }
+        // The budget is checked BETWEEN directories: one is always listed
+        // whole, so a slice never leaves a directory half-done and the
+        // first slice of any search does real work.
+        if worked > 0 && time.now_ms() - start > x.slice_ms { break }
+        dir = x.stack[x.nstack - 1]
+        x.nstack = x.nstack - 1
+        x.dirs_seen = x.dirs_seen + 1
+        lst, _lerr = fs.list_dir(dir)
+        if lst == null {
+            x.skipped = x.skipped + 1
+            continue
+        }
+        n = fs.dir_list_count(lst)
+        since = 0
+        for (i = 0; i < n; i++) {
+            // Cancellation, checked often enough to feel instant and
+            // rarely enough to be free — whether or not this entry matches.
+            since = since + 1
+            if since >= 256 {
+                since = 0
+                if x.stop == 1 {
+                    x.stopped = 1
+                    quit = 1
+                    break
+                }
+            }
+            nm = fs.dir_list_get(lst, i)
+            k = fs.dir_list_kind(lst, i)
+            p = model.join(dir, nm)
+            // The cheap filters first, from the listing alone: a search of
+            // a million files should not stat the ones whose name never
+            // matches.
+            if k != model.KIND_DIR {
+                x.files_seen = x.files_seen + 1
+            }
+            if x.crit.include_hidden == 0 && string.starts_with(nm, ".") == 1 {
+                continue
+            }
+            // Descent comes before the report filters, and happens for
+            // every folder whether or not it will be reported: "files
+            // only" still means a recursive search, and a folder whose
+            // name does not match the pattern is still where the matches
+            // are. The kind mask decides what REPORTS, never what is
+            // walked through.
+            if k == model.KIND_DIR {
+                push_dir(s, p)
+            } else if k == model.KIND_SYMLINK && x.crit.follow_links == 1 {
+                // A symlinked folder is followed once per search: the
+                // realpath of every target visited, so a link that points
+                // back up the tree — the classic `loop -> ..` — ends
+                // instead of walking forever.
+                t, terr = fs.readlink(p)
+                if string.length(terr) == 0 && string.length(t) > 0 {
+                    tk, _ts, _tm, _te = fs.file_stat(t)
+                    if tk == model.KIND_DIR {
+                        rt, _rk, rerr = fs.realpath(t)
+                        if string.length(rerr) == 0 && string.length(rt) > 0 {
+                            if x.visited == null { x.visited = map.map_new() }
+                            if map.map_has(x.visited, rt) == 0 {
+                                map.map_put_string_owned(x.visited, rt, rt)
+                                push_dir(s, t)
+                            }
+                        }
+                    }
+                }
+            }
+            // The cheap filters next, from the listing alone: a search of
+            // a million files should not stat the ones whose name never
+            // matches.
+            if kind_allowed(k, x.crit) == 0 { continue }
+            if name_allowed(nm, x.crit) == 0 { continue }
+            // One stat per candidate: size and mtime for the filters, and
+            // for the result's own columns.
+            e = model.entry_blank()
+            e.name = nm
+            e.path = p
+            e.kind = k
+            e.idx = -1
+            e.nkey = model.nat_key(nm)
+            if string.starts_with(nm, ".") == 1 { e.hidden = 1 }
+            k2, sz, mt, serr = fs.file_stat(p)
+            if string.length(serr) == 0 {
+                e.size = sz
+                e.mtime = mt
+                e.sized = 1
+                if k2 != 0 { e.kind = k2 }
+            }
+            if size_allowed(e, x.crit) == 0 { continue }
+            if date_allowed(e, x.crit) == 0 { continue }
+            if string.length(x.crit.content) > 0 {
+                // Content search reads files; a folder cannot contain one.
+                // The listing's kind decides, so a symlink is read through
+                // only if it is reported as a file in its own right.
+                if k != model.KIND_FILE { continue }
+                if content_allowed(p, s) == 0 {
+                    // A bad regex ends the search on the spot: there is
+                    // no point listing the rest of the tree to fail the
+                    // same way in every folder.
+                    if x.done == 1 { quit = 1; break }
+                    continue
+                }
+            }
+            // A match.
+            if x.npending >= x.cap_pending {
+                fresh = make([]model.Entry, x.cap_pending * 2)
+                for (j = 0; j < x.npending; j++) { fresh[j] = x.pending[j] }
+                x.pending = fresh
+                x.cap_pending = x.cap_pending * 2
+            }
+            x.pending[x.npending] = e
+            x.npending = x.npending + 1
+            x.matches = x.matches + 1
+            if x.matches >= x.limit {
+                x.capped = 1
+                x.done = 1
+                quit = 1
+                break
+            }
+        }
+        fs.dir_list_free(lst)
+        worked = worked + 1
+        if quit == 1 { break }
+    }
+    if x.nstack == 0 { x.done = 1 }
+    return x.npending
+}
+
+// ── The words ────────────────────────────────────────────────────────
+//
+// What a search is, in the words a person reads in the results banner.
+
+describe(c: *Criteria) -> string {
+    parts = ""
+    if string.length(c.name_pat) > 0 { parts = "name ${c.name_pat}" }
+    if string.length(c.content) > 0 {
+        w = "containing ${c.content}"
+        if c.content_regex == 1 { w = "${w} (regex)" }
+        if string.length(parts) > 0 { parts = "${parts} · ${w}" } else { parts = w }
+    }
+    if c.min_size >= 0 || c.max_size >= 0 {
+        w = ""
+        if c.min_size > 0 { w = "over ${model.format_size(c.min_size, 1024)}" }
+        if c.max_size >= 0 {
+            u = "under ${model.format_size(c.max_size, 1024)}"
+            if string.length(w) > 0 { w = "${w}, ${u}" } else { w = u }
+        }
+        if string.length(parts) > 0 { parts = "${parts} · ${w}" } else { parts = w }
+    }
+    if c.nroots > 0 {
+        if string.length(parts) > 0 { parts = "${parts} · in ${c.roots[0]}" } else { parts = "in ${c.roots[0]}" }
+    }
+    if string.length(parts) == 0 { return "everything" }
+    return parts
+}
+
+// ── The fields' words, as numbers ────────────────────────────────────
+//
+// "10kb", "2 MB", "1048576": bytes with an optional suffix. Garbage and
+// empty are -1, "don't care", so a blank field is never a zero bound.
+
+parse_size(text: string) -> long {
+    n = string.length(text)
+    i = 0
+    while i < n && string.char_at(text, i) == 32 { i = i + 1 }
+    if i >= n { return -1 }
+    long v = 0
+    digits = 0
+    while i < n {
+        ch = string.char_at(text, i)
+        if ch < 48 || ch > 57 { break }
+        v = v * 10 + (ch - 48)
+        digits = digits + 1
+        i = i + 1
+    }
+    if digits == 0 { return -1 }
+    while i < n && string.char_at(text, i) == 32 { i = i + 1 }
+    long mult = 1
+    if i < n {
+        rest = string.to_lower(string.substring(text, i, n))
+        if string.equals(rest, "kb") == 1 || string.equals(rest, "k") == 1 {
+            mult = 1024
+        } else if string.equals(rest, "mb") == 1 || string.equals(rest, "m") == 1 {
+            mult = 1024 * 1024
+        } else if string.equals(rest, "gb") == 1 || string.equals(rest, "g") == 1 {
+            mult = 1024 * 1024 * 1024
+        } else if string.equals(rest, "tb") == 1 || string.equals(rest, "t") == 1 {
+            mult = 1024 * 1024 * 1024 * 1024
+        } else {
+            return -1
+        }
+        i = n
+    }
+    return v * mult
+}
+
+// A whole number of days, or 0 — "don't care" — for anything else.
+parse_days(text: string) -> int {
+    n = string.length(text)
+    i = 0
+    while i < n && string.char_at(text, i) == 32 { i = i + 1 }
+    if i >= n { return 0 }
+    v = 0
+    digits = 0
+    while i < n {
+        ch = string.char_at(text, i)
+        if ch < 48 || ch > 57 { break }
+        v = v * 10 + (ch - 48)
+        digits = digits + 1
+        i = i + 1
+    }
+    if digits == 0 { return 0 }
+    return v
+}
