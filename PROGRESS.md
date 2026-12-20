@@ -339,9 +339,20 @@ same tag is always the same colour), and a rename *inside* the app moves
 the tag's key with the file — a tag survives being renamed, which is the
 one place a path-keyed tag can be kept honest without xattrs (GAPS.md).
 
+**Tree-in-grid** also landed: Cmd+Shift+O turns the details view into a
+tree, folders carry a mark that says whether they are open, a double
+click opens one in place (Enter and the breadcrumb still go somewhere),
+and Cmd+Shift+] opens everything to the next depth, one to five, with
+Cmd+Shift+[ collapsing. Each level is sorted the way the flat list is —
+the same composite key, the same folders-first — because a tree that
+sorted differently from the list it grew out of is a tree nobody can find
+their way around. A row's entry is resolved through `entry_at`, which
+knows a child row's index is into the folder listed for it and not into
+the one on the screen; reading the folder directly was the one real bug
+here, and the specs caught it.
+
 The rest of step 9 — list and icon views, the gallery at four sizes,
-tree-in-grid with expand-to-depth, per-folder saved layouts with
-inheritance — is still to come; see PLAN §7.
+per-folder saved layouts with inheritance — is still to come; see PLAN §7.
 
 ## Tests
 
@@ -369,11 +380,12 @@ inheritance — is still to come; see PLAN §7.
                        spec_palette: the bar opens, the list narrows, a
                        click runs the command, and nothing matches
                        spec_views: the flat view gathers what is below,
-                       the toggle takes it away, the count follows, and a
-                       tag shows as a chip and survives a rename
+                       the toggle takes it away, the count follows, a tag
+                       shows as a chip and survives a rename, and the tree
+                       opens in place
 ```
 
-Both green: 90 unit specs and 63 driver specs. The unit specs build their
+Both green: 90 unit specs and 67 driver specs. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —

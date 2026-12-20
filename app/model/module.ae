@@ -33,6 +33,7 @@ exports(
     Row, row_new, ViewOpts, view_opts_new, passes_filter, build_rows,
     ColourRule, colour_rule_new, colour_for,
     tag_colour, tag_first,
+    Kid, build_tree_rows,
     COL_NAME, COL_SIZE, COL_KIND, COL_MTIME, COL_EXT, COL_HIDDEN
 )
 
@@ -283,6 +284,117 @@ flatten_collect(f: *Folder, path: string, depth: int) {
         if e.kind == KIND_DIR { flatten_collect(f, e.path, depth + 1) }
     }
     heap.free(sub)
+}
+
+// ── The tree view ────────────────────────────────────────────────────
+//
+// The details view with folders that open in place: the sorted top level,
+// and beneath each expanded folder its children, indented by depth. A
+// level is sorted the way the flat list is — the same composite key, the
+// same folders-first — because a tree that sorts differently from the list
+// it grew out of is a tree nobody can find their way around.
+//
+// `open` is the paths a person opened by hand; `limit` is what the
+// expand-to-depth key set, and a folder opens if either says so. `kids`
+// holds the listed children of the folders that are open: a folder that
+// is open but not listed shows nothing under it, which is why opening one
+// lists it first.
+
+struct Kid {
+    path: string        // the folder these children came from
+    folder: *Folder     // its listing
+}
+
+build_tree_rows(entries: Entry[], n: int, o: *ViewOpts, open: string[],
+                limit: int, kids: Kid[]) -> Row[] {
+    return tree_level(entries, n, o, open, limit, kids, 0, -1)
+}
+
+tree_level(entries: Entry[], n: int, o: *ViewOpts, open: string[],
+           limit: int, kids: Kid[], depth: int, kid_at: int) -> Row[] {
+    kept = make([]Entry, 0)
+    for (i = 0; i < n; i++) {
+        e = entries[i]
+        if o.show_hidden == 0 && e.hidden == 1 { continue }
+        if passes_filter(e, o) == 0 { continue }
+        kept = tree_push_e(kept, e)
+    }
+    order = make([]int, kept.len)
+    keys = make([]string, kept.len)
+    for (i = 0; i < kept.len; i++) {
+        order[i] = i
+        keys[i] = composite_key(kept[i], o)
+    }
+    tree_shell_sort(order, kept.len, keys)
+    out = make([]Row, 0)
+    for (i = 0; i < order.len; i++) {
+        e = kept[order[i]]
+        r = row_new(ROW_ENTRY, e.idx, "")
+        r.depth = depth
+        r.kid = kid_at
+        is_dir = 0
+        if e.kind == KIND_DIR || e.kind == KIND_SYMLINK { is_dir = 1 }
+        r.expandable = is_dir
+        if is_dir == 0 {
+            out = tree_push_row(out, r)
+            continue
+        }
+        opens = 0
+        if depth < limit { opens = 1 }
+        if opens == 0 {
+            for (k = 0; k < open.len; k++) {
+                if string.equals(open[k], e.path) == 1 { opens = 1; break }
+            }
+        }
+        r.expanded = opens
+        out = tree_push_row(out, r)
+        if opens == 0 { continue }
+        for (k = 0; k < kids.len; k++) {
+            if string.equals(kids[k].path, e.path) == 0 { continue }
+            sub = tree_level(kids[k].folder.entries, kids[k].folder.count,
+                              o, open, limit, kids, depth + 1, k)
+            for (j = 0; j < sub.len; j++) { out = tree_push_row(out, sub[j]) }
+            break
+        }
+    }
+    return out
+}
+
+tree_push_row(out: Row[], r: Row) -> Row[] {
+    fresh = make([]Row, out.len + 1)
+    for (i = 0; i < out.len; i++) { fresh[i] = out[i] }
+    fresh[out.len] = r
+    return fresh
+}
+
+tree_push_e(out: Entry[], e: Entry) -> Entry[] {
+    fresh = make([]Entry, out.len + 1)
+    for (i = 0; i < out.len; i++) { fresh[i] = out[i] }
+    fresh[out.len] = e
+    return fresh
+}
+
+tree_shell_sort(order: int[], n: int, keys: string[]) {
+    gap = n / 2
+    while gap >= 1 {
+        i = gap
+        while i < n {
+            tmp = order[i]
+            j = i
+            moved = 0
+            while j >= gap {
+                if string.compare(keys[order[j - gap]], keys[tmp]) > 0 {
+                    order[j] = order[j - gap]
+                    j = j - gap
+                    moved = 1
+                } else { break }
+            }
+            if moved == 0 { break }
+            order[j] = tmp
+            i = i + 1
+        }
+        gap = gap / 2
+    }
 }
 
 // ── Tags ─────────────────────────────────────────────────────────────
@@ -932,12 +1044,13 @@ struct Row {
     depth: int        // tree-in-grid depth; 0 in a flat folder view
     expandable: int
     expanded: int
+    kid: int            // which listed folder this row came from, -1 for the top
 }
 
 row_new(kind: int, index: int, group: string) -> Row {
     return Row {
         kind: kind, index: index, group: group,
-        depth: 0, expandable: 0, expanded: 0
+        depth: 0, expandable: 0, expanded: 0, kid: -1
     }
 }
 

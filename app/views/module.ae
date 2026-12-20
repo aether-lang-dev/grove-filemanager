@@ -80,7 +80,14 @@ details_grid(app: *session.App) -> ptr {
             session.activate_row(app, r)
         }
         ui.on_cell_double_click() callback |r: int, c: int| {
-            session.activate_row(app, r)
+            // In the tree view a double click opens the folder in place
+            // rather than going into it: the tree is the view, and going
+            // somewhere is what Enter and the breadcrumb are for.
+            if app.tree == 1 {
+                session.toggle_expand(app, r)
+            } else {
+                session.activate_row(app, r)
+            }
         }
         ui.on_header_click() callback |c: int| {
             header_clicked(app, c)
@@ -104,8 +111,17 @@ cell_text(app: *session.App, r: int, c: int) -> string {
         if c == 0 { return row.group }
         return ""
     }
-    e = app.folder.entries[row.index]
-    if c == session.C_NAME { return e.name }
+    e = session.entry_at(app, r)
+    if c == session.C_NAME {
+        row = app.rows[r]
+        pre = ""
+        for (k = 0; k < row.depth; k++) { pre = "${pre}  " }
+        glyph = ""
+        if row.expandable == 1 {
+            if row.expanded == 1 { glyph = "▾ " } else { glyph = "▸ " }
+        }
+        return "${pre}${glyph}${e.name}"
+    }
     if c == session.C_SIZE {
         if e.kind == model.KIND_DIR { return "" }
         if e.sized == 0 { return "…" }
@@ -137,7 +153,7 @@ cell_style(app: *session.App, r: int, c: int) -> string {
     // so a column of tags reads at a glance rather than as a column of
     // words. The selection still wins over it, as it wins over everything.
     if c == session.C_TAGS && string.length(base) == 0 {
-        t, _te = map.get_string(app.shared.tags, app.folder.entries[app.rows[r].index].path)
+        t, _te = map.get_string(app.shared.tags, session.entry_at(app, r).path)
         first = model.tag_first(t)
         if string.length(first) > 0 { base = model.tag_colour(first) }
     }
@@ -171,7 +187,7 @@ click_cell(app: *session.App, r: int, c: int) {
     // than opening a second one. A FILE keeps what a modifier has always
     // meant in a file manager — toggling its row out of ten thousand.
     if extra > 0 {
-        e = app.folder.entries[app.rows[r].index]
+        e = session.entry_at(app, r)
         if e.kind == model.KIND_DIR || e.kind == model.KIND_SYMLINK {
             session.tab_open(app, e.path, 1 - shift, 1)
             return
@@ -298,7 +314,7 @@ refresh_preview(app: *session.App) {
         return
     }
 
-    e = app.folder.entries[app.rows[first].index]
+    e = session.entry_at(app, first)
     add_text(box, e.name) { ui.font_bold() }
     add_text(box, "${model.kind_label(e)} · ${model.format_size(e.size, app.shared.size_units)}")
     if e.sized == 1 { add_text(box, "changed ${model.format_date(e.mtime, app.now)}") }
