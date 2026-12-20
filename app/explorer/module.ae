@@ -466,6 +466,10 @@ run_explorer(c: *Config) {
                             rl = text("Search results")
                             app.res_label = rl
                             spacer()
+                            // The search that is up, saved under a name:
+                            // the state file existed, and this was the one
+                            // thing missing from it (GAPS.md).
+                            btn("Save search") callback { begin_search_name(app) }
                             btn("Close results") callback {
                                 session.close_results(app)
                                 ui.set_hidden(app.res_bar, 1)
@@ -632,6 +636,7 @@ run_explorer(c: *Config) {
         // the app was last closed — both before the menus are built, so a
         // menu that offers a set is offering one that exists.
         define_configured_sets(c, app)
+        define_configured_searches(c, app)
         env_start = os_getenv("EXPLORER_START")
         restored = 0
         if string.length(env_start) == 0 { restored = session.tab_restore(app) }
@@ -712,6 +717,17 @@ begin_set_name(app: *session.App) {
     ui.focus(app.name_field)
 }
 
+begin_search_name(app: *session.App) {
+    if app.name_bar == ui.NO_WIDGET { return }
+    app.name_action = 3
+    app.name_row = -1
+    if app.name_label != ui.NO_WIDGET { ui.set_text(app.name_label, "Save this search as") }
+    _s = ui.ui_set_s(app.name_state, "")
+    ui.set_text(app.name_field, "")
+    ui.set_hidden(app.name_bar, 0)
+    ui.focus(app.name_field)
+}
+
 // What the name row was for, and what was typed into it.
 commit_name(app: *session.App, typed: string) {
     if app.name_action == 1 {
@@ -721,6 +737,9 @@ commit_name(app: *session.App, typed: string) {
         // A set saved now is offered now, not at the next start: the menu
         // is built once, but an item can be added to it afterwards.
         add_set_item(app, typed, session.tab_sets_count(app) - 1)
+    } else if app.name_action == 3 {
+        session.saved_search_save(app, typed)
+        add_search_item(app, typed, session.saved_search_count(app) - 1)
     }
     ui.set_hidden(app.name_bar, 1)
     app.name_action = 0
@@ -1017,14 +1036,21 @@ do_search(app: *session.App) {
     if days > 0 { crit.newer_than = now - days * 86400 }
     days2 = search.parse_days(ui.ui_get_s(app.s_older))
     if days2 > 0 { crit.older_than = now - days2 * 86400 }
+    // The record "Save this search" on the results banner saves: the bar
+    // as it stands, in the form the menu and the state file read. The
+    // days are the days that were typed, not the timestamps they became —
+    // a saved search means "newer than a week", not "newer than the
+    // instant this one ran".
+    app.last_search = "${crit.name_pat}\t${crit.content}\t${string.from_int(crit.min_size)}\t${string.from_int(crit.max_size)}\t${string.from_int(days)}\t${string.from_int(days2)}"
     session.start_search(app, crit)
 }
 
-// A saved search from the config: its criteria into the bar's fields, so
-// what runs is what you can see and change, and then off it goes.
-run_saved(app: *session.App, c: *Config, i: int) {
-    if i < 0 || i >= c.nsearches { return }
-    entry = c.searches[i]
+// A saved search: its criteria into the bar's fields, so what runs is what
+// you can see and change, and then off it goes. The record is
+// "label\tpattern\tcontent\tmin\tmax\tnewer\tolder" — the same form the
+// state file and the menu read.
+run_saved(app: *session.App, entry: string) {
+    if string.length(entry) == 0 { return }
     parts = string.string_split(entry, "\t")
     n = string.string_array_size(parts)
     open_search_bar(app)
@@ -1032,12 +1058,45 @@ run_saved(app: *session.App, c: *Config, i: int) {
     if n > 2 { ui.ui_set_s(app.s_content, string.string_array_get(parts, 2)) }
     ui.ui_set_s(app.s_root, app.path)
     if n > 3 { ui.ui_set_s(app.s_min, string.string_array_get(parts, 3)) }
-    if n > 4 {
-        days = string.string_array_get(parts, 4)
-        ui.ui_set_s(app.s_newer, days)
-    }
+    if n > 4 { ui.ui_set_s(app.s_max, string.string_array_get(parts, 4)) }
+    if n > 5 { ui.ui_set_s(app.s_newer, string.string_array_get(parts, 5)) }
+    if n > 6 { ui.ui_set_s(app.s_older, string.string_array_get(parts, 6)) }
     string.string_array_free(parts)
     do_search(app)
+}
+
+// One saved search in the Search menu, added after the menu was built —
+// what "Save this search" on the results banner does.
+add_search_item(app: *session.App, name: string, i: int) {
+    if app.search_menu == 0 { return }
+    h = ui.command("${name}", "", || {
+        run_saved(app, session.saved_search_at(app, i))
+    })
+    ui.menu_item_command(app.search_menu, h)
+}
+
+// The searches the config declared, in the record form the menu and the
+// state file read: the config's five fields become seven, with no maximum
+// and no "older than".
+define_configured_searches(c: *Config, app: *session.App) {
+    for (i = 0; i < c.nsearches; i++) {
+        entry = c.searches[i]
+        parts = string.string_split(entry, "\t")
+        n = string.string_array_size(parts)
+        label = entry
+        pattern = ""
+        content = ""
+        minb = "-1"
+        newer = "0"
+        if n > 0 { label = string.string_array_get(parts, 0) }
+        if n > 1 { pattern = string.string_array_get(parts, 1) }
+        if n > 2 { content = string.string_array_get(parts, 2) }
+        if n > 3 { minb = string.string_array_get(parts, 3) }
+        if n > 4 { newer = string.string_array_get(parts, 4) }
+        string.string_array_free(parts)
+        session.saved_search_add(app,
+            "${label}\t${pattern}\t${content}\t${minb}\t-1\t${newer}\t0")
+    }
 }
 
 // ── Menus ────────────────────────────────────────────────────────────
@@ -1098,19 +1157,21 @@ build_menu_bar(c: *Config, app: *session.App) {
     ui.menu_bar_add(bar, viewm)
 
     searchm = ui.menu("Search")
+    app.search_menu = searchm
     add_item(searchm, c, "search.open")
     add_item(searchm, c, "search.stop")
     add_item(searchm, c, "search.close")
-    // The saved searches, each a command of its own: the closure takes
-    // the loop's `i` by value, one binding per iteration, so every item
-    // runs the search it was made for.
-    if c.nsearches > 0 { ui.menu_separator(searchm) }
-    for (i = 0; i < c.nsearches; i++) {
-        entry = c.searches[i]
-        tab = string.index_of(entry, "\t")
-        label = entry
-        if tab > 0 { label = string.substring(entry, 0, tab) }
-        h = ui.command(label, "", || { run_saved(app, c, i) })
+    // The saved searches — the config's at the front, the ones saved from
+    // the results banner behind them — each a command of its own. The
+    // record is read at run time, not at build time, so an item added
+    // after the menu was built runs the search it was made for even if
+    // the list has grown since.
+    nsearches = session.saved_search_count(app)
+    if nsearches > 0 { ui.menu_separator(searchm) }
+    for (i = 0; i < nsearches; i++) {
+        at = i
+        label = session.saved_search_label(session.saved_search_at(app, i))
+        h = ui.command(label, "", || { run_saved(app, session.saved_search_at(app, at)) })
         ui.menu_item_command(searchm, h)
     }
     ui.menu_bar_add(bar, searchm)

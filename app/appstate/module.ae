@@ -54,6 +54,11 @@ struct Saved {
     // what was closed, most recent last
     closed: string[]
 
+    // the searches saved while the app was open, in the same record the
+    // config's `saved_search` writes: label, pattern, content, min bytes,
+    // max bytes, newer days, older days — tab-separated
+    searches: string[]
+
     // the named sets: one name and one active index per set, and every
     // set's paths end to end in `set_paths`
     set_names: string[]
@@ -73,6 +78,7 @@ saved_new() -> *Saved {
     s.frozen = make([]int, 0)
     s.active = -1
     s.closed = make([]string, 0)
+    s.searches = make([]string, 0)
     s.set_names = make([]string, 0)
     s.set_active = make([]int, 0)
     s.set_counts = make([]int, 0)
@@ -194,6 +200,15 @@ state_read(path: string) -> *Saved {
             s.closed = push_str(s.closed, vs)
         }
     }
+    sv, _v = json.object_get(doc, "searches")
+    if sv != null {
+        n = json.json_array_size(sv)
+        for (i = 0; i < n; i++) {
+            v, _e = json.array_get(sv, i)
+            vs, _ = json.get_string(v)
+            s.searches = push_str(s.searches, vs)
+        }
+    }
     sets, _s = json.object_get(doc, "sets")
     if sets != null {
         n = json.json_array_size(sets)
@@ -272,6 +287,11 @@ state_write(path: string, s: *Saved) -> string {
         _c = json.push(closed, json.str(s.closed[i]))
     }
     _cl = json.set(root, "closed", closed)
+    searches = json.arr()
+    for (i = 0; i < s.searches.len; i++) {
+        _sv = json.push(searches, json.str(s.searches[i]))
+    }
+    _svs = json.set(root, "searches", searches)
     sets = json.arr()
     for (i = 0; i < s.set_names.len; i++) {
         st = json.obj()

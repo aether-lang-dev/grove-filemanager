@@ -110,16 +110,19 @@ Where it would be called: `search.content_allowed`, before the match —
 decode to UTF-8 once per file, then match. Until then the app searches
 bytes and the docs say so.
 
-### A search a person ran cannot be saved
+### ~~A search a person ran cannot be saved~~ — closed
 
 `saved_search(…)` in the config DSL is a saved search, and the Search menu
-runs them; but a search run from the bar dies with the window, because
-there is no "Save this search" on the results banner to write one into.
+runs them; a search run from the bar used to die with the window. The
+results banner now carries **Save search**, which names the search that is
+up through the same row a tab is renamed through, writes it to the app's
+own state file (`app/appstate`, under `$GROVE_STATE` or
+`~/.config/grove/state.json`) beside the tabs and the sets, and offers it
+in the Search menu from then on.
 
-The app's own state file exists now (`app/appstate`, under `$GROVE_STATE`
-or `~/.config/grove/state.json`) and holds the tabs, the closed stack and
-the named sets; a saved search would be one more array in it and a button
-on the banner. What is missing is the button, not the file.
+The row stays, struck through, only to say what closed it so it is not
+re-derived: the state file was never a toolkit gap — `std.json` writes and
+reads — and the button was the whole of what was missing.
 
 ### A tab strip the toolkit cannot build
 

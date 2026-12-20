@@ -36,7 +36,9 @@ exports(
     tab_label_at, tab_path_at, tab_name_at, tab_count,
     tab_can_close_at, tab_is_frozen_at, tab_is_pinned_at, tab_is_locked_at,
     tab_save, tab_restore, tab_of_search, tabs_install_list,
-    tab_sets_save, tab_sets_use, tab_sets_count, tab_sets_name, tab_sets_define
+    tab_sets_save, tab_sets_use, tab_sets_count, tab_sets_name, tab_sets_define,
+    saved_search_count, saved_search_at, saved_search_add, saved_search_has,
+    saved_search_label, saved_search_save
 )
 
 import std.string
@@ -194,6 +196,8 @@ struct App {
     tab_bar: ui.Widget     // the row it lives in, hidden with one tab
     tab_menu: int          // the Tab menu, so a set saved at runtime can
                            // be offered there and not only next start
+    search_menu: int       // the Search menu, for a search saved at run
+                           // time to be offered there too
     on_tabs: fn            // the chrome's hook: the strip changed, rebuild it
     state_file: string     // where the tabs are written and read back
     state_dirty: int       // 1 since the last write, so a save is not wasted
@@ -206,8 +210,16 @@ struct App {
     name_label: ui.Widget  // what the row is asking for, so the question
                            // is on the screen and not only in the menu
     name_state: int        // a ui_state_s handle
-    name_action: int       // 1 rename the tab, 2 save a set of tabs
+    name_action: int       // 1 rename the tab, 2 save a set of tabs,
+                           // 3 save the search that last ran
     name_row: int          // the tab being renamed, -1 for none
+
+    // The searches saved while the app was open — the config's `saved_search`
+    // entries at the front, in the same record form — and the record of the
+    // search that ran last, so "Save this search" on the results banner has
+    // something to save.
+    searches: ptr          // a std.list of strings
+    last_search: string
 }
 
 app_new(path: string) -> *App {
@@ -288,6 +300,7 @@ app_new(path: string) -> *App {
     a.tab_strip = null
     a.tab_bar = ui.NO_WIDGET
     a.tab_menu = 0
+    a.search_menu = 0
     a.on_tabs = null
     a.state_file = appstate.state_path()
     a.state_dirty = 0
@@ -297,6 +310,8 @@ app_new(path: string) -> *App {
     a.name_state = 0
     a.name_action = 0
     a.name_row = -1
+    a.searches = list.list_new()
+    a.last_search = ""
     return a
 }
 
@@ -1646,6 +1661,65 @@ tabs_install_list(a: *App, paths: string[], names: string[],
     tab_install(a, act)
 }
 
+// ── Saved searches ───────────────────────────────────────────────────
+//
+// A search the app can run again: the config's `saved_search` entries at
+// the front, and the ones a person saved from the results banner behind
+// them. All of them are records in one form — label, pattern, content,
+// min bytes, max bytes, newer days, older days — so the menu, the state
+// file and the search bar all read the same string.
+
+saved_search_count(a: *App) -> int {
+    if a.searches == null { return 0 }
+    return list.list_size(a.searches)
+}
+
+saved_search_at(a: *App, i: int) -> string {
+    if a.searches == null { return "" }
+    if i < 0 || i >= list.list_size(a.searches) { return "" }
+    p, _e = list.get_string(a.searches, i)
+    return p
+}
+
+saved_search_add(a: *App, entry: string) {
+    if a.searches == null { return }
+    if string.length(entry) == 0 { return }
+    list.list_add(a.searches, entry)
+}
+
+// Is a search already here under this name? Restoring a state file over a
+// collection the config has already filled would otherwise offer the same
+// one twice in the menu, as it would for a tab set.
+saved_search_has(a: *App, name: string) -> int {
+    n = saved_search_count(a)
+    for (i = 0; i < n; i++) {
+        if string.equals(saved_search_label(saved_search_at(a, i)), name) == 1 {
+            return 1
+        }
+    }
+    return 0
+}
+
+// The label of a record: everything before the first tab.
+saved_search_label(entry: string) -> string {
+    tab = string.index_of(entry, "\t")
+    if tab > 0 { return string.substring(entry, 0, tab) }
+    return entry
+}
+
+// Save the search that ran last, under a name.
+saved_search_save(a: *App, name: string) {
+    if string.length(name) == 0 { return }
+    if string.length(a.last_search) == 0 {
+        set_message(a, "Nothing to save — run a search first")
+        return
+    }
+    list.list_add(a.searches, "${name}\t${a.last_search}")
+    a.state_dirty = 1
+    tab_save(a)
+    set_message(a, "Saved the search ${name}")
+}
+
 // ── The state file ───────────────────────────────────────────────────
 //
 // What the app changes about itself and a person did not write. Written
@@ -1677,6 +1751,9 @@ tab_save(a: *App) {
     s.active = tabs.tabs_active(ts)
     s.closed = make([]string, ts.closed.len)
     for (i = 0; i < ts.closed.len; i++) { s.closed[i] = ts.closed[i] }
+    nsearches = saved_search_count(a)
+    s.searches = make([]string, nsearches)
+    for (i = 0; i < nsearches; i++) { s.searches[i] = saved_search_at(a, i) }
     m = tabs.tabs_sets_count(ts)
     for (i = 0; i < m; i++) {
         appstate.saved_add_set(s, tabs.tabs_sets_name(ts, i),
@@ -1727,6 +1804,13 @@ tab_restore(a: *App) -> int {
         for (k = 0; k < sp.len; k++) { sn[k] = tabs.tab_default_name(sp[k]) }
         tabs.tabs_sets_add(ts, appstate.set_name(saved, i), sp, sn,
             appstate.set_active(saved, i))
+    }
+    // The searches saved while the app was open, not the config's — which
+    // were defined before this ran and are already here.
+    for (i = 0; i < saved.searches.len; i++) {
+        entry = saved.searches[i]
+        if saved_search_has(a, saved_search_label(entry)) == 1 { continue }
+        saved_search_add(a, entry)
     }
     appstate.saved_free(saved)
     a.state_dirty = 1

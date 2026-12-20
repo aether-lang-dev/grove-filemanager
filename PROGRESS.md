@@ -234,6 +234,12 @@ One thing a tab does not do yet: a search left behind is stopped, not
 awaited. The results found so far stay on the tab and come back with it,
 but the run does not resume behind your back.
 
+And one thing the state file was missing, now there: the results banner
+carries **Save search**, which names the search that is up through the same
+row a tab is renamed through and writes it to the state file beside the
+tabs, offered in the Search menu from then on. `GAPS.md` had it as the one
+thing the file was missing; the button was the whole of it.
+
 ## Tests
 
 ```
