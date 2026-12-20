@@ -277,8 +277,8 @@ and would otherwise be paid for twice.
 ### What exists
 
 `app/` holds the explorer in nine modules, `./run_tests.sh` is green
-(86 unit specs over `model`, `fsops`, `search`, `tabs` and `appstate`;
-57 driver specs over the real window), and `./build.sh && ./run.sh` opens
+(90 unit specs over `model`, `fsops`, `search`, `tabs` and `appstate`;
+61 driver specs over the real window), and `./build.sh && ./run.sh` opens
 it.
 
 - `app/model` — listing, natural sort, several sort keys, grouping,

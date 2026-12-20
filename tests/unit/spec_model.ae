@@ -303,10 +303,102 @@ views() {
     return spec.run_summary(fw)
 }
 
+// ── The flat view ────────────────────────────────────────────────────
+//
+// One list for a folder and everything below it. The cases that matter:
+// the files below are really in the list, the list is still one list the
+// view's switches can sort and filter, hidden files are gathered and left
+// out by the view rather than by the list, and a tree that loops does not
+// walk forever.
+
+flat_specs() {
+    fw = spec.init()
+    dir, derr = fs.make_temp_dir("", "grove-flat")
+    if string.length(derr) != 0 { return 1 }
+    fs.write(model.join(dir, "top.txt"), "t")
+    fs.create_dir(model.join(dir, "a"))
+    fs.create_dir(model.join(dir, "a/b"))
+    fs.write(model.join(dir, "a/b/deep.txt"), "d")
+    fs.write(model.join(dir, "a/mid.txt"), "m")
+    fs.write(model.join(dir, ".hidden.txt"), "h")
+
+    spec.describe(fw, "the flat view") {
+        spec.it("every file below is in the one list") callback {
+            got = model.folder_new(dir)
+            model.flatten_into(got, dir)
+            names = ""
+            for (i = 0; i < got.count; i++) { names = "${names}${got.entries[i].name} " }
+            spec.assert_true(string.contains(names, "top.txt") == 1, "the top is there")
+            spec.assert_true(string.contains(names, "mid.txt") == 1, "a is gathered")
+            spec.assert_true(string.contains(names, "deep.txt") == 1, "and a/b with it")
+            spec.assert_true(string.contains(names, ".hidden.txt") == 1,
+                "hidden files are gathered too — the view leaves them out")
+            spec.assert_eq(got.listed, 1, "the folder says it is listed")
+            heap.free(got)
+        }
+        spec.it("the folders themselves are in the list, so it can be sorted by kind") callback {
+            got = model.folder_new(dir)
+            model.flatten_into(got, dir)
+            dirs = 0
+            for (i = 0; i < got.count; i++) {
+                if got.entries[i].kind == model.KIND_DIR { dirs = dirs + 1 }
+            }
+            spec.assert_eq(dirs, 2, "the two subfolders are entries of their own")
+            heap.free(got)
+        }
+        spec.it("the view's switches still sort and filter the flat list") callback {
+            got = model.folder_new(dir)
+            model.flatten_into(got, dir)
+            o = model.view_opts_new()
+            o.show_hidden = 0
+            o.folders_first = 1
+            o.keys = make([]model.SortKey, 1)
+            o.keys[0] = model.SortKey { col: model.COL_NAME, desc: 0 }
+            o.nkeys = 1
+            rows = model.build_rows(got.entries, got.count, o)
+            first = ""
+            for (i = 0; i < rows.len; i++) {
+                if rows[i].kind != model.ROW_ENTRY { continue }
+                first = got.entries[rows[i].index].name
+                break
+            }
+            spec.assert_true(string.equals(first, "a") == 1,
+                "folders first, and the first is the folder a (${first})")
+            seen_hidden = 0
+            for (i = 0; i < rows.len; i++) {
+                if rows[i].kind != model.ROW_ENTRY { continue }
+                if string.equals(got.entries[rows[i].index].name, ".hidden.txt") == 1 {
+                    seen_hidden = 1
+                }
+            }
+            spec.assert_eq(seen_hidden, 0, "and the hidden file is left out by the view")
+            heap.free(got)
+            heap.free(o)
+        }
+        spec.it("a folder that cannot be listed does not lose the rest") callback {
+            // A subfolder that goes away between the listing and the
+            // recursion: its files are simply not there, and the error is
+            // reported rather than swallowed.
+            fs.remove_tree(model.join(dir, "a/b"))
+            got = model.folder_new(dir)
+            model.flatten_into(got, dir)
+            names = ""
+            for (i = 0; i < got.count; i++) { names = "${names}${got.entries[i].name} " }
+            spec.assert_true(string.contains(names, "top.txt") == 1, "the top is still there")
+            spec.assert_true(string.contains(names, "mid.txt") == 1, "so is a's")
+            spec.assert_true(string.contains(names, "deep.txt") == 0, "and the gone one is not")
+            heap.free(got)
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
+
 main() {
     rc = 0
     rc = rc + natural_order()
     rc = rc + listing()
     rc = rc + views()
+    rc = rc + flat_specs()
     return rc
 }

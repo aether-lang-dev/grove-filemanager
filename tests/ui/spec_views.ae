@@ -1,0 +1,116 @@
+// spec_views — the views beyond the details grid, driven through the real
+// app.
+//
+// The flat view is one toggle: every file in the folder and all below it,
+// in one sortable list, ready to select by type and act on. The cases
+// here are the ones a person would notice: the files below really appear,
+// toggling takes them away again, and the toggle is where it says it is.
+
+import std.spec
+import std.string
+import std.json
+import uidriver
+
+// ── Reading the window back ──────────────────────────────────────────
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+by_text(t: string) -> int { return uidriver.widget_id_by_text(t) }
+
+// A cell IN THE GRID whose text is `t`: the sidebar and the strip carry
+// folder names too, so a spec that means a row says it is in the grid.
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
+            par = uidriver.field_int(w, "parent")
+            pw = 0
+            if par != 0 { pw = uidriver.widget_int_field_by_id(par, "w") }
+            if pw >= 100 { g = uidriver.field_int(w, "id") }
+        }
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        if x < gx || x > gx + gw { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+wait_cell(t: string, want: int) -> int {
+    for (i = 0; i < 60; i++) {
+        if (grid_cell(t) != 0) == (want == 1) { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+// ── The specs ────────────────────────────────────────────────────────
+
+views_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "the flat view") {
+        spec.it("the toggle is where it says it is") callback {
+            h = uidriver.menu_handle_with("Flat View  Cmd+Shift+F")
+            spec.assert_true(h != 0, "the View menu carries it")
+        }
+        spec.it("one toggle gathers every file below into the one list") callback {
+            // The fixture's own files are showing; the ones in its
+            // subfolders are not.
+            spec.assert_true(grid_cell("README.md") != 0, "the top is showing")
+            spec.assert_true(grid_cell("letter.txt") == 0, "and a file below is not")
+            fired = uidriver.window_key("Cmd+Shift+F")
+            spec.assert_true(fired == 1, "the key was handled")
+            _seen = wait_cell("letter.txt", 1)
+            spec.assert_true(_seen == 1, "Documents' letter.txt is in the list now")
+            _png = wait_cell("holiday.png", 1)
+            spec.assert_true(_png == 1, "and Pictures' holiday.png with it")
+            spec.assert_true(grid_cell("README.md") != 0, "the top is still there")
+        }
+        spec.it("the toggle takes them away again") callback {
+            uidriver.window_key("Cmd+Shift+F")
+            _gone = wait_cell("letter.txt", 0)
+            spec.assert_true(_gone == 1, "letter.txt is gone")
+            spec.assert_true(grid_cell("README.md") != 0, "and the top is still there")
+        }
+        spec.it("the status counts the flat list, not the folder") callback {
+            uidriver.window_key("Cmd+Shift+F")
+            sleep(600)
+            v = all_widgets()
+            big = 0
+            if v != null {
+                for (i = 0; i < json.json_array_size(v); i++) {
+                    w = json.json_array_get_raw(v, i)
+                    t = uidriver.field_str(w, "text")
+                    if string.contains(t, "items") == 0 { continue }
+                    // "20 items" is the folder; the flat list is more.
+                    if string.contains(t, "20 items") == 0 { big = 1 }
+                }
+                json.json_free(v)
+            }
+            spec.assert_true(big == 1, "the count is the flat one")
+            uidriver.window_key("Cmd+Shift+F")
+            sleep(400)
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    return views_specs()
+}

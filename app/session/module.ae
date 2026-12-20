@@ -20,6 +20,7 @@ exports(
     load, rebuild, refresh,
     navigate, go_up, go_back, go_forward, can_back, can_forward,
     set_sort, add_sort, clear_sort, set_group, toggle_hidden, set_filter,
+    toggle_flat,
     set_folders_first, set_fold_case, set_fuzzy,
     row_at, entry_at, selected_count, selection_size,
     is_selected, set_selected, toggle_selected, clear_selection, select_all,
@@ -261,6 +262,7 @@ struct App {
     // above is the state of the tab that is ACTIVE; `tabs` is what the
     // others are, put away. The chrome reads `tab_active` and follows.
     // Two panes each have their own strip and their own collection.
+    flat: int              // 1 when the view shows every file below, flat
     tabs: ptr              // a *tabs.Tabs
     tab_strip: ptr         // the `each` handle the strip is rendered from
     tab_bar: ui.Widget     // the row it lives in, hidden with one tab
@@ -372,6 +374,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.res_label = ui.NO_WIDGET
     // The first tab takes the folder the app was made with, so there is
     // one listing and one owner of it from the first moment.
+    a.flat = 0
     a.tabs = tabs.tabs_new()
     first = tabs.tabs_add(a.tabs, path, tabs.tab_default_name(path), 0)
     tabs.tabs_set_active(a.tabs, first)
@@ -616,7 +619,11 @@ load(a: *App, path: string) {
     refresh(a)
 
     _job = ui.background(|| {
-        _n = model.list_into(a.folder, path)
+        if a.flat == 1 {
+            model.flatten_into(a.folder, path)
+        } else {
+            _n = model.list_into(a.folder, path)
+        }
         return null
     }) callback |_result: ptr| {
         if a.gen != mygen { return }
@@ -648,7 +655,11 @@ load(a: *App, path: string) {
     }
     if _job == 0 {
         // No thread could be had; list on the spot rather than show nothing.
-        _n = model.list_into(a.folder, path)
+        if a.flat == 1 {
+            model.flatten_into(a.folder, path)
+        } else {
+            _n = model.list_into(a.folder, path)
+        }
         a.opts.quick = 0
         if a.folder.listed == 1 {
             model.stat_folder(a.folder, 0, -1)
@@ -837,6 +848,19 @@ set_group(a: *App, mode: int) {
     a.opts.group = mode
     a.opts.now = time.now_ms() / 1000
     rebuild(a)
+}
+
+// The flat view: every file in this folder and all below it, in one
+// sortable list. Toggling re-lists, because the list on the screen is a
+// different list afterwards.
+toggle_flat(a: *App) {
+    a.flat = 1 - a.flat
+    if a.flat == 1 {
+        set_message(a, "Flat view on — every file below, in one list")
+    } else {
+        set_message(a, "Flat view off")
+    }
+    load(a, a.path)
 }
 
 toggle_hidden(a: *App) {

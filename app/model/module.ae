@@ -23,6 +23,7 @@ exports(
     format_size, format_date, hhmm, ymd, pad2,
     Folder, folder_new, folder_find, folder_index_of_path,
     list_folder, list_into, stat_folder, folder_size, join,
+    flatten_into, FLAT_MAX_DEPTH,
     natural_cmp, nat_key, is_digit, fold_case_char, index_of_last, upper_first,
     SortKey, sort_key_new, cmp_entries, cmp_by, sort_indices, sort_by_keys,
     composite_key, composite_covers, num_component, str_component,
@@ -231,6 +232,56 @@ list_folder(path: string) -> *Folder {
     f.listed = 1
     fs.dir_list_free(lst)
     return f
+}
+
+// How deep a flat view goes. A symlink loop or a folder mounted under
+// itself would otherwise walk forever; twelve levels is deeper than any
+// real tree and shallow enough to bound the worst case.
+const FLAT_MAX_DEPTH = 12
+
+// Every file in this folder and all below it, in one list.
+//
+// The flat view is one toggle away and one sortable list: the same rows
+// the details view shows, gathered from every folder below, so a folder
+// of a thousand files in forty subfolders can be selected by type and
+// acted on in one go. Hidden files are gathered too and left out by the
+// view's switches, as everywhere else — the view decides, not the list.
+flatten_into(f: *Folder, path: string) {
+    f.path = path
+    f.listed = 0
+    f.statted = 0
+    f.error = ""
+    f.count = 0
+    f.entries = make([]Entry, 0)
+    flatten_collect(f, path, 0)
+    f.listed = 1
+}
+
+flatten_collect(f: *Folder, path: string, depth: int) {
+    if depth > FLAT_MAX_DEPTH { return }
+    sub = folder_new(path)
+    list_into(sub, path)
+    if sub.listed != 1 {
+        if string.length(sub.error) > 0 && string.length(f.error) == 0 {
+            f.error = sub.error
+        }
+        heap.free(sub)
+        return
+    }
+    for (i = 0; i < sub.count; i++) {
+        e = sub.entries[i]
+        need = f.count + 1
+        if need > f.entries.len {
+            fresh = make([]Entry, need + 64)
+            for (k = 0; k < f.count; k++) { fresh[k] = f.entries[k] }
+            f.entries = fresh
+        }
+        e.idx = f.count
+        f.entries[f.count] = e
+        f.count = f.count + 1
+        if e.kind == KIND_DIR { flatten_collect(f, e.path, depth + 1) }
+    }
+    heap.free(sub)
 }
 
 // Fill a folder the CALLER already owns. `list_folder` hands back a fresh

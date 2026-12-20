@@ -316,6 +316,26 @@ What the shape is:
 What you can do: Cmd+Shift+P (or Ctrl+Shift+P, or View ▸ Command Palette)
 and type. Return runs the first match; a click runs the one clicked.
 
+## Step 9, first half — the flat view
+
+One toggle (Cmd+Shift+F, or View ▸ Flat View) shows every file in the
+folder and all below it in one sortable list, ready to select by type and
+act on. Toggling again puts the folder back.
+
+- **The model gathers it.** `model.flatten_into` walks the tree and appends
+  every entry into the one folder the views already read, so sorting,
+  grouping, filtering, selecting and every file operation work on the flat
+  list with no new machinery. Hidden files are gathered and left out by the
+  view's switches, as everywhere else.
+- **Depth is bounded** at twelve levels, so a symlink loop or a folder
+  mounted under itself cannot walk forever.
+- **A folder that cannot be listed does not lose the rest**: its files are
+  simply absent and the error is reported.
+
+The rest of step 9 — list and icon views, the gallery at four sizes,
+tree-in-grid with expand-to-depth, tags as chips, per-folder saved layouts
+with inheritance — is still to come; see PLAN §7.
+
 ## Tests
 
 ```
@@ -341,9 +361,11 @@ and type. Return runs the first match; a click runs the one clicked.
                        over into the other
                        spec_palette: the bar opens, the list narrows, a
                        click runs the command, and nothing matches
+                       spec_views: the flat view gathers what is below,
+                       the toggle takes it away, and the count follows
 ```
 
-Both green: 86 unit specs and 57 driver specs. The unit specs build their
+Both green: 90 unit specs and 61 driver specs. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —
