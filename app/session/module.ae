@@ -167,6 +167,18 @@ struct Shared {
     searches: ptr          // a std.list of strings
     last_search: string
 
+    // the command palette: the bar, the field, the list of matches, and
+    // whether it is up. Not modal — a row above the panes with the
+    // matches under it, so a match can be clicked as well as run with
+    // Return, and the window behind stays where it was.
+    palette_bar: ui.Widget
+    palette_field: ui.Widget
+    palette_list: ui.Widget
+    palette_state: int
+    palette_open: int
+    palette_timer: int     // the tick that narrows the list, while open
+    palette_last: string   // what the list was last rendered for
+
     // where the app's own state is written and read back
     state_file: string
     state_dirty: int       // 1 since the last write, so a save is not wasted
@@ -297,6 +309,13 @@ shared_new() -> *Shared {
     s.s_older = 0
     s.searches = list.list_new()
     s.last_search = ""
+    s.palette_bar = ui.NO_WIDGET
+    s.palette_field = ui.NO_WIDGET
+    s.palette_list = ui.NO_WIDGET
+    s.palette_state = 0
+    s.palette_open = 0
+    s.palette_timer = 0
+    s.palette_last = ""
     s.state_file = appstate.state_path()
     s.state_dirty = 0
     return s

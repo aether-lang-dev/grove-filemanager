@@ -284,6 +284,38 @@ the one being looked at lands in the right pane's tabs and not in the menu,
 which reads the left's. Moving the sets into `Shared` is the fix, and it
 is noted in PLAN §11 for the step after next.
 
+## Step 8 — the command palette
+
+Cmd+Shift+P opens a bar above the panes; typing part of a command's name
+narrows the list under it; Return or a click runs the one at the top.
+Escape puts it back, and the folder behind it never moved.
+
+![the palette](shots/palette.png)
+
+"trash" narrows the whole app to one command, with its key beside it.
+
+What the shape is:
+
+- **Not modal.** A sheet would cover the folder being worked on and could
+  not be clicked through; a row above the panes can be dismissed and the
+  window behind stays where it was.
+- **The list is the commands.** `declare_commands` already kept every
+  action as an id, a label and an accel, so the palette lists, filters and
+  fires those — a hidden command is hidden here too, and a match is a
+  button as well as the thing Return runs.
+- **The palette took Cmd+Shift+P and Preview moved off it** to
+  Cmd+Option+P. A key can only mean one thing, and the palette is the more
+  general of the two; a user's config rebinds either.
+- **The list narrows on the field's own key, and on a slow tick.** A real
+  keypress narrows it through `onkey`; the tick is for a text that arrived
+  without one — a driver, a saved command — and it costs one read per tick
+  while the palette is open and nothing when it is closed. The driver has
+  no route that types a printable key into a field, so the tick is also
+  what makes the palette testable (GAPS.md).
+
+What you can do: Cmd+Shift+P (or Ctrl+Shift+P, or View ▸ Command Palette)
+and type. Return runs the first match; a click runs the one clicked.
+
 ## Tests
 
 ```
@@ -307,9 +339,11 @@ is noted in PLAN §11 for the step after next.
                        spec_panes: the split, each pane's own tabs, one
                        pane moving and the other staying, and copying
                        over into the other
+                       spec_palette: the bar opens, the list narrows, a
+                       click runs the command, and nothing matches
 ```
 
-Both green: 86 unit specs and 52 driver specs. The unit specs build their
+Both green: 86 unit specs and 57 driver specs. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —

@@ -198,6 +198,24 @@ screen". Until then the specs walk the parent chain themselves —
 `shown_raw` in `tests/ui/spec_window.ae`, `spec_tabs.ae` and
 `spec_panes.ae` — and ask about the chain, not the widget.
 
+### A driver cannot type a printable key into a field
+
+The driver's routes click, toggle, set a field's whole text and fire
+shortcuts; there is no route that puts one printable character into a
+focused text field, and `/window/key?combo=t` dispatches through the
+shortcut system without reaching the field. A real keypress does reach a
+field's `onkey` — the macOS backend reports keys like `"a"` and
+`"space"` — so an app that narrows a list as you type works for a person
+and cannot be driven for a spec.
+
+Smallest API: `POST /widget/{id}/key?name=t`, delivering one key to one
+widget the way a keypress does.
+
+Where it would be called: any spec that types character by character.
+Until then the command palette narrows on a slow tick as well as on its
+field's own key (`palette_tick` in `app/explorer`), which is what makes it
+testable; the tick is commented as such where it is.
+
 ## Behaviour that works but not as well as it should
 
 ### A split view takes two panes well and a third badly

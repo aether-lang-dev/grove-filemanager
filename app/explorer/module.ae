@@ -369,6 +369,8 @@ run_explorer(c: *Config) {
 
     status_state = ui.ui_state_s("")
     name_state = ui.ui_state_s("")
+    palette_state = ui.ui_state_s("")
+    app.shared.palette_state = palette_state
     app.shared.status = status_state
     app.shared.name_state = name_state
 
@@ -385,6 +387,37 @@ run_explorer(c: *Config) {
 
     window(c.title, c.width, c.height) {
         root = vstack(0) {
+            // The command palette: any command by typing part of its
+            // name. A bar with the matches under it, above everything
+            // else, so it covers nothing that is being read.
+            pbar = hstack(6) {
+                height(34)
+                bg_color(0.94, 0.92, 0.98, 1.0)
+                text("Command")
+                pf = textfield_bound("Run a command…", app.shared.palette_state) {
+                    onkey() callback |k: string| {
+                        // Escape puts it back; any other key narrows the
+                        // list to what matches what has been typed.
+                        if string.equals(k, "Escape") == 1 {
+                            close_palette(app.shared)
+                            return
+                        }
+                        palette_refresh(c, session.shell_active(shell))
+                    }
+                    onsubmit() callback |t: string| {
+                        palette_run_first(c, session.shell_active(shell))
+                    }
+                }
+                app.shared.palette_field = pf
+            }
+            ui.set_hidden(pbar, 1)
+            app.shared.palette_bar = pbar
+            plist = vstack(0) {
+                bg_color(0.97, 0.96, 0.99, 1.0)
+            }
+            ui.set_hidden(plist, 1)
+            app.shared.palette_list = plist
+
             // The search bar, its details, and the name row: one set, above
             // the panes, acting on the pane being looked at. They were once
             // inside the pane; with two panes they are one thing, not two.
@@ -555,6 +588,12 @@ run_explorer(c: *Config) {
         rebuild_crumb(app)
         rebuild_tabs(app2)
         rebuild_crumb(app2)
+
+        // The palette's slow tick, started once and left running: it does
+        // nothing while the palette is closed, and a closure made here
+        // captures locals that outlive it, where one made inside
+        // open_palette would capture its own parameters.
+        _ptick = ui.timer(150, || { palette_tick(c, shell) })
 
         build_menu_bar(c, shell)
         build_keymap(c)
@@ -833,6 +872,126 @@ define_configured_sets(c: *Config, app: *session.App) {
         string.string_array_free(slines)
         if scount > 0 { session.tab_sets_define(app, sname, spaths) }
     }
+}
+
+// ── The command palette ──────────────────────────────────────────────
+//
+// Every command the app has, by typing part of its name. The list is
+// cleared and refilled the way the breadcrumb and the tab strip are, and
+// a match is a button as well as the first thing Return runs — so the
+// palette is usable with a mouse, with a key, or with both.
+//
+// It is not modal. A sheet would cover the folder being worked on and
+// could not be clicked through; a row above the panes can be dismissed
+// with Escape and leaves the window behind it untouched.
+
+const PALETTE_MAX = 12
+
+// The commands whose label or id contains what was typed, case folded.
+// Hidden commands are not offered: a command the config hid is hidden.
+palette_matches(c: *Config, text: string) -> int[] {
+    q = string.to_lower(text)
+    n = 0
+    for (i = 0; i < c.ncmds; i++) {
+        if c.cmds[i].hidden == 1 { continue }
+        if string.length(q) > 0 {
+            lab = string.to_lower(c.cmds[i].label)
+            id = string.to_lower(c.cmds[i].id)
+            if string.contains(lab, q) == 0 && string.contains(id, q) == 0 { continue }
+        }
+        n = n + 1
+    }
+    if n > PALETTE_MAX { n = PALETTE_MAX }
+    out = make([]int, n)
+    k = 0
+    for (i = 0; i < c.ncmds && k < n; i++) {
+        if c.cmds[i].hidden == 1 { continue }
+        if string.length(q) > 0 {
+            lab = string.to_lower(c.cmds[i].label)
+            id = string.to_lower(c.cmds[i].id)
+            if string.contains(lab, q) == 0 && string.contains(id, q) == 0 { continue }
+        }
+        out[k] = i
+        k = k + 1
+    }
+    return out
+}
+
+open_palette(c: *Config, shell: *session.Shell) {
+    a = session.shell_active(shell)
+    s = a.shared
+    if s.palette_bar == ui.NO_WIDGET { return }
+    _r = ui.ui_set_s(s.palette_state, "")
+    ui.set_hidden(s.palette_bar, 0)
+    ui.set_hidden(s.palette_list, 0)
+    s.palette_open = 1
+    s.palette_last = ""
+    ui.clear_children(s.palette_list)
+    _t = text(s.palette_list as int, "Type part of a command's name")
+    ui.focus(s.palette_field)
+}
+
+close_palette(s: *session.Shared) {
+    if s.palette_bar == ui.NO_WIDGET { return }
+    ui.set_hidden(s.palette_bar, 1)
+    ui.set_hidden(s.palette_list, 1)
+    s.palette_open = 0
+    _r = ui.ui_set_s(s.palette_state, "")
+}
+
+// One tick: narrow the list if what is typed has moved since the last
+// render. Nothing else, so a palette left open costs one read per tick.
+palette_tick(c: *Config, shell: *session.Shell) {
+    s = session.shell_active(shell).shared
+    if s.palette_open == 0 { return }
+    now = ui.ui_get_s(s.palette_state)
+    if string.equals(now, s.palette_last) == 1 { return }
+    palette_refresh(c, session.shell_active(shell))
+}
+
+// The list under the field, refilled on every key. The handle is read at
+// run time through the index, not captured: a closure over a local the
+// loop reassigns would run the last one every time.
+palette_refresh(c: *Config, app: *session.App) {
+    s = app.shared
+    if s.palette_list == ui.NO_WIDGET { return }
+    typed = ui.ui_get_s(s.palette_state)
+    s.palette_last = typed
+    ui.set_hidden(s.palette_bar, 0)
+    ui.set_hidden(s.palette_list, 0)
+    s.palette_open = 1
+    ui.clear_children(s.palette_list)
+    matches = palette_matches(c, typed)
+    if matches.len == 0 {
+        _t = text(s.palette_list as int, "No command matches")
+        return
+    }
+    for (i = 0; i < matches.len; i++) {
+        at = matches[i]
+        cm = c.cmds[at]
+        label = cm.label
+        if string.length(cm.accel) > 0 { label = "${label}   ${cm.accel}" }
+        _b = btn(s.palette_list as int, label) callback {
+            ui.command_fire(cmd_handle(c, at))
+            close_palette(s)
+        }
+    }
+}
+
+// Return runs the first match, which is the one at the top of the list.
+palette_run_first(c: *Config, app: *session.App) {
+    s = app.shared
+    matches = palette_matches(c, ui.ui_get_s(s.palette_state))
+    if matches.len == 0 {
+        close_palette(s)
+        return
+    }
+    // The handle is checked, not assumed: firing a command whose handle
+    // is not there is a segfault, and a palette that crashes the app on
+    // Return is worse than one that does nothing.
+    h = cmd_handle(c, matches[0])
+    if h != null { ui.command_fire(h) }
+    close_palette(s)
 }
 
 // ── The sidebar's volumes ────────────────────────────────────────────
@@ -1194,6 +1353,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     viewm = ui.menu("View")
     add_item(viewm, c, "view.toggle_hidden")
     add_item(viewm, c, "view.toggle_preview")
+    add_item(viewm, c, "palette.open")
     add_item(viewm, c, "view.toggle_panes")
     add_item(viewm, c, "view.swap_panes")
     ui.menu_separator(viewm)
@@ -1412,8 +1572,17 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Delete permanently", "Cmd+Option+Backspace", || {
             session.delete_selected(session.shell_active(shell))
         }))
-    register(c, "view.toggle_preview", "Preview", "Cmd+Shift+P", "View",
-        ui.command("Preview", "Cmd+Shift+P", || { views.toggle_preview(session.shell_active(shell)) }))
+    // The palette takes Cmd+Shift+P, as PROMPT.md asks, and Preview moves
+    // off it: a key can only mean one thing, and the palette is the more
+    // general of the two.
+    register(c, "palette.open", "Command Palette…", "Cmd+Shift+P", "View",
+        ui.command("Command Palette…", "Cmd+Shift+P", || {
+            open_palette(c, shell)
+        }))
+    register(c, "view.toggle_preview", "Preview", "Cmd+Option+P", "View",
+        ui.command("Preview", "Cmd+Option+P", || {
+            views.toggle_preview(session.shell_active(shell))
+        }))
     register(c, "edit.rename", "Rename", "F2", "Edit",
         ui.command("Rename", "F2", || { begin_rename(session.shell_active(shell)) }))
 

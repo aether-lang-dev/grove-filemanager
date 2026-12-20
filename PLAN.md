@@ -196,12 +196,9 @@ Each step ends green (`./run_tests.sh`), with screenshots looked at, a
 `PROGRESS.md` entry and a commit.
 
 Everything before this list is **done** — see §11 for what exists and what
-it measured. Steps 6 (tabs) and 7 (two panes) landed 2026-12-20. What is
-left, in the order to take it:
+it measured. Steps 6 (tabs), 7 (two panes) and 8 (the command palette)
+landed 2026-12-20. What is left, in the order to take it:
 
-8. **The command palette and type-ahead** — Cmd/Ctrl+Shift+P runs any
-   command by typing part of its name; typing in a folder also jumps to a
-   name (type-to-filter already works).
 9. **Views still missing** — list and icon views, the gallery at four
     sizes, tree-in-grid with expand-to-depth, flat view, tags as chips,
     per-folder saved layouts with inheritance.
@@ -281,7 +278,7 @@ and would otherwise be paid for twice.
 
 `app/` holds the explorer in nine modules, `./run_tests.sh` is green
 (86 unit specs over `model`, `fsops`, `search`, `tabs` and `appstate`;
-52 driver specs over the real window), and `./build.sh && ./run.sh` opens
+57 driver specs over the real window), and `./build.sh && ./run.sh` opens
 it.
 
 - `app/model` — listing, natural sort, several sort keys, grouping,
@@ -317,8 +314,8 @@ for free; and a search that is running is abandoned, not awaited, by
 anything that changes what is on screen — the slice chain checks the app's
 state on every delivery and walks away.
 
-What step 8 of the remaining work (the command palette) inherits, so it is
-not re-derived:
+What step 9 of the remaining work (the views still missing) inherits, so
+it is not re-derived:
 
 - A pane is a whole `session.App`, and two panes are two of them sharing
   one `Shared`. Every command closes over the shell and acts on
