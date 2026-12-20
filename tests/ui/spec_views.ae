@@ -111,6 +111,97 @@ views_specs() {
     return spec.run_summary(fw)
 }
 
+// ── Tags as chips ────────────────────────────────────────────────────
+
+// The field of the row whose label says what is being typed: the name row
+// is one row for renaming a tab, naming a set, saving a search and naming
+// a tag, and the label is what says which.
+name_row_field(label: string) -> int {
+    lab = by_text(label)
+    if lab == 0 { return 0 }
+    v = all_widgets()
+    if v == null { return 0 }
+    row = uidriver.field_int(by_id_raw(v, lab), "parent")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "parent") != row { continue }
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+by_id_raw(v: ptr, id: int) -> ptr {
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { return w }
+    }
+    return null
+}
+
+commit(field: int, text: string) {
+    uidriver.post_ok("/widget/${field}/set_text?v=${text}", "type ${text}")
+    uidriver.post_ok("/widget/${field}/submit", "commit with Return")
+}
+
+tags_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "tags as chips") {
+        spec.it("a tag shows in the Tags column") callback {
+            id = grid_cell("README.md")
+            spec.assert_true(id != 0, "the file is showing")
+            uidriver.click_widget(id)
+            sleep(300)
+            uidriver.menu_activate_item("Tag Selection…")
+            sleep(400)
+            f = name_row_field("Tag the selection as")
+            spec.assert_true(f != 0, "the name row has a field")
+            commit(f, "urgent")
+            sleep(500)
+            spec.assert_true(by_text("urgent") != 0, "the chip says the tag")
+        }
+        spec.it("a tag survives a rename inside the app") callback {
+            // The tag is keyed by path and the path just changed, so the
+            // app moves the key with the file rather than losing it.
+            id = grid_cell("README.md")
+            if id == 0 { id = grid_cell("renamed-by-spec.md") }
+            spec.assert_true(id != 0, "the file is showing")
+            uidriver.click_widget(id)
+            sleep(300)
+            uidriver.window_key("F2")
+            sleep(400)
+            f = name_row_field("Rename")
+            spec.assert_true(f != 0, "the rename row has a field")
+            commit(f, "renamed-by-spec.md")
+            sleep(700)
+            spec.assert_true(by_text("renamed-by-spec.md") != 0,
+                "the file has its new name")
+            spec.assert_true(by_text("urgent") != 0, "and the tag came with it")
+            // Put the name back: the fixture is shared with the specs that
+            // run after this one, and a file renamed here is a file
+            // missing from there.
+            id = grid_cell("renamed-by-spec.md")
+            if id != 0 {
+                uidriver.click_widget(id)
+                sleep(300)
+                uidriver.window_key("F2")
+                sleep(400)
+                f2 = name_row_field("Rename")
+                if f2 != 0 { commit(f2, "README.md") }
+                sleep(600)
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}
+
 main() {
-    return views_specs()
+    rc = 0
+    rc = rc + views_specs()
+    rc = rc + tags_specs()
+    return rc
 }

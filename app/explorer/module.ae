@@ -802,6 +802,19 @@ begin_set_name(app: *session.App) {
     ui.focus(app.shared.name_field)
 }
 
+begin_tag_name(app: *session.App) {
+    if app.shared.name_bar == ui.NO_WIDGET { return }
+    app.shared.name_action = 4
+    app.shared.name_row = -1
+    if app.shared.name_label != ui.NO_WIDGET {
+        ui.set_text(app.shared.name_label, "Tag the selection as")
+    }
+    _s = ui.ui_set_s(app.shared.name_state, "")
+    ui.set_text(app.shared.name_field, "")
+    ui.set_hidden(app.shared.name_bar, 0)
+    ui.focus(app.shared.name_field)
+}
+
 begin_search_name(app: *session.App) {
     if app.shared.name_bar == ui.NO_WIDGET { return }
     app.shared.name_action = 3
@@ -1416,6 +1429,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(editm, c, "edit.select_all")
     add_item(editm, c, "edit.invert")
     add_item(editm, c, "edit.clear_selection")
+    add_item(editm, c, "edit.tag")
     ui.menu_bar_add(bar, editm)
 
     toolsm = ui.menu("Tools")
@@ -1586,6 +1600,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Preview", "Cmd+Option+P", || {
             views.toggle_preview(session.shell_active(shell))
         }))
+    register(c, "edit.tag", "Tag Selection…", "", "Edit",
+        ui.command("Tag Selection…", "", || { begin_tag_name(session.shell_active(shell)) }))
     register(c, "edit.rename", "Rename", "F2", "Edit",
         ui.command("Rename", "F2", || { begin_rename(session.shell_active(shell)) }))
 

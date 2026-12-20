@@ -332,9 +332,16 @@ act on. Toggling again puts the folder back.
 - **A folder that cannot be listed does not lose the rest**: its files are
   simply absent and the error is reported.
 
+**Tags as chips** also landed: Edit ▸ Tag Selection names the selection
+through the same row a tab is renamed through, the Tags column shows each
+tag as a small coloured cell (the colour from the tag's own bytes, so the
+same tag is always the same colour), and a rename *inside* the app moves
+the tag's key with the file — a tag survives being renamed, which is the
+one place a path-keyed tag can be kept honest without xattrs (GAPS.md).
+
 The rest of step 9 — list and icon views, the gallery at four sizes,
-tree-in-grid with expand-to-depth, tags as chips, per-folder saved layouts
-with inheritance — is still to come; see PLAN §7.
+tree-in-grid with expand-to-depth, per-folder saved layouts with
+inheritance — is still to come; see PLAN §7.
 
 ## Tests
 
@@ -362,10 +369,11 @@ with inheritance — is still to come; see PLAN §7.
                        spec_palette: the bar opens, the list narrows, a
                        click runs the command, and nothing matches
                        spec_views: the flat view gathers what is below,
-                       the toggle takes it away, and the count follows
+                       the toggle takes it away, the count follows, and a
+                       tag shows as a chip and survives a rename
 ```
 
-Both green: 90 unit specs and 61 driver specs. The unit specs build their
+Both green: 90 unit specs and 63 driver specs. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —

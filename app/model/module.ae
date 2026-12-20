@@ -32,6 +32,7 @@ exports(
     size_band, size_band_index, size_band_name, date_rank, group_of, kind_label,
     Row, row_new, ViewOpts, view_opts_new, passes_filter, build_rows,
     ColourRule, colour_rule_new, colour_for,
+    tag_colour, tag_first,
     COL_NAME, COL_SIZE, COL_KIND, COL_MTIME, COL_EXT, COL_HIDDEN
 )
 
@@ -282,6 +283,39 @@ flatten_collect(f: *Folder, path: string, depth: int) {
         if e.kind == KIND_DIR { flatten_collect(f, e.path, depth + 1) }
     }
     heap.free(sub)
+}
+
+// ── Tags ─────────────────────────────────────────────────────────────
+//
+// A tag is a name the app keeps against a path, and a chip is that name
+// shown as a small coloured cell. The colour comes from the tag's own
+// bytes, so the same tag is always the same colour and two different tags
+// usually are not — which is what makes a column of them readable at a
+// glance rather than a column of words.
+
+tag_colour(name: string) -> string {
+    h = 0
+    n = string.length(name)
+    for (i = 0; i < n; i++) { h = (h * 31 + string.char_at(name, i)) % 64 }
+    k = h % 7
+    if k == 0 { return "background: #dbeafe" }
+    if k == 1 { return "background: #dcfce7" }
+    if k == 2 { return "background: #fef9c3" }
+    if k == 3 { return "background: #fee2e2" }
+    if k == 4 { return "background: #f3e8ff" }
+    if k == 5 { return "background: #ffedd5" }
+    return "background: #e0f2fe"
+}
+
+// The first tag of a comma list, "" when there is none: the chip's colour
+// is the first tag's, because one cell can only be one colour.
+tag_first(tags: string) -> string {
+    // The first piece is everything before the first comma.
+    j = 0
+    n = string.length(tags)
+    while j < n && string.char_at(tags, j) != 44 { j = j + 1 }
+    if j == 0 { return "" }
+    return string.substring(tags, 0, j)
 }
 
 // Fill a folder the CALLER already owns. `list_folder` hands back a fresh

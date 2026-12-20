@@ -133,6 +133,14 @@ cell_text(app: *session.App, r: int, c: int) -> string {
 cell_style(app: *session.App, r: int, c: int) -> string {
     if r < 0 || r >= app.nrows { return "" }
     base = row_style(app, app.rows[r])
+    // The Tags column is a chip: the first tag's colour behind the name,
+    // so a column of tags reads at a glance rather than as a column of
+    // words. The selection still wins over it, as it wins over everything.
+    if c == session.C_TAGS && string.length(base) == 0 {
+        t, _te = map.get_string(app.shared.tags, app.folder.entries[app.rows[r].index].path)
+        first = model.tag_first(t)
+        if string.length(first) > 0 { base = model.tag_colour(first) }
+    }
     if session.is_selected(app, r) == 1 {
         sel = selection_style(ui.is_dark_mode())
         if string.length(base) > 0 { return "${base}; ${sel}" }

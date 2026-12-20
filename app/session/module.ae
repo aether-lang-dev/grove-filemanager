@@ -29,6 +29,7 @@ exports(
     status_text, set_status, set_message,
     history_label,
     selected_paths, copy_selected, cut_selected, paste, rename_at,
+    tag_selection,
     new_folder, new_file, duplicate_selected, trash_selected, delete_selected,
     begin_batch, resolve_and_apply, reload,
     start_search, stop_search, close_results,
@@ -1099,6 +1100,31 @@ op_word(op: int) -> string {
 }
 
 // Rename what is under the cursor, in place.
+// Tag everything selected. The tags live in the app's own state keyed by
+// path (there is no xattr to put them in — GAPS.md), which is why a rename
+// inside the app moves the key with the file rather than losing it.
+tag_selection(a: *App, name: string) {
+    if string.length(name) == 0 { return }
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 {
+        set_message(a, "Nothing selected to tag")
+        return
+    }
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(paths, i)
+        cur, _c = map.get_string(a.shared.tags, p)
+        if string.length(cur) == 0 {
+            map.map_put(a.shared.tags, p, name)
+        } else if string.contains(cur, name) == 0 {
+            map.map_put(a.shared.tags, p, "${cur},${name}")
+        }
+    }
+    set_message(a, "Tagged ${n} item${plural(n)}")
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
 rename_at(a: *App, r: int, newname: string) {
     if r < 0 || r >= a.nrows { return }
     if a.rows[r].kind != model.ROW_ENTRY { return }
@@ -1106,6 +1132,14 @@ rename_at(a: *App, r: int, newname: string) {
     if string.equals(e.name, newname) == 1 { return }
     dst, err = fsops.do_rename(e.path, newname)
     if string.length(err) != 0 { set_message(a, err); return }
+    // A tag survives a rename inside the app: it is keyed by path, and the
+    // path just changed. Outside the app there is nothing to move — there
+    // is no xattr to move it from.
+    t, _te = map.get_string(a.shared.tags, e.path)
+    if string.length(t) > 0 {
+        map.map_put(a.shared.tags, dst, t)
+        map.map_remove(a.shared.tags, e.path)
+    }
     set_message(a, "Renamed to ${newname}")
     reload(a)
 }
