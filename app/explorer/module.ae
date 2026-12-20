@@ -348,12 +348,15 @@ run_explorer(c: *Config) {
     }
     start = expand(start)
 
-    app = session.app_new(start)
+    // The one, for both panes. For now there is one; the shell that will
+    // hold two is phase B, and the shared state is already out of the app.
+    shared = session.shared_new()
+    app = session.app_new(start, shared)
     app.show_hidden = c.start_hidden
-    app.size_units = c.units
+    app.shared.size_units = c.units
     app.opts.folders_first = c.folders_first
-    app.rules = c.rules
-    app.nrules = c.nrules
+    app.shared.rules = c.rules
+    app.shared.nrules = c.nrules
 
     // Every command the app has, as a handle the menus, the toolbar and
     // the keymap can all attach to. Built here, once, because each one
@@ -365,19 +368,19 @@ run_explorer(c: *Config) {
     rename_state = ui.ui_state_s("")
     name_state = ui.ui_state_s("")
     app.path_state = path_state
-    app.status = status_state
-    app.name_state = name_state
+    app.shared.status = status_state
+    app.shared.name_state = name_state
 
     // The search bar's fields, each two-way bound to a state: typing
     // fills the state, and "Find" reads them from there — so the bar and
     // whatever runs a saved search write the same fields the same way.
-    app.s_name = ui.ui_state_s("")
-    app.s_content = ui.ui_state_s("")
-    app.s_root = ui.ui_state_s("")
-    app.s_min = ui.ui_state_s("")
-    app.s_max = ui.ui_state_s("")
-    app.s_newer = ui.ui_state_s("")
-    app.s_older = ui.ui_state_s("")
+    app.shared.s_name = ui.ui_state_s("")
+    app.shared.s_content = ui.ui_state_s("")
+    app.shared.s_root = ui.ui_state_s("")
+    app.shared.s_min = ui.ui_state_s("")
+    app.shared.s_max = ui.ui_state_s("")
+    app.shared.s_newer = ui.ui_state_s("")
+    app.shared.s_older = ui.ui_state_s("")
 
     window(c.title, c.width, c.height) {
         root = vstack(0) {
@@ -484,20 +487,20 @@ run_explorer(c: *Config) {
                             height(34)
                             bg_color(0.90, 0.93, 0.98, 1.0)
                             text("Search")
-                            nf = textfield_bound("name", app.s_name) {
+                            nf = textfield_bound("name", app.shared.s_name) {
                                 onsubmit() callback |t: string| {
                                     do_search(app)
                                 }
                             }
-                            app.s_name_field = nf
-                            textfield_bound("contains", app.s_content)
-                            textfield_bound("in folder", app.s_root)
+                            app.shared.s_name_field = nf
+                            textfield_bound("contains", app.shared.s_content)
+                            textfield_bound("in folder", app.shared.s_root)
                             btn("Find") callback { do_search(app) }
                             btn("Stop") callback { session.stop_search(app) }
                             btn("Details") callback { toggle_search_details(app) }
                         }
                         ui.set_hidden(sbar, 1)
-                        app.sbar = sbar
+                        app.shared.sbar = sbar
                         // The criteria a search can be narrowed by: which
                         // kinds, which sizes, which dates, and whether the
                         // content is text or a regex.
@@ -505,19 +508,19 @@ run_explorer(c: *Config) {
                             height(34)
                             bg_color(0.90, 0.93, 0.98, 1.0)
                             kb = btn("Kind: everything") callback { cycle_search_kind(app) }
-                            app.s_kind_btn = kb
+                            app.shared.s_kind_btn = kb
                             rb = btn("Content: text") callback { cycle_search_regex(app) }
-                            app.s_regex_btn = rb
+                            app.shared.s_regex_btn = rb
                             text("size") { font_size(11) }
-                            textfield_bound("min", app.s_min)
-                            textfield_bound("max", app.s_max)
+                            textfield_bound("min", app.shared.s_min)
+                            textfield_bound("max", app.shared.s_max)
                             text("newer (days)") { font_size(11) }
-                            textfield_bound("", app.s_newer)
+                            textfield_bound("", app.shared.s_newer)
                             text("older (days)") { font_size(11) }
-                            textfield_bound("", app.s_older)
+                            textfield_bound("", app.shared.s_older)
                         }
                         ui.set_hidden(sadv, 1)
-                        app.sadv = sadv
+                        app.shared.sadv = sadv
                         rbar = hstack(6) {
                             height(34)
                             bg_color(0.98, 0.96, 0.85, 1.0)
@@ -553,7 +556,7 @@ run_explorer(c: *Config) {
                             height(34)
                             bg_color(0.93, 0.94, 0.99, 1.0)
                             nlbl = text("Name")
-                            app.name_label = nlbl
+                            app.shared.name_label = nlbl
                             nfield = textfield_bound("Name", name_state) {
                                 onsubmit() callback |t: string| {
                                     commit_name(app, t)
@@ -562,20 +565,20 @@ run_explorer(c: *Config) {
                                 // file's name.
                                 onkey() callback |k: string| {
                                     if string.equals(k, "Escape") == 0 { return }
-                                    ui.set_hidden(app.name_bar, 1)
-                                    app.name_action = 0
-                                    app.name_row = -1
+                                    ui.set_hidden(app.shared.name_bar, 1)
+                                    app.shared.name_action = 0
+                                    app.shared.name_row = -1
                                 }
                             }
-                            app.name_field = nfield
+                            app.shared.name_field = nfield
                             btn("Cancel") callback {
-                                ui.set_hidden(app.name_bar, 1)
-                                app.name_action = 0
-                                app.name_row = -1
+                                ui.set_hidden(app.shared.name_bar, 1)
+                                app.shared.name_action = 0
+                                app.shared.name_row = -1
                             }
                         }
                         ui.set_hidden(nbar, 1)
-                        app.name_bar = nbar
+                        app.shared.name_bar = nbar
                         g = views.details_grid(app)
                         app.grid = g
                     }
@@ -621,7 +624,7 @@ run_explorer(c: *Config) {
         }
         // A clash asks once, for the whole batch: Replace, Skip, Keep
         // both. Nothing is written until an answer comes.
-        app.on_clash = |x: ptr| {
+        app.shared.on_clash = |x: ptr| {
             a = x as *session.App
             clash_sheet(a)
         }
@@ -696,61 +699,61 @@ new_tab_here(app: *session.App) {
 // share one row: a label that says which, a field, and Cancel.
 
 begin_tab_rename(app: *session.App, i: int) {
-    if app.name_bar == ui.NO_WIDGET { return }
-    app.name_action = 1
-    app.name_row = i
-    if app.name_label != ui.NO_WIDGET { ui.set_text(app.name_label, "Rename tab") }
-    _s = ui.ui_set_s(app.name_state, session.tab_name_at(app, i))
-    ui.set_text(app.name_field, session.tab_name_at(app, i))
-    ui.set_hidden(app.name_bar, 0)
-    ui.focus(app.name_field)
+    if app.shared.name_bar == ui.NO_WIDGET { return }
+    app.shared.name_action = 1
+    app.shared.name_row = i
+    if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Rename tab") }
+    _s = ui.ui_set_s(app.shared.name_state, session.tab_name_at(app, i))
+    ui.set_text(app.shared.name_field, session.tab_name_at(app, i))
+    ui.set_hidden(app.shared.name_bar, 0)
+    ui.focus(app.shared.name_field)
 }
 
 begin_set_name(app: *session.App) {
-    if app.name_bar == ui.NO_WIDGET { return }
-    app.name_action = 2
-    app.name_row = -1
-    if app.name_label != ui.NO_WIDGET { ui.set_text(app.name_label, "Save these tabs as") }
-    _s = ui.ui_set_s(app.name_state, "")
-    ui.set_text(app.name_field, "")
-    ui.set_hidden(app.name_bar, 0)
-    ui.focus(app.name_field)
+    if app.shared.name_bar == ui.NO_WIDGET { return }
+    app.shared.name_action = 2
+    app.shared.name_row = -1
+    if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Save these tabs as") }
+    _s = ui.ui_set_s(app.shared.name_state, "")
+    ui.set_text(app.shared.name_field, "")
+    ui.set_hidden(app.shared.name_bar, 0)
+    ui.focus(app.shared.name_field)
 }
 
 begin_search_name(app: *session.App) {
-    if app.name_bar == ui.NO_WIDGET { return }
-    app.name_action = 3
-    app.name_row = -1
-    if app.name_label != ui.NO_WIDGET { ui.set_text(app.name_label, "Save this search as") }
-    _s = ui.ui_set_s(app.name_state, "")
-    ui.set_text(app.name_field, "")
-    ui.set_hidden(app.name_bar, 0)
-    ui.focus(app.name_field)
+    if app.shared.name_bar == ui.NO_WIDGET { return }
+    app.shared.name_action = 3
+    app.shared.name_row = -1
+    if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Save this search as") }
+    _s = ui.ui_set_s(app.shared.name_state, "")
+    ui.set_text(app.shared.name_field, "")
+    ui.set_hidden(app.shared.name_bar, 0)
+    ui.focus(app.shared.name_field)
 }
 
 // What the name row was for, and what was typed into it.
 commit_name(app: *session.App, typed: string) {
-    if app.name_action == 1 {
-        session.tab_rename(app, app.name_row, typed)
-    } else if app.name_action == 2 {
+    if app.shared.name_action == 1 {
+        session.tab_rename(app, app.shared.name_row, typed)
+    } else if app.shared.name_action == 2 {
         session.tab_sets_save(app, typed)
         // A set saved now is offered now, not at the next start: the menu
         // is built once, but an item can be added to it afterwards.
         add_set_item(app, typed, session.tab_sets_count(app) - 1)
-    } else if app.name_action == 3 {
+    } else if app.shared.name_action == 3 {
         session.saved_search_save(app, typed)
         add_search_item(app, typed, session.saved_search_count(app) - 1)
     }
-    ui.set_hidden(app.name_bar, 1)
-    app.name_action = 0
-    app.name_row = -1
+    ui.set_hidden(app.shared.name_bar, 1)
+    app.shared.name_action = 0
+    app.shared.name_row = -1
 }
 
 // One set in the Tab menu, added after the menu was built.
 add_set_item(app: *session.App, name: string, i: int) {
-    if app.tab_menu == 0 { return }
+    if app.shared.tab_menu == 0 { return }
     h = ui.command("Set: ${name}", "", || { session.tab_sets_use(app, i) })
-    ui.menu_item_command(app.tab_menu, h)
+    ui.menu_item_command(app.shared.tab_menu, h)
 }
 
 // The sets the config declared: a name, and the folders one per line,
@@ -895,7 +898,7 @@ path_upto(parts: ptr, i: int) -> string {
 // will not give — which is the honest behaviour, not a hang.
 
 clash_sheet(app: *session.App) {
-    p = app.pending
+    p = app.shared.pending
     if p == null { return }
     n = fsops.plan_clashes(p)
     sh = 0
@@ -977,71 +980,71 @@ select_rename_part(app: *session.App, field: ui.Widget) {
 // where you are, because searching from here is what almost always meant.
 
 open_search_bar(app: *session.App) {
-    if app.sbar == ui.NO_WIDGET { return }
-    ui.set_hidden(app.sbar, 0)
-    if string.length(ui.ui_get_s(app.s_root)) == 0 {
-        ui.ui_set_s(app.s_root, app.path)
+    if app.shared.sbar == ui.NO_WIDGET { return }
+    ui.set_hidden(app.shared.sbar, 0)
+    if string.length(ui.ui_get_s(app.shared.s_root)) == 0 {
+        ui.ui_set_s(app.shared.s_root, app.path)
     }
-    if app.s_name_field != ui.NO_WIDGET { ui.focus(app.s_name_field) }
+    if app.shared.s_name_field != ui.NO_WIDGET { ui.focus(app.shared.s_name_field) }
 }
 
 toggle_search_details(app: *session.App) {
-    if app.sadv == ui.NO_WIDGET { return }
-    app.sadv_shown = 1 - app.sadv_shown
-    ui.set_hidden(app.sadv, 1 - app.sadv_shown)
+    if app.shared.sadv == ui.NO_WIDGET { return }
+    app.shared.sadv_shown = 1 - app.shared.sadv_shown
+    ui.set_hidden(app.shared.sadv, 1 - app.shared.sadv_shown)
 }
 
 // The kind mask, cycled: everything, files and folders, files, folders.
 cycle_search_kind(app: *session.App) {
-    if app.s_kind == search.SK_ALL {
-        app.s_kind = search.SK_FILE + search.SK_DIR
-    } else if app.s_kind == search.SK_FILE + search.SK_DIR {
-        app.s_kind = search.SK_FILE
-    } else if app.s_kind == search.SK_FILE {
-        app.s_kind = search.SK_DIR
+    if app.shared.s_kind == search.SK_ALL {
+        app.shared.s_kind = search.SK_FILE + search.SK_DIR
+    } else if app.shared.s_kind == search.SK_FILE + search.SK_DIR {
+        app.shared.s_kind = search.SK_FILE
+    } else if app.shared.s_kind == search.SK_FILE {
+        app.shared.s_kind = search.SK_DIR
     } else {
-        app.s_kind = search.SK_ALL
+        app.shared.s_kind = search.SK_ALL
     }
     label = "Kind: everything"
-    if app.s_kind == search.SK_FILE + search.SK_DIR { label = "Kind: files & folders" }
-    if app.s_kind == search.SK_FILE { label = "Kind: files" }
-    if app.s_kind == search.SK_DIR { label = "Kind: folders" }
-    if app.s_kind_btn != ui.NO_WIDGET { ui.set_text(app.s_kind_btn, label) }
+    if app.shared.s_kind == search.SK_FILE + search.SK_DIR { label = "Kind: files & folders" }
+    if app.shared.s_kind == search.SK_FILE { label = "Kind: files" }
+    if app.shared.s_kind == search.SK_DIR { label = "Kind: folders" }
+    if app.shared.s_kind_btn != ui.NO_WIDGET { ui.set_text(app.shared.s_kind_btn, label) }
 }
 
 // The content mode: a substring, or a regex.
 cycle_search_regex(app: *session.App) {
-    app.s_regex = 1 - app.s_regex
+    app.shared.s_regex = 1 - app.shared.s_regex
     label = "Content: text"
-    if app.s_regex == 1 { label = "Content: regex" }
-    if app.s_regex_btn != ui.NO_WIDGET { ui.set_text(app.s_regex_btn, label) }
+    if app.shared.s_regex == 1 { label = "Content: regex" }
+    if app.shared.s_regex_btn != ui.NO_WIDGET { ui.set_text(app.shared.s_regex_btn, label) }
 }
 
 do_search(app: *session.App) {
     crit = search.criteria_new()
-    crit.name_pat = ui.ui_get_s(app.s_name)
-    crit.content = ui.ui_get_s(app.s_content)
-    crit.content_regex = app.s_regex
-    root = ui.ui_get_s(app.s_root)
+    crit.name_pat = ui.ui_get_s(app.shared.s_name)
+    crit.content = ui.ui_get_s(app.shared.s_content)
+    crit.content_regex = app.shared.s_regex
+    root = ui.ui_get_s(app.shared.s_root)
     if string.length(root) == 0 { root = app.path }
     roots = make([]string, 1)
     roots[0] = expand(root)
     crit.roots = roots
     crit.nroots = 1
-    crit.want = app.s_kind
-    crit.min_size = search.parse_size(ui.ui_get_s(app.s_min))
-    crit.max_size = search.parse_size(ui.ui_get_s(app.s_max))
+    crit.want = app.shared.s_kind
+    crit.min_size = search.parse_size(ui.ui_get_s(app.shared.s_min))
+    crit.max_size = search.parse_size(ui.ui_get_s(app.shared.s_max))
     now = time.now_ms() / 1000
-    days = search.parse_days(ui.ui_get_s(app.s_newer))
+    days = search.parse_days(ui.ui_get_s(app.shared.s_newer))
     if days > 0 { crit.newer_than = now - days * 86400 }
-    days2 = search.parse_days(ui.ui_get_s(app.s_older))
+    days2 = search.parse_days(ui.ui_get_s(app.shared.s_older))
     if days2 > 0 { crit.older_than = now - days2 * 86400 }
     // The record "Save this search" on the results banner saves: the bar
     // as it stands, in the form the menu and the state file read. The
     // days are the days that were typed, not the timestamps they became —
     // a saved search means "newer than a week", not "newer than the
     // instant this one ran".
-    app.last_search = "${crit.name_pat}\t${crit.content}\t${string.from_int(crit.min_size)}\t${string.from_int(crit.max_size)}\t${string.from_int(days)}\t${string.from_int(days2)}"
+    app.shared.last_search = "${crit.name_pat}\t${crit.content}\t${string.from_int(crit.min_size)}\t${string.from_int(crit.max_size)}\t${string.from_int(days)}\t${string.from_int(days2)}"
     session.start_search(app, crit)
 }
 
@@ -1054,13 +1057,13 @@ run_saved(app: *session.App, entry: string) {
     parts = string.string_split(entry, "\t")
     n = string.string_array_size(parts)
     open_search_bar(app)
-    if n > 1 { ui.ui_set_s(app.s_name, string.string_array_get(parts, 1)) }
-    if n > 2 { ui.ui_set_s(app.s_content, string.string_array_get(parts, 2)) }
-    ui.ui_set_s(app.s_root, app.path)
-    if n > 3 { ui.ui_set_s(app.s_min, string.string_array_get(parts, 3)) }
-    if n > 4 { ui.ui_set_s(app.s_max, string.string_array_get(parts, 4)) }
-    if n > 5 { ui.ui_set_s(app.s_newer, string.string_array_get(parts, 5)) }
-    if n > 6 { ui.ui_set_s(app.s_older, string.string_array_get(parts, 6)) }
+    if n > 1 { ui.ui_set_s(app.shared.s_name, string.string_array_get(parts, 1)) }
+    if n > 2 { ui.ui_set_s(app.shared.s_content, string.string_array_get(parts, 2)) }
+    ui.ui_set_s(app.shared.s_root, app.path)
+    if n > 3 { ui.ui_set_s(app.shared.s_min, string.string_array_get(parts, 3)) }
+    if n > 4 { ui.ui_set_s(app.shared.s_max, string.string_array_get(parts, 4)) }
+    if n > 5 { ui.ui_set_s(app.shared.s_newer, string.string_array_get(parts, 5)) }
+    if n > 6 { ui.ui_set_s(app.shared.s_older, string.string_array_get(parts, 6)) }
     string.string_array_free(parts)
     do_search(app)
 }
@@ -1068,11 +1071,11 @@ run_saved(app: *session.App, entry: string) {
 // One saved search in the Search menu, added after the menu was built —
 // what "Save this search" on the results banner does.
 add_search_item(app: *session.App, name: string, i: int) {
-    if app.search_menu == 0 { return }
+    if app.shared.search_menu == 0 { return }
     h = ui.command("${name}", "", || {
         run_saved(app, session.saved_search_at(app, i))
     })
-    ui.menu_item_command(app.search_menu, h)
+    ui.menu_item_command(app.shared.search_menu, h)
 }
 
 // The searches the config declared, in the record form the menu and the
@@ -1106,7 +1109,7 @@ build_menu_bar(c: *Config, app: *session.App) {
 
     // Tab, first: it is what every other menu acts on.
     tabm = ui.menu("Tab")
-    app.tab_menu = tabm
+    app.shared.tab_menu = tabm
     add_item(tabm, c, "tab.new")
     add_item(tabm, c, "tab.close")
     add_item(tabm, c, "tab.reopen")
@@ -1157,7 +1160,7 @@ build_menu_bar(c: *Config, app: *session.App) {
     ui.menu_bar_add(bar, viewm)
 
     searchm = ui.menu("Search")
-    app.search_menu = searchm
+    app.shared.search_menu = searchm
     add_item(searchm, c, "search.open")
     add_item(searchm, c, "search.stop")
     add_item(searchm, c, "search.close")

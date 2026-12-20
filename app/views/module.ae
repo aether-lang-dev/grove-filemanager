@@ -47,10 +47,10 @@ row_style(app: *session.App, row: model.Row) -> string {
         return "background: #eef1f5; color: #40506a; font-weight: bold"
     }
     e = app.folder.entries[row.index]
-    if app.rules != null {
+    if app.shared.rules != null {
         n = 0
-        while n < app.nrules {
-            r = app.rules[n]
+        while n < app.shared.nrules {
+            r = app.shared.rules[n]
             if string.length(r.pattern) == 0 || model.glob_match(r.pattern, e.name) == 1 {
                 return r.attr
             }
@@ -109,7 +109,7 @@ cell_text(app: *session.App, r: int, c: int) -> string {
     if c == session.C_SIZE {
         if e.kind == model.KIND_DIR { return "" }
         if e.sized == 0 { return "…" }
-        return model.format_size(e.size, app.size_units)
+        return model.format_size(e.size, app.shared.size_units)
     }
     if c == session.C_KIND { return model.kind_label(e) }
     if c == session.C_MTIME {
@@ -122,8 +122,8 @@ cell_text(app: *session.App, r: int, c: int) -> string {
         return string.substring(x, 1, string.length(x))
     }
     if c == session.C_TAGS {
-        if app.tags == null { return "" }
-        t, _te = map.get_string(app.tags, e.path)
+        if app.shared.tags == null { return "" }
+        t, _te = map.get_string(app.shared.tags, e.path)
         return t
     }
     return ""
@@ -282,13 +282,13 @@ refresh_preview(app: *session.App) {
     }
     if picked > 1 {
         add_text(box, "${picked} items picked")
-        add_text(box, model.format_size(session.selection_size(app), app.size_units))
+        add_text(box, model.format_size(session.selection_size(app), app.shared.size_units))
         return
     }
 
     e = app.folder.entries[app.rows[first].index]
     add_text(box, e.name) { ui.font_bold() }
-    add_text(box, "${model.kind_label(e)} · ${model.format_size(e.size, app.size_units)}")
+    add_text(box, "${model.kind_label(e)} · ${model.format_size(e.size, app.shared.size_units)}")
     if e.sized == 1 { add_text(box, "changed ${model.format_date(e.mtime, app.now)}") }
     tags = tags_of(app, e.path)
     if string.length(tags) > 0 { add_text(box, "tags: ${tags}") }
@@ -311,8 +311,8 @@ refresh_preview(app: *session.App) {
 }
 
 tags_of(app: *session.App, path: string) -> string {
-    if app.tags == null { return "" }
-    t, _e = map.get_string(app.tags, path)
+    if app.shared.tags == null { return "" }
+    t, _e = map.get_string(app.shared.tags, path)
     return t
 }
 

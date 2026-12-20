@@ -11,7 +11,7 @@
 // about a third of a second.
 
 exports(
-    App, app_new, app_free,
+    App, Shared, shared_new, shared_free, app_new, app_free,
     NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS,
     col_title, col_sort_of,
     load, rebuild, refresh,
@@ -87,9 +87,96 @@ col_sort_of(c: int) -> int {
     return model.COL_NAME
 }
 
+// ── What is one, and what is two ─────────────────────────────────────
+//
+// Two panes means two of everything that belongs to a folder: the listing,
+// the selection, the sort keys, the tabs, the grid. Everything else is one:
+// the clipboard you copy into in one pane and paste in the other, the tags
+// and the trash, the colour rules and the size units, the state file, the
+// search bar and the name row and the status line, and the menus. Those
+// live here, in one `Shared`, and both panes point at the same one.
+//
+// It is a struct rather than a handful of shared pointers because the
+// chrome's widgets and states are one set too, and a pointer per field
+// would be thirty pointers and no rule about which one owns what.
+
+struct Shared {
+    // the clipboard for the app's own copy and cut, and the way back from
+    // the trash — one clipboard for both panes
+    clipboard: ptr         // a list of paths
+    cut: int               // 1 when they were cut, not copied
+    trashed: ptr           // a map: the trashed name -> where it came from
+    pending: ptr           // a fsops.Plan waiting on the clash prompt
+    on_clash: fn           // the chrome's hook: ask, once, for the batch
+
+    // what the app has learned about files itself, which the disk does not
+    // tell it: tags, and when something appeared
+    tags: ptr              // a std.map of path -> tags
+    seen: ptr              // a std.map of path -> first-seen unix seconds
+
+    // the look, and the sizes
+    rules: model.ColourRule[]   // the colour rules, first match wins
+    nrules: int
+    size_units: int        // 1024 or 1000
+
+    // the chrome that is one widget, not two
+    status: int            // a ui_state_s handle, the status line
+    title: int             // a ui_state_s handle
+    on_tabs: fn            // not here — see App: the strip is per pane
+    tab_menu: int          // the Tab menu, so a set saved at runtime can
+                           // be offered there and not only next start
+    search_menu: int       // the Search menu, for a search saved at run
+                           // time to be offered there too
+
+    // The row a name is typed into — renaming a tab, or naming a set of
+    // them, or saving the search that is up. One row for all three,
+    // because they are the same question.
+    name_bar: ui.Widget
+    name_field: ui.Widget
+    name_label: ui.Widget  // what the row is asking for, so the question
+                           // is on the screen and not only in the menu
+    name_state: int        // a ui_state_s handle
+    name_action: int       // 1 rename the tab, 2 save a set of tabs,
+                           // 3 save the search that last ran
+    name_row: int          // the tab being renamed, -1 for none
+
+    // the search bar's widgets and states, one bar for both panes: it
+    // searches wherever the pane being looked at is
+    sbar: ui.Widget
+    sadv: ui.Widget
+    sadv_shown: int
+    s_kind_btn: ui.Widget
+    s_regex_btn: ui.Widget
+    s_name_field: ui.Widget
+    s_kind: int            // the SK_ mask the bar is set to
+    s_regex: int           // 0 text, 1 regex
+    s_name: int            // ui_state_s handles
+    s_content: int
+    s_root: int
+    s_min: int
+    s_max: int
+    s_newer: int
+    s_older: int
+
+    // the searches saved while the app was open — the config's
+    // `saved_search` entries at the front, in the same record form — and
+    // the record of the search that ran last
+    searches: ptr          // a std.list of strings
+    last_search: string
+
+    // where the app's own state is written and read back
+    state_file: string
+    state_dirty: int       // 1 since the last write, so a save is not wasted
+}
+
 // ── The app ──────────────────────────────────────────────────────────
+//
+// One pane: one folder on the screen, with its own tabs, its own grid and
+// its own chrome. What two panes share is in `shared`.
 
 struct App {
+    shared: *Shared        // the one, shared by both panes
+
     // where we are
     path: string
     folder: *model.Folder
@@ -99,7 +186,6 @@ struct App {
     // the switches that change the order
     opts: *model.ViewOpts
     show_hidden: int
-    size_units: int        // 1024 or 1000
 
     // the selection: a flag per row, so a paint is one read however many
     // rows are selected, and the count travels beside it
@@ -116,8 +202,6 @@ struct App {
     nvis: int               // the rows that are entries, not group headers
     now: long               // "now", fixed per rebuild, so friendly dates
                             // and date groups do not shift under a refresh
-    rules: model.ColourRule[]   // the colour rules, first match wins
-    nrules: int
     // the listing in flight
     gen: int               // bumped by every load; a late result from an
                            // older one is dropped, not painted
@@ -135,26 +219,11 @@ struct App {
     show_preview: int      // 0 until someone asks for it
     rename_row: int        // the row being renamed, -1 for none
     rename_stage: int      // 0 the name, 1 the extension, 2 the whole name
-    status: int            // a ui_state_s handle
-    title: int             // a ui_state_s handle
-    filter: int            // a ui_state_s handle
+    filter: int            // a ui_state_s handle, this pane's filter
     path_state: int        // the breadcrumb's, or the typed path's
     after_navigate: fn     // the chrome's hook, run once a folder is under way
     crumb_full: int        // the breadcrumb's middle folded open
-
-    // what is on the clipboard for the app's own copy and cut, and the
-    // way back from the trash
-    clipboard: ptr         // a list of paths
-    cut: int               // 1 when they were cut, not copied
-    trashed: ptr           // a map: the trashed name -> where it came from
-    pending: ptr           // a fsops.Plan waiting on the clash prompt
-    on_clash: fn           // the chrome's hook: ask, once, for the batch
     last_message: string   // what the last operation said
-
-    // what the app has learned about files itself, which the disk does not
-    // tell it: tags, and when something appeared
-    tags: ptr              // a std.map of path -> tags
-    seen: ptr              // a std.map of path -> first-seen unix seconds
 
     // the search: criteria in flight, and the results mode they open.
     // While `in_results` is 1, `folder` IS the results — the same folder
@@ -168,69 +237,80 @@ struct App {
     res_query: string      // what the search was, in words, for the banner
     res_bar: ui.Widget     // the results banner above the grid
     res_label: ui.Widget   // its text
-    // the search bar's widgets and states, held here so a command or a
-    // saved search can fill and read them from anywhere
-    sbar: ui.Widget
-    sadv: ui.Widget
-    sadv_shown: int
-    s_kind_btn: ui.Widget
-    s_regex_btn: ui.Widget
-    s_name_field: ui.Widget
-    s_kind: int            // the SK_ mask the bar is set to
-    s_regex: int           // 0 text, 1 regex
-    s_name: int            // ui_state_s handles
-    s_content: int
-    s_root: int
-    s_min: int
-    s_max: int
-    s_newer: int
-    s_older: int
 
     // ── The tabs ────────────────────────────────────────────────────
     //
     // The collection, and the widgets the strip is built from. Everything
     // above is the state of the tab that is ACTIVE; `tabs` is what the
     // others are, put away. The chrome reads `tab_active` and follows.
+    // Two panes each have their own strip and their own collection.
     tabs: ptr              // a *tabs.Tabs
     tab_strip: ptr         // the `each` handle the strip is rendered from
     tab_bar: ui.Widget     // the row it lives in, hidden with one tab
-    tab_menu: int          // the Tab menu, so a set saved at runtime can
-                           // be offered there and not only next start
-    search_menu: int       // the Search menu, for a search saved at run
-                           // time to be offered there too
     on_tabs: fn            // the chrome's hook: the strip changed, rebuild it
-    state_file: string     // where the tabs are written and read back
-    state_dirty: int       // 1 since the last write, so a save is not wasted
-
-    // The row a name is typed into — renaming a tab, or naming a set of
-    // them. One row for both, because they are the same question, and a
-    // text field the driver can type into is a name a person can change.
-    name_bar: ui.Widget
-    name_field: ui.Widget
-    name_label: ui.Widget  // what the row is asking for, so the question
-                           // is on the screen and not only in the menu
-    name_state: int        // a ui_state_s handle
-    name_action: int       // 1 rename the tab, 2 save a set of tabs,
-                           // 3 save the search that last ran
-    name_row: int          // the tab being renamed, -1 for none
-
-    // The searches saved while the app was open — the config's `saved_search`
-    // entries at the front, in the same record form — and the record of the
-    // search that ran last, so "Save this search" on the results banner has
-    // something to save.
-    searches: ptr          // a std.list of strings
-    last_search: string
 }
 
-app_new(path: string) -> *App {
+// The one, shared by both panes. Made here and owned by the shell, not by
+// an app: an app that is closed takes its own tabs with it and leaves the
+// clipboard, the tags and the state file to the one still open.
+shared_new() -> *Shared {
+    s = heap.new(Shared)
+    s.clipboard = list.list_new()
+    s.cut = 0
+    s.trashed = map.map_new()
+    s.pending = null
+    s.on_clash = null
+    s.tags = map.map_new()
+    s.seen = map.map_new()
+    s.rules = make([]model.ColourRule, 0)
+    s.nrules = 0
+    s.size_units = 1024
+    s.status = 0
+    s.title = 0
+    s.tab_menu = 0
+    s.search_menu = 0
+    s.name_bar = ui.NO_WIDGET
+    s.name_field = ui.NO_WIDGET
+    s.name_label = ui.NO_WIDGET
+    s.name_state = 0
+    s.name_action = 0
+    s.name_row = -1
+    s.sbar = ui.NO_WIDGET
+    s.sadv = ui.NO_WIDGET
+    s.sadv_shown = 0
+    s.s_kind_btn = ui.NO_WIDGET
+    s.s_regex_btn = ui.NO_WIDGET
+    s.s_name_field = ui.NO_WIDGET
+    s.s_kind = search.SK_ALL
+    s.s_regex = 0
+    s.s_name = 0
+    s.s_content = 0
+    s.s_root = 0
+    s.s_min = 0
+    s.s_max = 0
+    s.s_newer = 0
+    s.s_older = 0
+    s.searches = list.list_new()
+    s.last_search = ""
+    s.state_file = appstate.state_path()
+    s.state_dirty = 0
+    return s
+}
+
+shared_free(s: *Shared) {
+    if s != null { heap.free(s) }
+}
+
+// One pane. `shared` is the one; two panes are given the same one.
+app_new(path: string, shared: *Shared) -> *App {
     a = heap.new(App)
+    a.shared = shared
     a.path = path
     a.folder = model.folder_new(path)
     a.rows = make([]model.Row, 0)
     a.nrows = 0
     a.opts = model.view_opts_new()
     a.show_hidden = 0
-    a.size_units = 1024
     a.sel = make([]int, 0)
     a.nsel = 0
     a.cursel = -1
@@ -240,8 +320,6 @@ app_new(path: string) -> *App {
     a.hpos = -1
     a.nvis = 0
     a.now = time.now_ms() / 1000
-    a.rules = make([]model.ColourRule, 0)
-    a.nrules = 0
     a.gen = 0
     a.loading = 0
     a.load_err = ""
@@ -254,20 +332,11 @@ app_new(path: string) -> *App {
     a.show_preview = 0
     a.rename_row = -1
     a.rename_stage = 0
-    a.status = 0
-    a.title = 0
     a.filter = 0
     a.path_state = 0
     a.after_navigate = null
     a.crumb_full = 0
-    a.clipboard = list.list_new()
-    a.cut = 0
-    a.trashed = map.map_new()
-    a.pending = null
-    a.on_clash = null
     a.last_message = ""
-    a.tags = map.map_new()
-    a.seen = map.map_new()
     a.browse_folder = null
     a.search = null
     a.search_id = 0
@@ -275,21 +344,6 @@ app_new(path: string) -> *App {
     a.res_query = ""
     a.res_bar = ui.NO_WIDGET
     a.res_label = ui.NO_WIDGET
-    a.sbar = ui.NO_WIDGET
-    a.sadv = ui.NO_WIDGET
-    a.sadv_shown = 0
-    a.s_kind_btn = ui.NO_WIDGET
-    a.s_regex_btn = ui.NO_WIDGET
-    a.s_name_field = ui.NO_WIDGET
-    a.s_kind = search.SK_ALL
-    a.s_regex = 0
-    a.s_name = 0
-    a.s_content = 0
-    a.s_root = 0
-    a.s_min = 0
-    a.s_max = 0
-    a.s_newer = 0
-    a.s_older = 0
     // The first tab takes the folder the app was made with, so there is
     // one listing and one owner of it from the first moment.
     a.tabs = tabs.tabs_new()
@@ -299,24 +353,13 @@ app_new(path: string) -> *App {
     if t0 != null { t0.folder = a.folder }
     a.tab_strip = null
     a.tab_bar = ui.NO_WIDGET
-    a.tab_menu = 0
-    a.search_menu = 0
     a.on_tabs = null
-    a.state_file = appstate.state_path()
-    a.state_dirty = 0
-    a.name_bar = ui.NO_WIDGET
-    a.name_field = ui.NO_WIDGET
-    a.name_label = ui.NO_WIDGET
-    a.name_state = 0
-    a.name_action = 0
-    a.name_row = -1
-    a.searches = list.list_new()
-    a.last_search = ""
     return a
 }
 
 // The tabs own the listings and the switches — every tab's, including the
-// active one's, which is why the app does not free `folder` itself.
+// active one's, which is why the app does not free `folder` itself. The
+// shared state is the shell's to free, not this one's.
 app_free(a: *App) {
     if a.tabs != null { tabs.tabs_free(a.tabs) }
     heap.free(a)
@@ -770,26 +813,26 @@ set_message(a: *App, msg: string) {
 
 // What the clipboard holds, and whether it was cut.
 copy_selected(a: *App) {
-    list.list_clear(a.clipboard)
+    list.list_clear(a.shared.clipboard)
     paths = selected_paths(a)
     n = list.list_size(paths)
     for (i = 0; i < n; i++) {
         p, _e = list.get_string(paths, i)
-        list.list_add(a.clipboard, p)
+        list.list_add(a.shared.clipboard, p)
     }
-    a.cut = 0
+    a.shared.cut = 0
     set_message(a, "Copied ${n} item${plural(n)}")
 }
 
 cut_selected(a: *App) {
-    list.list_clear(a.clipboard)
+    list.list_clear(a.shared.clipboard)
     paths = selected_paths(a)
     n = list.list_size(paths)
     for (i = 0; i < n; i++) {
         p, _e = list.get_string(paths, i)
-        list.list_add(a.clipboard, p)
+        list.list_add(a.shared.clipboard, p)
     }
-    a.cut = 1
+    a.shared.cut = 1
     set_message(a, "Cut ${n} item${plural(n)}")
 }
 
@@ -804,21 +847,21 @@ plural(n: int) -> string {
 // taken, nothing is written and the chrome is asked once for the whole
 // batch; where none is, it runs.
 paste(a: *App) {
-    n = list.list_size(a.clipboard)
+    n = list.list_size(a.shared.clipboard)
     if n == 0 { return }
     op = fsops.OP_COPY
-    if a.cut == 1 { op = fsops.OP_MOVE }
-    clashes = begin_batch(a, op, a.path, a.clipboard)
+    if a.shared.cut == 1 { op = fsops.OP_MOVE }
+    clashes = begin_batch(a, op, a.path, a.shared.clipboard)
     if clashes > 0 {
-        if a.on_clash != null { call(a.on_clash, a) }
+        if a.shared.on_clash != null { call(a.shared.on_clash, a) }
         return
     }
-    _w, err = fsops.apply(a.pending, null)
-    a.pending = null
+    _w, err = fsops.apply(a.shared.pending, null)
+    a.shared.pending = null
     if string.length(err) != 0 { set_message(a, err); return }
     set_message(a, "${op_word(op)}d ${n} item${plural(n)}")
-    list.list_clear(a.clipboard)
-    a.cut = 0
+    list.list_clear(a.shared.clipboard)
+    a.shared.cut = 0
     reload(a)
 }
 
@@ -870,7 +913,7 @@ trash_selected(a: *App) {
     paths = selected_paths(a)
     n = list.list_size(paths)
     if n == 0 { return }
-    w, err = fsops.do_trash(paths, a.trashed)
+    w, err = fsops.do_trash(paths, a.shared.trashed)
     if string.length(err) != 0 { set_message(a, err); return }
     set_message(a, "Moved ${w} item${plural(w)} to the trash")
     clear_selection(a)
@@ -898,18 +941,18 @@ begin_batch(a: *App, op: int, destdir: string, paths: ptr) -> int {
         name = fs.path_basename(src)
         fsops.plan_add(p, op, src, model.join(destdir, name), fsops.CLASH_NONE)
     }
-    a.pending = p
+    a.shared.pending = p
     return fsops.plan_clashes(p)
 }
 
 // The clash prompt's answer, and then the batch runs.
 resolve_and_apply(a: *App, resolution: int) {
-    p = a.pending
+    p = a.shared.pending
     if p == null { return }
     fsops.plan_resolve(p, resolution)
     _w, err = fsops.apply(p, null)
-    a.pending = null
-    a.on_clash = null
+    a.shared.pending = null
+    a.shared.on_clash = null
     if string.length(err) != 0 { set_message(a, err); return }
     set_message(a, "Done")
     reload(a)
@@ -930,8 +973,8 @@ reload(a: *App) {
 // ── The status line ──────────────────────────────────────────────────
 
 set_status(a: *App, text: string) {
-    if a.status == 0 { return }
-    _s = ui.ui_set_s(a.status, text)
+    if a.shared.status == 0 { return }
+    _s = ui.ui_set_s(a.shared.status, text)
 }
 
 status_text(a: *App) -> string {
@@ -950,11 +993,11 @@ status_text(a: *App) -> string {
     }
     parts = "${visible_of(a)} items"
     if a.nsel > 0 {
-        parts = "${parts}, ${a.nsel} selected (${model.format_size(selection_size(a), a.size_units)})"
+        parts = "${parts}, ${a.nsel} selected (${model.format_size(selection_size(a), a.shared.size_units)})"
     }
     _tot, fr, _av, err = fs.statvfs(a.path)
     if string.length(err) == 0 {
-        parts = "${parts} · ${model.format_size(fr, a.size_units)} free"
+        parts = "${parts} · ${model.format_size(fr, a.shared.size_units)} free"
     }
     return parts
 }
@@ -1419,7 +1462,7 @@ tab_open(a: *App, path: string, background: int, reuse: int) -> int {
     }
     // Saved last, so the file says which tab is active AFTER the switch
     // rather than before it.
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
     return i
 }
@@ -1453,7 +1496,7 @@ tab_close(a: *App, i: int) {
         if a.on_tabs != null { call(a.on_tabs, a) }
         set_message(a, "Closed ${path}")
     }
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
 }
 
@@ -1471,7 +1514,7 @@ tab_close_others(a: *App, i: int) {
         if tabs.tabs_can_close(a.tabs, k) == 1 { _r = tabs.tabs_close(a.tabs, k) }
     }
     tab_install(a, i)
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
 }
 
@@ -1490,34 +1533,34 @@ tab_duplicate(a: *App, i: int) {
         if t.renamed == 1 { nt.renamed = 1 }
     }
     if was_active { tab_take_out(a, at) } else { if a.on_tabs != null { call(a.on_tabs, a) } }
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
 }
 
 tab_rename(a: *App, i: int, name: string) {
     tabs.tabs_rename(a.tabs, i, name)
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
     if a.on_tabs != null { call(a.on_tabs, a) }
 }
 
 tab_pin(a: *App, i: int, on: int) {
     tabs.tabs_pin(a.tabs, i, on)
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
     if a.on_tabs != null { call(a.on_tabs, a) }
 }
 
 tab_lock(a: *App, i: int, on: int) {
     tabs.tabs_lock(a.tabs, i, on)
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
     if a.on_tabs != null { call(a.on_tabs, a) }
 }
 
 tab_freeze(a: *App, i: int, on: int) {
     tabs.tabs_freeze(a.tabs, i, on)
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
     if a.on_tabs != null { call(a.on_tabs, a) }
 }
@@ -1526,7 +1569,7 @@ tab_goto(a: *App, i: int) {
     if i == tabs.tabs_active(a.tabs) { return }
     tab_take_out(a, i)
     // Which tab is active is part of what comes back, so it is written.
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
 }
 
@@ -1534,7 +1577,7 @@ tab_next(a: *App) {
     at = tabs.tabs_next(a.tabs)
     if at != tabs.tabs_active(a.tabs) {
         tab_take_out(a, at)
-        a.state_dirty = 1
+        a.shared.state_dirty = 1
         tab_save(a)
     }
 }
@@ -1543,7 +1586,7 @@ tab_prev(a: *App) {
     at = tabs.tabs_prev(a.tabs)
     if at != tabs.tabs_active(a.tabs) {
         tab_take_out(a, at)
-        a.state_dirty = 1
+        a.shared.state_dirty = 1
         tab_save(a)
     }
 }
@@ -1560,14 +1603,14 @@ tab_reopen(a: *App) {
     t = tabs.tabs_get(a.tabs, at)
     if t != null { t.folder = model.folder_new(path) }
     tab_take_out(a, at)
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
 }
 
 // Drag a tab to a new place in the strip.
 tab_move(a: *App, from: int, to: int) {
     tabs.tabs_move(a.tabs, from, to)
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
     if a.on_tabs != null { call(a.on_tabs, a) }
 }
@@ -1613,7 +1656,7 @@ tab_sets_save(a: *App, name: string) {
         names[i] = t.name
     }
     tabs.tabs_sets_add(ts, name, paths, names, tabs.tabs_active(ts))
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
     set_message(a, "Saved the set ${name}")
 }
@@ -1628,7 +1671,7 @@ tab_sets_use(a: *App, i: int) {
     }
     tabs_install_list(a, paths, names, make([]int, 0), make([]int, 0),
         make([]int, 0), tabs.tabs_sets_active(a.tabs, i))
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
 }
 
@@ -1670,21 +1713,21 @@ tabs_install_list(a: *App, paths: string[], names: string[],
 // file and the search bar all read the same string.
 
 saved_search_count(a: *App) -> int {
-    if a.searches == null { return 0 }
-    return list.list_size(a.searches)
+    if a.shared.searches == null { return 0 }
+    return list.list_size(a.shared.searches)
 }
 
 saved_search_at(a: *App, i: int) -> string {
-    if a.searches == null { return "" }
-    if i < 0 || i >= list.list_size(a.searches) { return "" }
-    p, _e = list.get_string(a.searches, i)
+    if a.shared.searches == null { return "" }
+    if i < 0 || i >= list.list_size(a.shared.searches) { return "" }
+    p, _e = list.get_string(a.shared.searches, i)
     return p
 }
 
 saved_search_add(a: *App, entry: string) {
-    if a.searches == null { return }
+    if a.shared.searches == null { return }
     if string.length(entry) == 0 { return }
-    list.list_add(a.searches, entry)
+    list.list_add(a.shared.searches, entry)
 }
 
 // Is a search already here under this name? Restoring a state file over a
@@ -1710,12 +1753,12 @@ saved_search_label(entry: string) -> string {
 // Save the search that ran last, under a name.
 saved_search_save(a: *App, name: string) {
     if string.length(name) == 0 { return }
-    if string.length(a.last_search) == 0 {
+    if string.length(a.shared.last_search) == 0 {
         set_message(a, "Nothing to save — run a search first")
         return
     }
-    list.list_add(a.searches, "${name}\t${a.last_search}")
-    a.state_dirty = 1
+    list.list_add(a.shared.searches, "${name}\t${a.shared.last_search}")
+    a.shared.state_dirty = 1
     tab_save(a)
     set_message(a, "Saved the search ${name}")
 }
@@ -1727,7 +1770,7 @@ saved_search_save(a: *App, name: string) {
 // is a state file that loses a tab.
 
 tab_save(a: *App) {
-    if string.length(a.state_file) == 0 { return }
+    if string.length(a.shared.state_file) == 0 { return }
     tab_put_away(a)
     // A bare `ptr` has no fields, so the collection is seen as the struct
     // it points at before anything is read off it.
@@ -1759,9 +1802,9 @@ tab_save(a: *App) {
         appstate.saved_add_set(s, tabs.tabs_sets_name(ts, i),
             tabs.tabs_sets_paths(ts, i), tabs.tabs_sets_active(ts, i))
     }
-    err = appstate.state_write(a.state_file, s)
+    err = appstate.state_write(a.shared.state_file, s)
     appstate.saved_free(s)
-    a.state_dirty = 0
+    a.shared.state_dirty = 0
     if string.length(err) != 0 { set_message(a, "Could not save the tabs: ${err}") }
 }
 
@@ -1773,7 +1816,7 @@ tab_save(a: *App) {
 // and `./run.sh /some/folder` all set it, and none of them wants last
 // week's tabs in the way.
 tab_restore(a: *App) -> int {
-    saved = appstate.state_read(a.state_file)
+    saved = appstate.state_read(a.shared.state_file)
     if saved == null { return 0 }
     if saved.ok == 0 {
         if string.length(saved.error) > 0 {
@@ -1813,7 +1856,7 @@ tab_restore(a: *App) -> int {
         saved_search_add(a, entry)
     }
     appstate.saved_free(saved)
-    a.state_dirty = 1
+    a.shared.state_dirty = 1
     tab_save(a)
     return 1
 }
