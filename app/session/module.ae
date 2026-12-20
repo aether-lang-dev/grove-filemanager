@@ -12,6 +12,9 @@
 
 exports(
     App, Shared, shared_new, shared_free, app_new, app_free,
+    Shell, shell_new, shell_free, shell_active, shell_pane, shell_active_index,
+    shell_set_active, shell_toggle, shell_swap, shell_other,
+    shell_transfer, shell_target_same, shell_send_across,
     NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS,
     col_title, col_sort_of,
     load, rebuild, refresh,
@@ -215,6 +218,8 @@ struct App {
     pane: ui.Widget        // the region the grid fills
     rename_bar: ui.Widget  // the in-place rename row, shown for one name
     rename_field: ui.Widget
+    rename_state: int      // a ui_state_s handle, this pane's rename row
+    on_pane_click: fn      // the shell's hook: this pane is being looked at
     preview: ui.Widget     // the pane that draws what is picked
     show_preview: int      // 0 until someone asks for it
     rename_row: int        // the row being renamed, -1 for none
@@ -328,6 +333,8 @@ app_new(path: string, shared: *Shared) -> *App {
     a.pane = ui.NO_WIDGET
     a.rename_bar = ui.NO_WIDGET
     a.rename_field = ui.NO_WIDGET
+    a.rename_state = 0
+    a.on_pane_click = null
     a.preview = ui.NO_WIDGET
     a.show_preview = 0
     a.rename_row = -1
@@ -363,6 +370,184 @@ app_new(path: string, shared: *Shared) -> *App {
 app_free(a: *App) {
     if a.tabs != null { tabs.tabs_free(a.tabs) }
     heap.free(a)
+}
+
+// ── The shell ────────────────────────────────────────────────────────
+//
+// Two panes on demand: one key splits the window, and each side is a whole
+// app with its own tabs, its own grid and its own toolbar. The shell holds
+// the two, which one is being looked at, and the one `Shared` they both
+// point at.
+//
+// The right pane's box is built hidden and shown on the toggle, because a
+// hidden child of a split view takes no space — probed, not assumed — so
+// one pane and two panes are the same window with one thing shown or not.
+
+struct Shell {
+    left: *App
+    right: *App
+    n: int             // 1 or 2
+    active: int        // 0 or 1: which pane the commands act on
+    shared: *Shared
+    right_box: ui.Widget   // the second pane's box, shown when there are two
+}
+
+shell_new(path: string) -> *Shell {
+    s = heap.new(Shell)
+    s.shared = shared_new()
+    s.left = app_new(path, s.shared)
+    s.right = app_new(path, s.shared)
+    s.n = 1
+    s.active = 0
+    s.right_box = ui.NO_WIDGET
+    return s
+}
+
+shell_free(s: *Shell) {
+    if s == null { return }
+    app_free(s.left)
+    app_free(s.right)
+    shared_free(s.shared)
+    heap.free(s)
+}
+
+// The pane the commands act on: the one being looked at, or the only one.
+shell_active(s: *Shell) -> *App {
+    if s.n == 1 { return s.left }
+    if s.active == 1 { return s.right }
+    return s.left
+}
+
+shell_pane(s: *Shell, i: int) -> *App {
+    if i == 1 { return s.right }
+    return s.left
+}
+
+// Which pane is being looked at, by index.
+shell_active_index(s: *Shell) -> int {
+    if s.n == 1 { return 0 }
+    return s.active
+}
+
+shell_set_active(s: *Shell, i: int) {
+    if s.n == 1 { return }
+    if i == 0 || i == 1 { s.active = i }
+}
+
+// Split, or back to one. Returns how many panes there are now.
+//
+// The right pane is listed the first time it is shown, from wherever it
+// was left — a pane that has never been looked at opens on the folder the
+// left one is on, so the split is not an empty window half full.
+shell_toggle(s: *Shell) -> int {
+    if s.n == 1 {
+        s.n = 2
+        if s.right.folder.listed == 0 {
+            navigate(s.right, s.left.path)
+        }
+        return 2
+    }
+    s.n = 1
+    s.active = 0
+    return 1
+}
+
+// Exchange what the two panes are showing. The widgets stay in their
+// boxes — a pane's grid lives where it was built — so swapping is a swap
+// of the state: each app's live state goes to the other's tabs, and the
+// collections trade places.
+shell_swap(s: *Shell) {
+    if s.n != 2 { return }
+    la = s.left
+    ra = s.right
+    tab_put_away(la)
+    tab_put_away(ra)
+    lt = la.tabs
+    rt = ra.tabs
+    la.tabs = rt
+    ra.tabs = lt
+    // Each app's strip widget is the `each` handle in its own box, and it
+    // renders `a.tabs` — which is now the other one's collection. That is
+    // the point: the left box shows what the right box was showing.
+    tab_install(la, tabs.tabs_active(la.tabs))
+    tab_install(ra, tabs.tabs_active(ra.tabs))
+}
+
+// ── The other pane, as a target ──────────────────────────────────────
+//
+// In two-pane mode the other pane is where things go. The plan-then-write
+// rule is the same one the clipboard uses: the whole batch is planned,
+// every destination looked at, and a clash stops the batch and asks once.
+// What differs is only which folder the destinations are in.
+
+// The pane that is not the one being looked at.
+shell_other(s: *Shell) -> *App {
+    if s.n != 2 { return null }
+    if s.active == 1 { return s.left }
+    return s.right
+}
+
+// Copy or move the selection into the other pane's folder.
+shell_transfer(s: *Shell, op: int) {
+    src = shell_active(s)
+    dst = shell_other(s)
+    if dst == null {
+        set_message(src, "There is no second pane — split first")
+        return
+    }
+    paths = selected_paths(src)
+    n = list.list_size(paths)
+    if n == 0 {
+        set_message(src, "Nothing selected")
+        return
+    }
+    clashes = begin_batch(src, op, dst.path, paths)
+    if clashes > 0 {
+        if src.shared.on_clash != null { call(src.shared.on_clash, src) }
+        return
+    }
+    _w, err = fsops.apply(src.shared.pending, null)
+    src.shared.pending = null
+    if string.length(err) != 0 { set_message(src, err); return }
+    set_message(src, "${op_word(op)}d ${n} item${plural(n)} into ${dst.path}")
+    reload(dst)
+    refresh(src)
+}
+
+// Make the other pane show what this one shows.
+shell_target_same(s: *Shell) {
+    src = shell_active(s)
+    dst = shell_other(s)
+    if dst == null {
+        set_message(src, "There is no second pane — split first")
+        return
+    }
+    navigate(dst, src.path)
+}
+
+// Send the folder under the cursor across: the other pane goes to it.
+shell_send_across(s: *Shell) {
+    src = shell_active(s)
+    dst = shell_other(s)
+    if dst == null {
+        set_message(src, "There is no second pane — split first")
+        return
+    }
+    r = src.cursel
+    if r < 0 || r >= src.nrows {
+        set_message(src, "Nothing under the cursor")
+        return
+    }
+    if src.rows[r].kind != model.ROW_ENTRY {
+        set_message(src, "Nothing under the cursor")
+        return
+    }
+    e = src.folder.entries[src.rows[r].index]
+    if e.kind != model.KIND_DIR && e.kind != model.KIND_SYMLINK {
+        set_message(src, "The cursor is not on a folder")
+        return
+    }
+    navigate(dst, e.path)
 }
 
 // ── Loading ──────────────────────────────────────────────────────────

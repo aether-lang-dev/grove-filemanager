@@ -26,15 +26,23 @@ all_widgets() -> ptr {
 
 by_text(t: string) -> int { return uidriver.widget_id_by_text(t) }
 
+// The grid on the screen. With two panes there are two grids, and the
+// hidden one's box is zero-width — the driver reports a grid visible
+// whatever its pane says, so the answer is in the parent's width, not on
+// the widget. A spec that reads the hidden pane's grid reads a pane
+// nobody can see.
 grid_id() -> int {
     v = all_widgets()
     if v == null { return 0 }
     id = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
-            id = uidriver.field_int(w, "id")
-        }
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 0 { continue }
+        par = uidriver.field_int(w, "parent")
+        if par == 0 { continue }
+        if uidriver.widget_int_field_by_id(par, "w") < 100 { continue }
+        id = uidriver.field_int(w, "id")
+        break
     }
     json.json_free(v)
     return id

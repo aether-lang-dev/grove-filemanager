@@ -1,0 +1,268 @@
+// spec_panes — two panes on demand, driven through the real app.
+//
+// The split is on a key (Cmd+backslash), and each half is a whole app:
+// its own tabs, its own toolbar, its own grid. The specs here read the
+// window the way a person would — which grid is on the screen, what is in
+// it — and they scope every question to a pane by position, because with
+// two panes built there are two of everything and the driver reports a
+// hidden pane's children with geometry of their own.
+//
+// The fixture is the one tests/fixtures.sh makes: a folder with files and
+// two subfolders of its own.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+// ── Reading the window back ──────────────────────────────────────────
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+by_text(t: string) -> int { return uidriver.widget_id_by_text(t) }
+
+by_id_raw(v: ptr, id: int) -> ptr {
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { return w }
+    }
+    return null
+}
+
+// Is this widget's whole chain laid out? A hidden pane's box is
+// zero-width, and the driver reports a child visible whatever its pane
+// says — so the answer is in the chain, not on the widget.
+shown_raw(v: ptr, id: int) -> int {
+    cur = id
+    guard = 0
+    while guard < 48 {
+        guard = guard + 1
+        w = by_id_raw(v, cur)
+        if w == null { return 0 }
+        // A hidden box keeps the geometry it was laid out with, so width
+        // alone cannot tell "never shown" from "shown and hidden again";
+        // the visible flag on the box itself can.
+        vis, _ve = json.object_get(w, "visible")
+        if json.json_get_bool(vis) == 0 { return 0 }
+        if uidriver.field_int(w, "w") == 0 { return 0 }
+        par = uidriver.field_int(w, "parent")
+        if par == 0 { return 1 }
+        cur = par
+    }
+    return 1
+}
+
+// The grids that are on the screen, left to right.
+shown_grids() -> int[] {
+    v = all_widgets()
+    if v == null { return make([]int, 0) }
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 0 { continue }
+        par = uidriver.field_int(w, "parent")
+        if par == 0 { continue }
+        pw = by_id_raw(v, par)
+        if pw == null { continue }
+        if uidriver.field_int(pw, "w") < 100 { continue }
+        // And the whole chain laid out: a pane shown and hidden again
+        // keeps its geometry, and only its visible flag says it is gone.
+        if shown_raw(v, uidriver.field_int(w, "id")) == 0 { continue }
+        n = n + 1
+    }
+    out = make([]int, n)
+    k = 0
+    while k < n {
+        best = 0
+        bestx = 0
+        for (i = 0; i < json.json_array_size(v); i++) {
+            w = json.json_array_get_raw(v, i)
+            if string.equals(uidriver.field_str(w, "role"), "grid") == 0 { continue }
+            par = uidriver.field_int(w, "parent")
+            if par == 0 { continue }
+            pw = by_id_raw(v, par)
+            if pw == null { continue }
+            if uidriver.field_int(pw, "w") < 100 { continue }
+            if shown_raw(v, uidriver.field_int(w, "id")) == 0 { continue }
+            id = uidriver.field_int(w, "id")
+            placed = 0
+            for (j = 0; j < k; j++) { if out[j] == id { placed = 1 } }
+            if placed == 1 { continue }
+            x = uidriver.field_int(w, "x")
+            if best == 0 || x < bestx { best = id; bestx = x }
+        }
+        if best == 0 { break }
+        out[k] = best
+        k = k + 1
+    }
+    json.json_free(v)
+    return out
+}
+
+// A cell with this text inside the grid `gid`, or 0.
+cell_in(gid: int, text: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = by_id_raw(v, gid)
+    if g == null { json.json_free(v); return 0 }
+    gx = uidriver.field_int(g, "x")
+    gw = uidriver.field_int(g, "w")
+    gy = uidriver.field_int(g, "y")
+    gh = uidriver.field_int(g, "h")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), text) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        y = uidriver.field_int(w, "y")
+        if x < gx || x > gx + gw { continue }
+        if y < gy || y > gy + gh { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+// The tabs of the pane whose strip lies between x0 and x1.
+tabs_between(x0: int, x1: int) -> int[] {
+    v = all_widgets()
+    if v == null { return make([]int, 0) }
+    y = 0
+    plus = by_id_raw(v, by_text("＋"))
+    if plus != null { y = uidriver.field_int(plus, "y") }
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "button") == 0 { continue }
+        if uidriver.field_int(w, "y") != y { continue }
+        if string.equals(uidriver.field_str(w, "text"), "×") == 1 { continue }
+        if string.equals(uidriver.field_str(w, "text"), "＋") == 1 { continue }
+        x = uidriver.field_int(w, "x")
+        if x < x0 || x >= x1 { continue }
+        if shown_raw(v, uidriver.field_int(w, "id")) == 0 { continue }
+        n = n + 1
+    }
+    json.json_free(v)
+    return make([]int, n)
+}
+
+tab_count_between(x0: int, x1: int) -> int { return tabs_between(x0, x1).len }
+
+double_click(gid: int, text: string) {
+    id = cell_in(gid, text)
+    if id == 0 { return }
+    uidriver.post_ok("/widget/${id}/double_click", "POST double click")
+}
+
+click(gid: int, text: string) {
+    id = cell_in(gid, text)
+    if id != 0 { uidriver.click_widget(id) }
+}
+
+wait_cell(gid: int, text: string) -> int {
+    for (i = 0; i < 60; i++) {
+        if cell_in(gid, text) != 0 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+// ── The specs ────────────────────────────────────────────────────────
+
+panes_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "two panes on demand") {
+        spec.it("one pane to begin with") callback {
+            g = shown_grids()
+            spec.assert_eq(g.len, 1, "one grid on the screen")
+        }
+        spec.it("the split key shows a second pane beside the first") callback {
+            fired = uidriver.window_key("Cmd+backslash")
+            spec.assert_true(fired == 1, "the key was handled")
+            sleep(600)
+            g = shown_grids()
+            spec.assert_eq(g.len, 2, "two grids on the screen")
+            if g.len == 2 {
+                ax = uidriver.widget_int_field_by_id(g[0], "x")
+                bx = uidriver.widget_int_field_by_id(g[1], "x")
+                spec.assert_true(bx > ax, "and the second is right of the first")
+            }
+        }
+        spec.it("the second pane opens on the folder the first is on") callback {
+            g = shown_grids()
+            spec.assert_true(g.len == 2, "two panes")
+            if g.len != 2 { return }
+            spec.assert_true(cell_in(g[1], "README.md") != 0,
+                "the second pane is showing the fixture")
+        }
+        spec.it("going somewhere in one pane leaves the other alone") callback {
+            g = shown_grids()
+            if g.len != 2 { return }
+            double_click(g[0], "Documents")
+            _seen = wait_cell(g[0], "letter.txt")
+            spec.assert_true(_seen == 1, "the first pane went into Documents")
+            spec.assert_true(cell_in(g[1], "README.md") != 0,
+                "and the second pane is still on the fixture")
+            spec.assert_true(cell_in(g[0], "README.md") == 0,
+                "which is not what the first pane shows any more")
+        }
+        spec.it("each pane has its own tabs") callback {
+            g = shown_grids()
+            if g.len != 2 { return }
+            ax = uidriver.widget_int_field_by_id(g[0], "x")
+            bx = uidriver.widget_int_field_by_id(g[1], "x")
+            // Click in the second pane so it is the one being looked at,
+            // then open a tab: it must go to the second pane and not the
+            // first.
+            click(g[1], "notes.txt")
+            sleep(300)
+            before_left = tab_count_between(0, bx)
+            before_right = tab_count_between(bx, 4000)
+            uidriver.window_key("Cmd+T")
+            sleep(600)
+            spec.assert_eq(tab_count_between(bx, 4000), before_right + 1,
+                "the pane being looked at gained a tab")
+            spec.assert_eq(tab_count_between(0, bx), before_left,
+                "and the other one did not")
+        }
+        spec.it("copying to the other pane puts the file there") callback {
+            g = shown_grids()
+            if g.len != 2 { return }
+            // The second pane goes into a folder of its own, so a file
+            // arriving there is a change and not a coincidence.
+            double_click(g[1], "Pictures")
+            _in = wait_cell(g[1], "holiday.png")
+            spec.assert_true(_in == 1, "the second pane is in Pictures")
+            // Select a file in the first pane and copy it over. The first
+            // pane is in Documents by now — the case before it put it
+            // there — so the file to send is one it can actually see.
+            click(g[0], "letter.txt")
+            sleep(300)
+            uidriver.window_key("F5")
+            sleep(800)
+            spec.assert_true(cell_in(g[1], "letter.txt") != 0,
+                "the second pane has the file the first sent")
+            // And it is really there, not only on the screen.
+            path = "${os_getenv("EXPLORER_START")}/Pictures/letter.txt"
+            spec.assert_true(fs.exists(path) == 1, "the copy is on the disk (${path})")
+        }
+        spec.it("the split key puts it back to one pane") callback {
+            uidriver.window_key("Cmd+backslash")
+            sleep(600)
+            g = shown_grids()
+            spec.assert_eq(g.len, 1, "one grid on the screen again")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    return panes_specs()
+}

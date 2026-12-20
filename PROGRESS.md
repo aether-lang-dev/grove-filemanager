@@ -240,6 +240,50 @@ row a tab is renamed through and writes it to the state file beside the
 tabs, offered in the Search menu from then on. `GAPS.md` had it as the one
 thing the file was missing; the button was the whole of it.
 
+## Step 7 — two panes on demand
+
+One key splits the window; each half is a whole app with its own tabs,
+toolbar, breadcrumb and grid; the other half is the target — copy and move
+go over with one key, the panes swap, the target can be made equal, and
+the folder under the cursor can be sent across.
+
+![two panes](shots/twopanes.png)
+
+The left is on the fixture and the right is in Documents, each with its own
+tab named for its own folder.
+
+What the shape is:
+
+- **A pane is a whole `session.App`.** The state that is one — the
+  clipboard, the tags, the trash, the colour rules, the state file, the
+  search bar, the name row, the status line — moved out of `App` into a
+  `Shared` in the step before, and both panes point at the same one. The
+  rest was already per-folder, so a second pane needed no new kind of
+  thing, only a second one.
+- **The window is written once.** `build_pane(app, shell)` builds a whole
+  pane and is called twice from the window block. That rests on a probe,
+  not an assumption: a container built in a plain function called from a
+  builder block does attach — which the old notes said it did not, and
+  which would have meant writing the window twice.
+- **The second pane is built hidden and shown on the toggle**, because a
+  hidden child of a split view takes no space. One pane and two are the
+  same window with one thing shown or not.
+- **The target operations reuse the plan-then-write rule** the clipboard
+  uses: the whole batch is planned, every destination looked at, a clash
+  stops the batch and asks once. Only the destination folder differs.
+- **Clicking in a pane makes it the one the commands act on**, so the same
+  key does the right thing in whichever half was touched.
+
+What you can do: Cmd+backslash (or View ▸ Split Panes) to split and
+un-split; F5 and F6 to copy or move the selection into the other pane;
+Pane ▸ Swap Panes, Make Other Pane Equal, Send Cursor's Folder Across.
+
+One thing it does not do yet: the named tab sets and the state file are
+wired to the left pane's collection. A set saved while the right pane is
+the one being looked at lands in the right pane's tabs and not in the menu,
+which reads the left's. Moving the sets into `Shared` is the fix, and it
+is noted in PLAN §11 for the step after next.
+
 ## Tests
 
 ```
@@ -260,9 +304,12 @@ thing the file was missing; the button was the whole of it.
                        spec_tabs: the strip as a person sees it — opening,
                        switching, going by number, naming, the locks and
                        the pin, dragging, and the state file
+                       spec_panes: the split, each pane's own tabs, one
+                       pane moving and the other staying, and copying
+                       over into the other
 ```
 
-Both green: 86 unit specs and 44 driver specs. The unit specs build their
+Both green: 86 unit specs and 52 driver specs. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —

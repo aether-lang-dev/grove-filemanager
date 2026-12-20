@@ -148,6 +148,10 @@ cell_style(app: *session.App, r: int, c: int) -> string {
 click_cell(app: *session.App, r: int, c: int) {
     if r < 0 || r >= app.nrows { return }
     if app.rows[r].kind == model.ROW_GROUP { return }
+    // Clicking in a pane makes it the one the commands act on, so the same
+    // key does the right thing in whichever half of a split window was
+    // just touched.
+    if app.on_pane_click != null { call(app.on_pane_click, app) }
     mods = ui.modifiers()
     shift = mods & 1
     ctrl = (mods & 2) / 2

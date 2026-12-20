@@ -196,11 +196,9 @@ Each step ends green (`./run_tests.sh`), with screenshots looked at, a
 `PROGRESS.md` entry and a commit.
 
 Everything before this list is **done** — see §11 for what exists and what
-it measured. Step 6 (tabs) landed 2026-12-20. What is left, in the order
-to take it:
+it measured. Steps 6 (tabs) and 7 (two panes) landed 2026-12-20. What is
+left, in the order to take it:
 
-7. **Two panes** — source and target, the pane keys; copy and move go
-   "over there" with one key.
 8. **The command palette and type-ahead** — Cmd/Ctrl+Shift+P runs any
    command by typing part of its name; typing in a folder also jumps to a
    name (type-to-filter already works).
@@ -283,7 +281,7 @@ and would otherwise be paid for twice.
 
 `app/` holds the explorer in nine modules, `./run_tests.sh` is green
 (86 unit specs over `model`, `fsops`, `search`, `tabs` and `appstate`;
-44 driver specs over the real window), and `./build.sh && ./run.sh` opens
+52 driver specs over the real window), and `./build.sh && ./run.sh` opens
 it.
 
 - `app/model` — listing, natural sort, several sort keys, grouping,
@@ -319,29 +317,28 @@ for free; and a search that is running is abandoned, not awaited, by
 anything that changes what is on screen — the slice chain checks the app's
 state on every delivery and walks away.
 
-What step 7 of the remaining work (two panes) inherits, so it is not
-re-derived:
+What step 8 of the remaining work (the command palette) inherits, so it is
+not re-derived:
 
-- A tab is the session's state put away, and the session still holds
-  exactly ONE folder on screen: `tab_put_away` writes the app into the
-  active tab, `tab_install` writes a tab into the app, and `tab_take_out`
-  is the two. Two panes means two of those collections, or one collection
-  shown twice — the first is the smaller change, and the chrome's hooks
-  (`after_navigate`, `on_clash`, `on_tabs`) already go through the session
-  per active tab, so they keep working.
-- The listings and the switches are owned by the tabs and borrowed by the
-  app. That is what let `load` hand a folder back when it replaces one;
-  keep that rule and a second pane cannot double-free a listing.
-- The strip is `each`, not aether-ui's `tabs()` — that widget is built at
-  window-build time and has no add, remove, rename or reorder (GAPS.md).
-  A second pane with its own tabs is a second `each`, and `render_tab` is
-  already a function of (app, tab, index, parent).
-- The state file is `app/appstate` and is written whenever a tab changes.
-  Two panes' tabs, the window size and the column widths all belong in
-  it; tags were always going to land there too.
-- Search results are per-tab state now (`in_results`, `search_folder`),
-  under a banner in the pane. A search left behind is stopped, not
-  awaited; its results come back with the tab.
+- A pane is a whole `session.App`, and two panes are two of them sharing
+  one `Shared`. Every command closes over the shell and acts on
+  `session.shell_active(shell)`, so a palette that fires "any command by
+  name" fires it on the pane being looked at and needs no new plumbing.
+- The commands are already a list with ids, labels and accels
+  (`declare_commands`), which is exactly what a palette lists and filters,
+  and `Cmd+Shift+P` is free.
+- The named tab sets and the state file are wired to the LEFT pane's
+  collection: a set saved while the right pane is the one being looked at
+  lands in the right pane's tabs and not in the menu, which reads the
+  left's. Moving the sets into `Shared` is the fix, and it belongs before
+  any feature that offers sets per pane.
+- The state file is `app/appstate` and is written whenever a tab changes;
+  the window size and the column widths belong in it too.
+- Search results are per-tab state (`in_results`, `search_folder`) under a
+  banner in the pane; a search left behind is stopped, not awaited.
+- The strip is `each`, not aether-ui's `tabs()` (GAPS.md), and a pane built
+  by `build_pane` in a plain function does attach — probed, against the
+  note in the old version of this file that said otherwise.
 
 Measured, not asserted: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, and builds its whole sorted view in 168 ms; the same folder is

@@ -182,6 +182,22 @@ widths, the last tabs, tags) is fine. What is missing is nothing; this row
 is here to say the app's state is not a gap and must not be mistaken for
 one.
 
+### A hidden pane keeps its geometry, and reports visible
+
+The driver's widget JSON carries a `visible` flag per widget, and a hidden
+box's children report `visible: true` with the geometry they were laid out
+with. So "what is on the screen" cannot be read off one widget: with two
+panes built and one hidden, the hidden pane's breadcrumb and tabs still
+say the folder's name, and its grid still has a width.
+
+Smallest API: propagate `visible` down the tree in the driver's
+`/widgets` JSON, or a `shown` flag that accounts for the ancestors.
+
+Where it would be called: every driver spec that asks "is X on the
+screen". Until then the specs walk the parent chain themselves —
+`shown_raw` in `tests/ui/spec_window.ae`, `spec_tabs.ae` and
+`spec_panes.ae` — and ask about the chain, not the widget.
+
 ## Behaviour that works but not as well as it should
 
 ### A split view takes two panes well and a third badly

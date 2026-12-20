@@ -81,7 +81,8 @@ run_ui() {
             fails=$((fails + 1))
             continue
         fi
-        if ! (cd "$ROOT/tests/ui" && AETHER_UI_TEST_PORT=$port GROVE_STATE="$state" ae run "$spec"); then
+        if ! (cd "$ROOT/tests/ui" && AETHER_UI_TEST_PORT=$port GROVE_STATE="$state" \
+                EXPLORER_START="$GROVE_FIXTURE" ae run "$spec"); then
             fails=$((fails + 1))
             printf '   FAILED %s\n' "$name"
         fi

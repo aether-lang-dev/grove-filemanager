@@ -35,15 +35,23 @@ all_widgets() -> ptr {
 
 by_text(t: string) -> int { return uidriver.widget_id_by_text(t) }
 
+// The grid on the screen. With two panes there are two grids, and the
+// hidden one's box is zero-width — the driver reports a grid visible
+// whatever its pane says, so the answer is in the parent's width, not on
+// the widget. A spec that reads the hidden pane's grid reads a pane
+// nobody can see.
 grid_id() -> int {
     v = all_widgets()
     if v == null { return 0 }
     id = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
-            id = uidriver.field_int(w, "id")
-        }
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 0 { continue }
+        par = uidriver.field_int(w, "parent")
+        if par == 0 { continue }
+        if uidriver.widget_int_field_by_id(par, "w") < 100 { continue }
+        id = uidriver.field_int(w, "id")
+        break
     }
     json.json_free(v)
     return id
@@ -97,10 +105,45 @@ strip_y() -> int {
     return uidriver.widget_int_field_by_id(plus, "y")
 }
 
-// Is this widget a button in the strip's row?
-in_strip(w: ptr, y: int) -> int {
+// The widget with this id in the parsed tree, or null.
+by_id_raw(v: ptr, id: int) -> ptr {
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { return w }
+    }
+    return null
+}
+
+// Is this widget's whole chain laid out? A hidden pane's box is
+// zero-width, and the driver reports a child visible whatever its pane
+// says — so with two panes built and one hidden, the answer is in the
+// chain, not on the widget. Without this, a spec counts the hidden
+// pane's tabs as though they were on the screen.
+shown_raw(v: ptr, id: int) -> int {
+    cur = id
+    guard = 0
+    while guard < 48 {
+        guard = guard + 1
+        w = by_id_raw(v, cur)
+        if w == null { return 0 }
+        // A hidden box keeps the geometry it was laid out with, so width
+        // alone cannot tell "never shown" from "shown and hidden again";
+        // the visible flag on the box itself can.
+        vis, _ve = json.object_get(w, "visible")
+        if json.json_get_bool(vis) == 0 { return 0 }
+        if uidriver.field_int(w, "w") == 0 { return 0 }
+        par = uidriver.field_int(w, "parent")
+        if par == 0 { return 1 }
+        cur = par
+    }
+    return 1
+}
+
+// Is this widget a button in the strip's row, of a pane that is shown?
+in_strip(v: ptr, w: ptr, y: int) -> int {
     if string.equals(uidriver.field_str(w, "type"), "button") == 0 { return 0 }
     if uidriver.field_int(w, "y") != y { return 0 }
+    if shown_raw(v, uidriver.field_int(w, "id")) == 0 { return 0 }
     return 1
 }
 
@@ -114,7 +157,7 @@ tab_count() -> int {
     n = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if in_strip(w, y) == 0 { continue }
+        if in_strip(v, w, y) == 0 { continue }
         t = uidriver.field_str(w, "text")
         if string.equals(t, CLOSE) == 1 { continue }
         if string.equals(t, NEWTAB) == 1 { continue }
@@ -134,7 +177,7 @@ close_count() -> int {
     n = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if in_strip(w, y) == 0 { continue }
+        if in_strip(v, w, y) == 0 { continue }
         if string.equals(uidriver.field_str(w, "text"), CLOSE) == 1 { n = n + 1 }
     }
     json.json_free(v)
@@ -149,7 +192,9 @@ strip_has_pin() -> int {
     found = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if string.contains(uidriver.field_str(w, "text"), "📌") == 1 { found = 1 }
+        if string.contains(uidriver.field_str(w, "text"), "📌") == 0 { continue }
+        if shown_raw(v, uidriver.field_int(w, "id")) == 0 { continue }
+        found = 1
     }
     json.json_free(v)
     return found
@@ -164,7 +209,7 @@ tab_id_named(name: string) -> int {
     id = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if in_strip(w, y) == 0 { continue }
+        if in_strip(v, w, y) == 0 { continue }
         if string.equals(uidriver.field_str(w, "text"), name) == 0 { continue }
         id = uidriver.field_int(w, "id")
     }
@@ -185,7 +230,7 @@ close_of(name: string) -> int {
     bestx = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if in_strip(w, y) == 0 { continue }
+        if in_strip(v, w, y) == 0 { continue }
         if string.equals(uidriver.field_str(w, "text"), CLOSE) == 0 { continue }
         x = uidriver.field_int(w, "x")
         if x <= lx { continue }
@@ -207,7 +252,7 @@ strip_order() -> string[] {
     n = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if in_strip(w, y) == 0 { continue }
+        if in_strip(v, w, y) == 0 { continue }
         t = uidriver.field_str(w, "text")
         if string.equals(t, CLOSE) == 1 { continue }
         if string.equals(t, NEWTAB) == 1 { continue }
@@ -217,7 +262,7 @@ strip_order() -> string[] {
     k = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if in_strip(w, y) == 0 { continue }
+        if in_strip(v, w, y) == 0 { continue }
         t = uidriver.field_str(w, "text")
         if string.equals(t, CLOSE) == 1 { continue }
         if string.equals(t, NEWTAB) == 1 { continue }
@@ -279,7 +324,7 @@ close_down_to_one() {
         if v != null {
             for (i = 0; i < json.json_array_size(v); i++) {
                 w = json.json_array_get_raw(v, i)
-                if in_strip(w, y) == 0 { continue }
+                if in_strip(v, w, y) == 0 { continue }
                 if string.equals(uidriver.field_str(w, "text"), CLOSE) == 0 { continue }
                 found = uidriver.field_int(w, "id")
                 break

@@ -348,26 +348,27 @@ run_explorer(c: *Config) {
     }
     start = expand(start)
 
-    // The one, for both panes. For now there is one; the shell that will
-    // hold two is phase B, and the shared state is already out of the app.
-    shared = session.shared_new()
-    app = session.app_new(start, shared)
+    // The shell holds the two panes and the one shared state. One pane at
+    // a time to begin with; the toggle splits it.
+    shell = session.shell_new(start)
+    app = shell.left
+    app2 = shell.right
     app.show_hidden = c.start_hidden
+    app2.show_hidden = c.start_hidden
     app.shared.size_units = c.units
     app.opts.folders_first = c.folders_first
+    app2.opts.folders_first = c.folders_first
     app.shared.rules = c.rules
     app.shared.nrules = c.nrules
 
     // Every command the app has, as a handle the menus, the toolbar and
-    // the keymap can all attach to. Built here, once, because each one
-    // closes over `app` — and `app` does not change.
-    declare_commands(c, app)
+    // the keymap can all attach to. Each one closes over the shell and
+    // acts on the pane being looked at, so the same key does the right
+    // thing in either half of a split window.
+    declare_commands(c, shell)
 
-    path_state = ui.ui_state_s(start)
     status_state = ui.ui_state_s("")
-    rename_state = ui.ui_state_s("")
     name_state = ui.ui_state_s("")
-    app.path_state = path_state
     app.shared.status = status_state
     app.shared.name_state = name_state
 
@@ -384,219 +385,129 @@ run_explorer(c: *Config) {
 
     window(c.title, c.width, c.height) {
         root = vstack(0) {
-            // The tab strip: one row per tab — its name, and a close
-            // beside it when it can be closed — re-rendered from the
-            // collection whenever the collection changes. A row is a box
-            // of its own, so a drag moves a whole tab and not half of one.
-            tabbar = hstack(4) {
-                height(32)
-                bg_color(0.88, 0.90, 0.94, 1.0)
-                strip = each("h", 2) callback |item: ptr, i: int, parent: Widget| {
-                    render_tab(app, item, i, parent)
+            // The search bar, its details, and the name row: one set, above
+            // the panes, acting on the pane being looked at. They were once
+            // inside the pane; with two panes they are one thing, not two.
+            sbar = hstack(6) {
+                height(34)
+                bg_color(0.90, 0.93, 0.98, 1.0)
+                text("Search")
+                nf = textfield_bound("name", app.shared.s_name) {
+                    onsubmit() callback |t: string| {
+                        do_search(session.shell_active(shell))
+                    }
                 }
-                app.tab_strip = strip
-                nb = btn("＋") callback { new_tab_here(app) }
-                tooltip(nb as int, "New tab")
-                spacer()
+                app.shared.s_name_field = nf
+                textfield_bound("contains", app.shared.s_content)
+                textfield_bound("in folder", app.shared.s_root)
+                btn("Find") callback { do_search(session.shell_active(shell)) }
+                btn("Stop") callback { session.stop_search(session.shell_active(shell)) }
+                btn("Details") callback { toggle_search_details(session.shell_active(shell)) }
             }
-            app.tab_bar = tabbar
-            // Drag a tab along the strip to move it. The toolkit does not
-            // move the children: it says where one would land and the app
-            // rebuilds from its state, so a drag and a command are the
-            // one path and neither can disagree with the other. The strip
-            // is read back off the app, because a local declared inside a
-            // block is not visible outside it.
-            reorderable(each_parent(app.tab_strip)) callback |from: int, to: int| {
-                session.tab_move(app, from, to)
+            ui.set_hidden(sbar, 1)
+            app.shared.sbar = sbar
+            sadv = hstack(6) {
+                height(34)
+                bg_color(0.90, 0.93, 0.98, 1.0)
+                kb = btn("Kind: everything") callback { cycle_search_kind(session.shell_active(shell)) }
+                app.shared.s_kind_btn = kb
+                rb = btn("Content: text") callback { cycle_search_regex(session.shell_active(shell)) }
+                app.shared.s_regex_btn = rb
+                text("size") { font_size(11) }
+                textfield_bound("min", app.shared.s_min)
+                textfield_bound("max", app.shared.s_max)
+                text("newer (days)") { font_size(11) }
+                textfield_bound("", app.shared.s_newer)
+                text("older (days)") { font_size(11) }
+                textfield_bound("", app.shared.s_older)
             }
-
-            // The toolbar: where you have been, where you are, and the
-            // filter you are typing into. A bar of its own height, not a
-            // share of the window — `height(40)` and `weight(1)` in the
-            // same block fight, and weight wins.
-            hstack(6) {
-                height(40)
-                bg_color(0.95, 0.96, 0.97, 1.0)
-                btn("‹") callback { session.go_back(app) }
-                btn("›") callback { session.go_forward(app) }
-                btn("↑") callback { session.go_up(app) }
-                app.crumb = hstack(3) { }
-                spacer()
-                btn("Search") callback { open_search_bar(app) }
-                textfield("Filter…") callback |val: string| {
-                    session.set_filter(app, val)
+            ui.set_hidden(sadv, 1)
+            app.shared.sadv = sadv
+            nbar = hstack(6) {
+                height(34)
+                bg_color(0.93, 0.94, 0.99, 1.0)
+                nlbl = text("Name")
+                app.shared.name_label = nlbl
+                nfield = textfield_bound("Name", name_state) {
+                    onsubmit() callback |t: string| {
+                        commit_name(session.shell_active(shell), t)
+                    }
+                    // Escape puts it back, as it does for a file's name.
+                    onkey() callback |k: string| {
+                        if string.equals(k, "Escape") == 0 { return }
+                        ui.set_hidden(app.shared.name_bar, 1)
+                        app.shared.name_action = 0
+                        app.shared.name_row = -1
+                    }
+                }
+                app.shared.name_field = nfield
+                btn("Cancel") callback {
+                    ui.set_hidden(app.shared.name_bar, 1)
+                    app.shared.name_action = 0
+                    app.shared.name_row = -1
                 }
             }
+            ui.set_hidden(nbar, 1)
+            app.shared.name_bar = nbar
 
-            // Sidebar | files, and inside the files a second split for
-            // the preview. A split view here takes two panes well and a
-            // third badly — the third comes back at zero width however
-            // wide it asks to be — so the preview gets a split of its own
-            // rather than a pane of the first.
+            // Sidebar | panes | preview. A split view takes two panes well
+            // and a third badly, so the preview is a split of the right-hand
+            // one and the two file panes are a split of theirs — nested,
+            // never three children of one.
             body = splitview("h") {
                 weight(1)
                 min_width(150)
                 // The sidebar: places, favourites, and the volumes with
-                // how much of each is gone.
+                // how much of each is gone. It goes wherever the pane being
+                // looked at is.
                 vstack(3) {
                     width(220)
                     min_width(150)
                     bg_color(0.92, 0.93, 0.95, 1.0)
                     text("Places") { font_bold() }
-                    btn("Home") callback { session.navigate(app, expand("~")) }
-                    btn("Desktop") callback { session.navigate(app, expand("~/Desktop")) }
-                    btn("Documents") callback { session.navigate(app, expand("~/Documents")) }
-                    btn("Downloads") callback { session.navigate(app, expand("~/Downloads")) }
+                    btn("Home") callback {
+                        session.navigate(session.shell_active(shell), expand("~"))
+                    }
+                    btn("Desktop") callback {
+                        session.navigate(session.shell_active(shell), expand("~/Desktop"))
+                    }
+                    btn("Documents") callback {
+                        session.navigate(session.shell_active(shell), expand("~/Documents"))
+                    }
+                    btn("Downloads") callback {
+                        session.navigate(session.shell_active(shell), expand("~/Downloads"))
+                    }
                     divider()
                     text("This computer") { font_bold() }
-                    drives_section(app)
+                    drives_section(shell)
                     spacer()
                 }
-                inner = splitview("h") {
+                content = splitview("h") {
                     weight(1)
-                    // The files pane: the rename row above the grid, and
-                    // the grid filling what is left. Both live inside the
-                    // pane — a split view takes its children as panes, so
-                    // a bar left outside would become a third pane of the
-                    // wrong width and hide the preview beside it.
-                    pane = vstack(0) {
-                        // The results banner: what the search was, how it
-                        // is going, and the way back to the folder. Shown
-                        // only while results are on the screen.
-                        resbar = hstack(6) {
-                            height(30)
-                            bg_color(0.93, 0.97, 0.90, 1.0)
-                            rl = text("Search results")
-                            app.res_label = rl
-                            spacer()
-                            // The search that is up, saved under a name:
-                            // the state file existed, and this was the one
-                            // thing missing from it (GAPS.md).
-                            btn("Save search") callback { begin_search_name(app) }
-                            btn("Close results") callback {
-                                session.close_results(app)
-                                ui.set_hidden(app.res_bar, 1)
-                            }
-                        }
-                        ui.set_hidden(resbar, 1)
-                        app.res_bar = resbar
-                        // The search bar: name pattern, content, and where
-                        // to search from. Find runs it; Stop ends a search
-                        // in flight; Details opens the criteria below.
-                        sbar = hstack(6) {
-                            height(34)
-                            bg_color(0.90, 0.93, 0.98, 1.0)
-                            text("Search")
-                            nf = textfield_bound("name", app.shared.s_name) {
-                                onsubmit() callback |t: string| {
-                                    do_search(app)
-                                }
-                            }
-                            app.shared.s_name_field = nf
-                            textfield_bound("contains", app.shared.s_content)
-                            textfield_bound("in folder", app.shared.s_root)
-                            btn("Find") callback { do_search(app) }
-                            btn("Stop") callback { session.stop_search(app) }
-                            btn("Details") callback { toggle_search_details(app) }
-                        }
-                        ui.set_hidden(sbar, 1)
-                        app.shared.sbar = sbar
-                        // The criteria a search can be narrowed by: which
-                        // kinds, which sizes, which dates, and whether the
-                        // content is text or a regex.
-                        sadv = hstack(6) {
-                            height(34)
-                            bg_color(0.90, 0.93, 0.98, 1.0)
-                            kb = btn("Kind: everything") callback { cycle_search_kind(app) }
-                            app.shared.s_kind_btn = kb
-                            rb = btn("Content: text") callback { cycle_search_regex(app) }
-                            app.shared.s_regex_btn = rb
-                            text("size") { font_size(11) }
-                            textfield_bound("min", app.shared.s_min)
-                            textfield_bound("max", app.shared.s_max)
-                            text("newer (days)") { font_size(11) }
-                            textfield_bound("", app.shared.s_newer)
-                            text("older (days)") { font_size(11) }
-                            textfield_bound("", app.shared.s_older)
-                        }
-                        ui.set_hidden(sadv, 1)
-                        app.shared.sadv = sadv
-                        rbar = hstack(6) {
-                            height(34)
-                            bg_color(0.98, 0.96, 0.85, 1.0)
-                            text("Rename")
-                            rfield = textfield_bound("New name", rename_state) {
-                                onsubmit() callback |t: string| {
-                                    session.rename_at(app, app.rename_row, t)
-                                    ui.set_hidden(app.rename_bar, 1)
-                                    app.rename_row = -1
-                                }
-                                // F2 again moves the highlight: the name,
-                                // then the extension, then the whole name.
-                                onkey() callback |k: string| {
-                                    if string.equals(k, "F2") == 0 { return }
-                                    app.rename_stage = (app.rename_stage + 1) % 3
-                                    select_rename_part(app, app.rename_field)
-                                }
-                            }
-                            app.rename_field = rfield
-                            btn("Cancel") callback {
-                                ui.set_hidden(app.rename_bar, 1)
-                                app.rename_row = -1
-                            }
-                        }
-                        ui.set_hidden(rbar, 1)
-                        app.rename_bar = rbar
-                        // The row a name is typed into: renaming a tab,
-                        // or naming a set of them. One row for both,
-                        // because they are the same question — and a text
-                        // field is a name a person can see and change,
-                        // where a dialog would be one they cannot.
-                        nbar = hstack(6) {
-                            height(34)
-                            bg_color(0.93, 0.94, 0.99, 1.0)
-                            nlbl = text("Name")
-                            app.shared.name_label = nlbl
-                            nfield = textfield_bound("Name", name_state) {
-                                onsubmit() callback |t: string| {
-                                    commit_name(app, t)
-                                }
-                                // Escape puts it back, as it does for a
-                                // file's name.
-                                onkey() callback |k: string| {
-                                    if string.equals(k, "Escape") == 0 { return }
-                                    ui.set_hidden(app.shared.name_bar, 1)
-                                    app.shared.name_action = 0
-                                    app.shared.name_row = -1
-                                }
-                            }
-                            app.shared.name_field = nfield
-                            btn("Cancel") callback {
-                                ui.set_hidden(app.shared.name_bar, 1)
-                                app.shared.name_action = 0
-                                app.shared.name_row = -1
-                            }
-                        }
-                        ui.set_hidden(nbar, 1)
-                        app.shared.name_bar = nbar
-                        g = views.details_grid(app)
-                        app.grid = g
+                    // The panes: one, or two on the toggle. Each is a whole
+                    // app's worth of strip, toolbar, banner and grid, built
+                    // by the same function — the probe said a container built
+                    // in a plain function called from a builder block does
+                    // attach, so the window is not written twice.
+                    panes = splitview("h") {
+                        weight(1)
+                        _l = build_pane(app, shell)
+                        _r = build_pane(app2, shell)
+                        shell.right_box = _r
+                        // Built hidden: a hidden child of a split view takes
+                        // no space, so one pane and two are the same window
+                        // with one thing shown or not.
+                        ui.set_hidden(_r, 1)
                     }
-                    app.pane = pane
-                    on_layout(pane) callback |w: int, h: int| {
-                        ui.datagrid_fit_height(app.grid, h)
-                    }
-                    // The preview, out of the way until a key asks for it.
-                    // Built here rather than in a function of its own: a
-                    // widget made inside a plain function called from a
-                    // builder block comes back unattached, and a pane the
-                    // split view never saw is a pane at zero width.
+                    // The preview, one for both panes: it draws what the
+                    // pane being looked at has picked.
                     pv = vstack(4) {
                         width(320)
                         min_width(200)
                         bg_color(0.97, 0.97, 0.98, 1.0)
                     }
                     app.preview = pv
+                    app2.preview = pv
                     views.refresh_preview(app)
                     ui.set_hidden(pv, 1)
                 }
@@ -613,31 +524,22 @@ run_explorer(c: *Config) {
         }
         content_inset(root)
 
-        // The hooks first: everything below that changes what is on the
-        // screen goes through them, and a tab brought back from the state
-        // file is no exception.
-        // The breadcrumb follows the folder, wherever the folder comes
-        // from: a click, a key, a double click, a drag.
-        app.after_navigate = |x: ptr| {
-            a = x as *session.App
-            rebuild_crumb(a)
-        }
-        // A clash asks once, for the whole batch: Replace, Skip, Keep
-        // both. Nothing is written until an answer comes.
-        app.shared.on_clash = |x: ptr| {
-            a = x as *session.App
-            clash_sheet(a)
-        }
-        // The strip follows the collection, wherever the collection came
-        // from: a click, a key, a menu, a drag, or a tab brought back.
-        app.on_tabs = |x: ptr| {
-            a = x as *session.App
-            rebuild_tabs(a)
-        }
+        // The hooks. The breadcrumb and the strip belong to a pane, so each
+        // app carries its own; the clash sheet is one, for whichever pane
+        // met the clash; and clicking in a pane makes it the one the
+        // commands act on.
+        app.after_navigate = |x: ptr| { rebuild_crumb(x as *session.App) }
+        app2.after_navigate = |x: ptr| { rebuild_crumb(x as *session.App) }
+        app.on_tabs = |x: ptr| { rebuild_tabs(x as *session.App) }
+        app2.on_tabs = |x: ptr| { rebuild_tabs(x as *session.App) }
+        app.shared.on_clash = |x: ptr| { clash_sheet(x as *session.App) }
+        app.on_pane_click = |x: ptr| { session.shell_set_active(shell, 0) }
+        app2.on_pane_click = |x: ptr| { session.shell_set_active(shell, 1) }
 
-        // The sets the config declared, then the tabs that were open when
-        // the app was last closed — both before the menus are built, so a
-        // menu that offers a set is offering one that exists.
+        // The sets and the saved searches the config declared, then the
+        // tabs that were open when the app was last closed — both before
+        // the menus are built, so a menu that offers one is offering one
+        // that exists.
         define_configured_sets(c, app)
         define_configured_searches(c, app)
         env_start = os_getenv("EXPLORER_START")
@@ -647,9 +549,14 @@ run_explorer(c: *Config) {
             // The first folder, once the grid exists to receive it.
             session.navigate(app, start)
         }
+        // Both panes' strips and crumbs, whether or not the second is
+        // shown: it is built hidden and nothing else would ever draw it.
         rebuild_tabs(app)
+        rebuild_crumb(app)
+        rebuild_tabs(app2)
+        rebuild_crumb(app2)
 
-        build_menu_bar(c, app)
+        build_menu_bar(c, shell)
         build_keymap(c)
 
         port = os_getenv("AETHER_UI_TEST_PORT")
@@ -657,6 +564,142 @@ run_explorer(c: *Config) {
 
         session.set_status(app, session.status_text(app))
     }
+}
+
+// Show or hide the second pane, and give whichever pane is now on the
+// screen its strip, its breadcrumb and its listing. The right pane's
+// widgets were built hidden and exist already; showing them is a
+// `set_hidden` and a repaint, not a build.
+show_panes(shell: *session.Shell) {
+    if shell.right_box == ui.NO_WIDGET { return }
+    // Shown when there are two, hidden when there is one.
+    hidden = 1
+    if shell.n == 2 { hidden = 0 }
+    ui.set_hidden(shell.right_box, hidden)
+    // Both panes, not only the one being looked at: the one that was
+    // hidden has never had its strip or its breadcrumb drawn, and showing
+    // it with an empty strip is showing a pane with no tabs in it.
+    rebuild_tabs(session.shell_pane(shell, 0))
+    rebuild_crumb(session.shell_pane(shell, 0))
+    rebuild_tabs(session.shell_pane(shell, 1))
+    rebuild_crumb(session.shell_pane(shell, 1))
+    a = session.shell_active(shell)
+    session.refresh(a)
+    session.set_status(a, session.status_text(a))
+}
+
+// ── One pane ─────────────────────────────────────────────────────────
+//
+// A whole app's worth of chrome and grid: the tab strip, the toolbar with
+// the breadcrumb, the results banner, the rename row, and the grid filling
+// what is left. Built here rather than written twice in the window block,
+// because a container built in a plain function called from a builder block
+// does attach — probed, on the pinned toolkit, before relying on it.
+//
+// `shell` is for the one thing in a pane that is not the pane's: the
+// Search button opens the one search bar, which acts on the pane being
+// looked at.
+
+build_pane(app: *session.App, shell: *session.Shell) -> Widget {
+    // This pane's rename row has its own state: two panes can each be
+    // renaming something, and neither should type into the other's field.
+    rs = ui.ui_state_s("")
+    app.rename_state = rs
+    p = vstack(0) {
+        // The tab strip: one row per tab — its name, and a close beside it
+        // when it can be closed — re-rendered from the collection whenever
+        // the collection changes. A row is a box of its own, so a drag
+        // moves a whole tab and not half of one.
+        tabbar = hstack(4) {
+            height(32)
+            bg_color(0.88, 0.90, 0.94, 1.0)
+            strip = each("h", 2) callback |item: ptr, i: int, parent: Widget| {
+                render_tab(app, item, i, parent)
+            }
+            app.tab_strip = strip
+            nb = btn("＋") callback { new_tab_here(app) }
+            tooltip(nb as int, "New tab")
+            spacer()
+        }
+        app.tab_bar = tabbar
+        // Drag a tab along the strip to move it. The toolkit does not move
+        // the children: it says where one would land and the app rebuilds
+        // from its state, so a drag and a command are the one path.
+        reorderable(each_parent(app.tab_strip)) callback |from: int, to: int| {
+            session.tab_move(app, from, to)
+        }
+
+        // The toolbar: where you have been, where you are, and the filter
+        // you are typing into. A bar of its own height, not a share of the
+        // window — `height(40)` and `weight(1)` in the same block fight,
+        // and weight wins.
+        hstack(6) {
+            height(40)
+            bg_color(0.95, 0.96, 0.97, 1.0)
+            btn("‹") callback { session.go_back(app) }
+            btn("›") callback { session.go_forward(app) }
+            btn("↑") callback { session.go_up(app) }
+            app.crumb = hstack(3) { }
+            spacer()
+            btn("Search") callback { open_search_bar(session.shell_active(shell)) }
+            textfield("Filter…") callback |val: string| {
+                session.set_filter(app, val)
+            }
+        }
+
+        // The results banner: what the search was, how it is going, and
+        // the way back to the folder. Shown only while results are up.
+        resbar = hstack(6) {
+            height(30)
+            bg_color(0.93, 0.97, 0.90, 1.0)
+            rl = text("Search results")
+            app.res_label = rl
+            spacer()
+            btn("Save search") callback { begin_search_name(session.shell_active(shell)) }
+            btn("Close results") callback {
+                session.close_results(app)
+                ui.set_hidden(app.res_bar, 1)
+            }
+        }
+        ui.set_hidden(resbar, 1)
+        app.res_bar = resbar
+
+        // The rename row: F2 opens it with the name under the cursor in it.
+        rbar = hstack(6) {
+            height(34)
+            bg_color(0.98, 0.96, 0.85, 1.0)
+            text("Rename")
+            rfield = textfield_bound("New name", rs) {
+                onsubmit() callback |t: string| {
+                    session.rename_at(app, app.rename_row, t)
+                    ui.set_hidden(app.rename_bar, 1)
+                    app.rename_row = -1
+                }
+                // F2 again moves the highlight: the name, then the
+                // extension, then the whole name.
+                onkey() callback |k: string| {
+                    if string.equals(k, "F2") == 0 { return }
+                    app.rename_stage = (app.rename_stage + 1) % 3
+                    select_rename_part(app, app.rename_field)
+                }
+            }
+            app.rename_field = rfield
+            btn("Cancel") callback {
+                ui.set_hidden(app.rename_bar, 1)
+                app.rename_row = -1
+            }
+        }
+        ui.set_hidden(rbar, 1)
+        app.rename_bar = rbar
+
+        g = views.details_grid(app)
+        app.grid = g
+    }
+    app.pane = p
+    on_layout(p) callback |w: int, h: int| {
+        ui.datagrid_fit_height(app.grid, h)
+    }
+    return p
 }
 
 // ── The tab strip ────────────────────────────────────────────────────
@@ -797,7 +840,7 @@ define_configured_sets(c: *Config, app: *session.App) {
 // The volumes, each with how much of it is gone. Read from the mount
 // table once: a drive coming and going while the app is open is a gap
 // (GAPS.md), not something to poll for.
-drives_section(app: *session.App) {
+drives_section(s: *session.Shell) {
     n, _merr = fs.mounts()
     if n <= 0 { return }
     for (i = 0; i < n; i++) {
@@ -821,7 +864,7 @@ drives_section(app: *session.App) {
         if string.length(serr) != 0 { continue }
         long used = 0
         if tot > 0 { used = (tot - fr) * 100 / tot }
-        btn(pt) callback { session.navigate(app, pt) }
+        btn(pt) callback { session.navigate(session.shell_active(s), pt) }
         text("   ${model.format_size(fr, 1024)} free · ${used}% used") { font_size(11) }
     }
 }
@@ -1104,12 +1147,12 @@ define_configured_searches(c: *Config, app: *session.App) {
 
 // ── Menus ────────────────────────────────────────────────────────────
 
-build_menu_bar(c: *Config, app: *session.App) {
+build_menu_bar(c: *Config, shell: *session.Shell) {
     bar = ui.menu_bar()
 
     // Tab, first: it is what every other menu acts on.
     tabm = ui.menu("Tab")
-    app.shared.tab_menu = tabm
+    shell.shared.tab_menu = tabm
     add_item(tabm, c, "tab.new")
     add_item(tabm, c, "tab.close")
     add_item(tabm, c, "tab.reopen")
@@ -1130,12 +1173,12 @@ build_menu_bar(c: *Config, app: *session.App) {
     // `i` by value, one binding per iteration, so every item switches to
     // the set it was made for. Read off the live collection rather than
     // the config, so the indices are the ones the session counts by.
-    nsets = session.tab_sets_count(app)
+    nsets = session.tab_sets_count(shell.left)
     if nsets > 0 { ui.menu_separator(tabm) }
     for (i = 0; i < nsets; i++) {
         at = i
-        label = session.tab_sets_name(app, i)
-        h = ui.command("Set: ${label}", "", || { session.tab_sets_use(app, at) })
+        label = session.tab_sets_name(shell.left, i)
+        h = ui.command("Set: ${label}", "", || { session.tab_sets_use(shell.left, at) })
         ui.menu_item_command(tabm, h)
     }
     ui.menu_bar_add(bar, tabm)
@@ -1151,6 +1194,8 @@ build_menu_bar(c: *Config, app: *session.App) {
     viewm = ui.menu("View")
     add_item(viewm, c, "view.toggle_hidden")
     add_item(viewm, c, "view.toggle_preview")
+    add_item(viewm, c, "view.toggle_panes")
+    add_item(viewm, c, "view.swap_panes")
     ui.menu_separator(viewm)
     add_item(viewm, c, "view.group_none")
     add_item(viewm, c, "view.group_kind")
@@ -1159,8 +1204,19 @@ build_menu_bar(c: *Config, app: *session.App) {
     add_item(viewm, c, "view.group_ext")
     ui.menu_bar_add(bar, viewm)
 
+    panem = ui.menu("Pane")
+    add_item(panem, c, "pane.copy_over")
+    add_item(panem, c, "pane.move_over")
+    ui.menu_separator(panem)
+    add_item(panem, c, "view.swap_panes")
+    add_item(panem, c, "pane.target_same")
+    add_item(panem, c, "pane.send_across")
+    ui.menu_separator(panem)
+    add_item(panem, c, "view.toggle_panes")
+    ui.menu_bar_add(bar, panem)
+
     searchm = ui.menu("Search")
-    app.shared.search_menu = searchm
+    shell.shared.search_menu = searchm
     add_item(searchm, c, "search.open")
     add_item(searchm, c, "search.stop")
     add_item(searchm, c, "search.close")
@@ -1169,12 +1225,15 @@ build_menu_bar(c: *Config, app: *session.App) {
     // record is read at run time, not at build time, so an item added
     // after the menu was built runs the search it was made for even if
     // the list has grown since.
-    nsearches = session.saved_search_count(app)
+    nsearches = session.saved_search_count(shell.left)
     if nsearches > 0 { ui.menu_separator(searchm) }
     for (i = 0; i < nsearches; i++) {
         at = i
-        label = session.saved_search_label(session.saved_search_at(app, i))
-        h = ui.command(label, "", || { run_saved(app, session.saved_search_at(app, at)) })
+        label = session.saved_search_label(session.saved_search_at(shell.left, i))
+        h = ui.command(label, "", || {
+            run_saved(session.shell_active(shell),
+                session.saved_search_at(shell.left, at))
+        })
         ui.menu_item_command(searchm, h)
     }
     ui.menu_bar_add(bar, searchm)
@@ -1229,58 +1288,58 @@ add_item(menu_handle: int, c: *Config, id: string) {
 // refers to. A user's `action(…)` adds to this list; `hide_action`,
 // `rename_action` and `group_actions` change it without rewriting it.
 
-declare_commands(c: *Config, app: *session.App) {
+declare_commands(c: *Config, shell: *session.Shell) {
     // Go
     register(c, "nav.back", "Back", "Cmd+[", "Go",
-        ui.command("Back", "Cmd+[", || { session.go_back(app) }))
+        ui.command("Back", "Cmd+[", || { session.go_back(session.shell_active(shell)) }))
     register(c, "nav.forward", "Forward", "Cmd+]", "Go",
-        ui.command("Forward", "Cmd+]", || { session.go_forward(app) }))
+        ui.command("Forward", "Cmd+]", || { session.go_forward(session.shell_active(shell)) }))
     register(c, "nav.up", "Up one folder", "Cmd+↑", "Go",
-        ui.command("Up one folder", "Cmd+↑", || { session.go_up(app) }))
+        ui.command("Up one folder", "Cmd+↑", || { session.go_up(session.shell_active(shell)) }))
     register(c, "nav.reload", "Reload", "Cmd+R", "Go",
-        ui.command("Reload", "Cmd+R", || { session.navigate(app, app.path) }))
+        ui.command("Reload", "Cmd+R", || { session.navigate(session.shell_active(shell), session.shell_active(shell).path) }))
 
     // Tab. Every one of them is a command with an id, so a user's config
     // can hide, rename or re-key it without rewriting it.
     register(c, "tab.new", "New Tab", "Cmd+T", "Tab",
-        ui.command("New Tab", "Cmd+T", || { new_tab_here(app) }))
+        ui.command("New Tab", "Cmd+T", || { new_tab_here(session.shell_active(shell)) }))
     register(c, "tab.close", "Close Tab", "Cmd+W", "Tab",
-        ui.command("Close Tab", "Cmd+W", || { session.tab_close_active(app) }))
+        ui.command("Close Tab", "Cmd+W", || { session.tab_close_active(session.shell_active(shell)) }))
     register(c, "tab.reopen", "Reopen Closed Tab", "Cmd+Shift+T", "Tab",
-        ui.command("Reopen Closed Tab", "Cmd+Shift+T", || { session.tab_reopen(app) }))
+        ui.command("Reopen Closed Tab", "Cmd+Shift+T", || { session.tab_reopen(session.shell_active(shell)) }))
     register(c, "tab.next", "Next Tab", "Ctrl+Tab", "Tab",
-        ui.command("Next Tab", "Ctrl+Tab", || { session.tab_next(app) }))
+        ui.command("Next Tab", "Ctrl+Tab", || { session.tab_next(session.shell_active(shell)) }))
     register(c, "tab.prev", "Previous Tab", "Ctrl+Shift+Tab", "Tab",
-        ui.command("Previous Tab", "Ctrl+Shift+Tab", || { session.tab_prev(app) }))
+        ui.command("Previous Tab", "Ctrl+Shift+Tab", || { session.tab_prev(session.shell_active(shell)) }))
     register(c, "tab.duplicate", "Duplicate Tab", "", "Tab",
         ui.command("Duplicate Tab", "", || {
-            session.tab_duplicate(app, session.tab_active(app))
+            session.tab_duplicate(session.shell_active(shell), session.tab_active(session.shell_active(shell)))
         }))
     register(c, "tab.rename", "Rename Tab…", "", "Tab",
         ui.command("Rename Tab…", "", || {
-            begin_tab_rename(app, session.tab_active(app))
+            begin_tab_rename(session.shell_active(shell), session.tab_active(session.shell_active(shell)))
         }))
     register(c, "tab.pin", "Pin Tab", "", "Tab",
         ui.command("Pin Tab", "", || {
-            i = session.tab_active(app)
-            session.tab_pin(app, i, 1 - session.tab_is_pinned_at(app, i))
+            i = session.tab_active(session.shell_active(shell))
+            session.tab_pin(session.shell_active(shell), i, 1 - session.tab_is_pinned_at(session.shell_active(shell), i))
         }))
     register(c, "tab.lock", "Lock Tab", "", "Tab",
         ui.command("Lock Tab", "", || {
-            i = session.tab_active(app)
-            session.tab_lock(app, i, 1 - session.tab_is_locked_at(app, i))
+            i = session.tab_active(session.shell_active(shell))
+            session.tab_lock(session.shell_active(shell), i, 1 - session.tab_is_locked_at(session.shell_active(shell), i))
         }))
     register(c, "tab.freeze", "Freeze Tab", "", "Tab",
         ui.command("Freeze Tab", "", || {
-            i = session.tab_active(app)
-            session.tab_freeze(app, i, 1 - session.tab_is_frozen_at(app, i))
+            i = session.tab_active(session.shell_active(shell))
+            session.tab_freeze(session.shell_active(shell), i, 1 - session.tab_is_frozen_at(session.shell_active(shell), i))
         }))
     register(c, "tab.close_others", "Close Other Tabs", "", "Tab",
         ui.command("Close Other Tabs", "", || {
-            session.tab_close_others(app, session.tab_active(app))
+            session.tab_close_others(session.shell_active(shell), session.tab_active(session.shell_active(shell)))
         }))
     register(c, "tab.sets.save", "Save These Tabs as a Set…", "", "Tab",
-        ui.command("Save These Tabs as a Set…", "", || { begin_set_name(app) }))
+        ui.command("Save These Tabs as a Set…", "", || { begin_set_name(session.shell_active(shell)) }))
     // Cmd+1 … Cmd+9 go to that tab, as in a browser. The closure takes
     // the loop's `at` by value, one binding per iteration, so each one
     // goes to the tab it was made for.
@@ -1288,68 +1347,97 @@ declare_commands(c: *Config, app: *session.App) {
         at = n
         register(c, "tab.goto${at}", "Tab ${at}", "Cmd+${at}", "Tab",
             ui.command("Tab ${at}", "Cmd+${at}", || {
-                if at <= session.tab_count(app) { session.tab_goto(app, at - 1) }
+                if at <= session.tab_count(session.shell_active(shell)) { session.tab_goto(session.shell_active(shell), at - 1) }
             }))
     }
 
+    // Two panes. The split is on a key because it is a mode, not a
+    // folder: the same pane stays, and the window divides around it.
+    register(c, "view.toggle_panes", "Split Panes", "Cmd+backslash", "View",
+        ui.command("Split Panes", "Cmd+backslash", || {
+            _n = session.shell_toggle(shell)
+            show_panes(shell)
+        }))
+    register(c, "view.swap_panes", "Swap Panes", "", "View",
+        ui.command("Swap Panes", "", || { session.shell_swap(shell) }))
+
+    // The other pane, as a target. Only in two-pane mode; with one pane
+    // they say so rather than doing nothing.
+    register(c, "pane.copy_over", "Copy to Other Pane", "F5", "Pane",
+        ui.command("Copy to Other Pane", "F5", || {
+            session.shell_transfer(shell, fsops.OP_COPY)
+        }))
+    register(c, "pane.move_over", "Move to Other Pane", "F6", "Pane",
+        ui.command("Move to Other Pane", "F6", || {
+            session.shell_transfer(shell, fsops.OP_MOVE)
+        }))
+    register(c, "pane.target_same", "Make Other Pane Equal", "", "Pane",
+        ui.command("Make Other Pane Equal", "", || {
+            session.shell_target_same(shell)
+        }))
+    register(c, "pane.send_across", "Send Cursor's Folder Across", "", "Pane",
+        ui.command("Send Cursor's Folder Across", "", || {
+            session.shell_send_across(shell)
+        }))
+
     // View
     register(c, "view.toggle_hidden", "Show hidden files", "Cmd+Shift+.", "View",
-        ui.command("Show hidden files", "Cmd+Shift+.", || { session.toggle_hidden(app) }))
+        ui.command("Show hidden files", "Cmd+Shift+.", || { session.toggle_hidden(session.shell_active(shell)) }))
     register(c, "view.group_none", "No grouping", "Cmd+Shift+G", "View",
-        ui.command("No grouping", "Cmd+Shift+G", || { session.set_group(app, model.GROUP_NONE) }))
+        ui.command("No grouping", "Cmd+Shift+G", || { session.set_group(session.shell_active(shell), model.GROUP_NONE) }))
     register(c, "view.group_kind", "Group by kind", "", "View",
-        ui.command("Group by kind", "", || { session.set_group(app, model.GROUP_KIND) }))
+        ui.command("Group by kind", "", || { session.set_group(session.shell_active(shell), model.GROUP_KIND) }))
     register(c, "view.group_date", "Group by date", "", "View",
-        ui.command("Group by date", "", || { session.set_group(app, model.GROUP_DATE) }))
+        ui.command("Group by date", "", || { session.set_group(session.shell_active(shell), model.GROUP_DATE) }))
     register(c, "view.group_size", "Group by size", "", "View",
-        ui.command("Group by size", "", || { session.set_group(app, model.GROUP_SIZE) }))
+        ui.command("Group by size", "", || { session.set_group(session.shell_active(shell), model.GROUP_SIZE) }))
     register(c, "view.group_ext", "Group by extension", "", "View",
-        ui.command("Group by extension", "", || { session.set_group(app, model.GROUP_EXT) }))
+        ui.command("Group by extension", "", || { session.set_group(session.shell_active(shell), model.GROUP_EXT) }))
 
     // The clipboard and the changes to the disk. Every one of them plans
     // the whole batch and looks at every destination before writing.
     register(c, "edit.copy", "Copy", "Cmd+C", "Edit",
-        ui.command("Copy", "Cmd+C", || { session.copy_selected(app) }))
+        ui.command("Copy", "Cmd+C", || { session.copy_selected(session.shell_active(shell)) }))
     register(c, "edit.cut", "Cut", "Cmd+X", "Edit",
-        ui.command("Cut", "Cmd+X", || { session.cut_selected(app) }))
+        ui.command("Cut", "Cmd+X", || { session.cut_selected(session.shell_active(shell)) }))
     register(c, "edit.paste", "Paste", "Cmd+V", "Edit",
-        ui.command("Paste", "Cmd+V", || { session.paste(app) }))
+        ui.command("Paste", "Cmd+V", || { session.paste(session.shell_active(shell)) }))
     register(c, "edit.duplicate", "Duplicate", "Cmd+D", "Edit",
-        ui.command("Duplicate", "Cmd+D", || { session.duplicate_selected(app) }))
+        ui.command("Duplicate", "Cmd+D", || { session.duplicate_selected(session.shell_active(shell)) }))
     register(c, "file.new_folder", "New Folder", "Cmd+Shift+N", "File",
-        ui.command("New Folder", "Cmd+Shift+N", || { session.new_folder(app) }))
+        ui.command("New Folder", "Cmd+Shift+N", || { session.new_folder(session.shell_active(shell)) }))
     register(c, "file.trash", "Move to Trash", "Cmd+Backspace", "File",
-        ui.command("Move to Trash", "Cmd+Backspace", || { session.trash_selected(app) }))
+        ui.command("Move to Trash", "Cmd+Backspace", || { session.trash_selected(session.shell_active(shell)) }))
     register(c, "file.delete", "Delete permanently", "Cmd+Option+Backspace", "File",
         ui.command("Delete permanently", "Cmd+Option+Backspace", || {
-            session.delete_selected(app)
+            session.delete_selected(session.shell_active(shell))
         }))
     register(c, "view.toggle_preview", "Preview", "Cmd+Shift+P", "View",
-        ui.command("Preview", "Cmd+Shift+P", || { views.toggle_preview(app) }))
+        ui.command("Preview", "Cmd+Shift+P", || { views.toggle_preview(session.shell_active(shell)) }))
     register(c, "edit.rename", "Rename", "F2", "Edit",
-        ui.command("Rename", "F2", || { begin_rename(app) }))
+        ui.command("Rename", "F2", || { begin_rename(session.shell_active(shell)) }))
 
     // Search
     register(c, "search.open", "Find…", "Cmd+F", "Search",
-        ui.command("Find…", "Cmd+F", || { open_search_bar(app) }))
+        ui.command("Find…", "Cmd+F", || { open_search_bar(session.shell_active(shell)) }))
     register(c, "search.stop", "Stop search", "", "Search",
-        ui.command("Stop search", "", || { session.stop_search(app) }))
+        ui.command("Stop search", "", || { session.stop_search(session.shell_active(shell)) }))
     register(c, "search.close", "Close results", "", "Search",
         ui.command("Close results", "", || {
-            session.close_results(app)
-            if app.res_bar != ui.NO_WIDGET { ui.set_hidden(app.res_bar, 1) }
+            session.close_results(session.shell_active(shell))
+            if session.shell_active(shell).res_bar != ui.NO_WIDGET { ui.set_hidden(session.shell_active(shell).res_bar, 1) }
         }))
 
     // Edit
     register(c, "edit.select_all", "Select all", "Cmd+A", "Edit",
-        ui.command("Select all", "Cmd+A", || { session.select_all(app) }))
+        ui.command("Select all", "Cmd+A", || { session.select_all(session.shell_active(shell)) }))
     register(c, "edit.invert", "Invert selection", "Cmd+Shift+A", "Edit",
-        ui.command("Invert selection", "Cmd+Shift+A", || { session.invert_selection(app) }))
+        ui.command("Invert selection", "Cmd+Shift+A", || { session.invert_selection(session.shell_active(shell)) }))
     register(c, "edit.clear_selection", "Clear selection", "Cmd+Shift+D", "Edit",
         ui.command("Clear selection", "Cmd+D", || {
-            session.clear_selection(app)
-            session.refresh(app)
-            session.set_status(app, session.status_text(app))
+            session.clear_selection(session.shell_active(shell))
+            session.refresh(session.shell_active(shell))
+            session.set_status(session.shell_active(shell), session.status_text(session.shell_active(shell)))
         }))
 }
 

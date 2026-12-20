@@ -39,16 +39,67 @@ count_text(t: string) -> int {
     return n
 }
 
+// Is this widget's whole chain on the screen? A hidden pane keeps the
+// geometry it was laid out with, so its breadcrumb and its tabs carry the
+// folder's name too, and a spec that means the SCREEN has to say so.
+by_id_raw(v: ptr, id: int) -> ptr {
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { return w }
+    }
+    return null
+}
+
+shown_raw(v: ptr, id: int) -> int {
+    cur = id
+    guard = 0
+    while guard < 48 {
+        guard = guard + 1
+        w = by_id_raw(v, cur)
+        if w == null { return 0 }
+        vis, _ve = json.object_get(w, "visible")
+        if json.json_get_bool(vis) == 0 { return 0 }
+        if uidriver.field_int(w, "w") == 0 { return 0 }
+        par = uidriver.field_int(w, "parent")
+        if par == 0 { return 1 }
+        cur = par
+    }
+    return 1
+}
+
+// The widget with this text that is on the screen, or 0.
+shown_by_text(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        if shown_raw(v, uidriver.field_int(w, "id")) == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
 // The grid: the widget whose role is "grid".
+// The grid on the screen. With two panes there are two grids, and the
+// hidden one's box is zero-width — the driver reports a grid visible
+// whatever its pane says, so the answer is in the parent's width, not on
+// the widget. A spec that reads the hidden pane's grid reads a pane
+// nobody can see.
 grid_id() -> int {
     v = all_widgets()
     if v == null { return 0 }
     id = 0
     for (i = 0; i < json.json_array_size(v); i++) {
         w = json.json_array_get_raw(v, i)
-        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
-            id = uidriver.field_int(w, "id")
-        }
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 0 { continue }
+        par = uidriver.field_int(w, "parent")
+        if par == 0 { continue }
+        if uidriver.widget_int_field_by_id(par, "w") < 100 { continue }
+        id = uidriver.field_int(w, "id")
+        break
     }
     json.json_free(v)
     return id
@@ -278,8 +329,10 @@ navigation_specs() {
             seen = 0
             for (i = 0; i < 60; i++) {
                 // Home is the user's home folder; whatever is there, the
-                // breadcrumb must have changed away from the fixture.
-                if by_text("grove-fixture") == 0 { seen = 1; break }
+                // breadcrumb on the screen must have changed away from the
+                // fixture. The hidden pane's breadcrumb still says it, so
+                // the question is about the screen, not the window.
+                if shown_by_text("grove-fixture") == 0 { seen = 1; break }
                 sleep(100)
             }
             spec.assert_true(seen == 1, "the breadcrumb left the fixture")
