@@ -165,8 +165,74 @@ a search in flight; close the results and get your folder back; run the
 saved searches the config declares (`saved_search` in `app/main.ae`, in
 the Search menu).
 
-Results live in the browse pane under a banner rather than in a tab: tabs
-are step 7, and a results tab is where they will land.
+Results live in the pane under a banner. They are per-tab state since
+step 6 — a tab left behind keeps the results it had — but the banner is
+still the banner, not a tab of its own.
+
+## Step 6 — tabs
+
+Browser-grade tabs: open, close, reopen, duplicate, rename, pin, lock and
+freeze; drag to reorder; Cmd/Ctrl-click a folder for one behind the tab
+you are looking at; named tab sets; and the tabs come back when the app
+restarts.
+
+![the strip](shots/tabs.png)
+
+Four tabs and a pin. The one being looked at stands out, a pinned tab
+keeps the front of the strip, and every tab that can be closed has a ×
+beside it. The last tab has none, and neither has a locked or frozen one.
+
+![the name row](shots/tabname.png)
+
+The row a name is typed into, shared by "Rename Tab…" and "Save these
+tabs as a Set…". One tab on the strip, and no × on it: the last one
+cannot be closed.
+
+What the shape is, and why it is small:
+
+- **One folder is on the screen at a time, and a tab is that state put
+  away.** `app/session` already held the listing, the selection and the
+  sort keys in one struct that every view read; a tab is the same fields
+  written into `app/tabs` and written back out again. Switching tabs is a
+  put-away and a take-out, so the grid, the breadcrumb, the status line
+  and the search bar follow the active tab without any of them knowing
+  there is more than one. `app/tabs` is data and nothing else — no
+  widget, no disk, no thread — which is why `tests/unit/spec_tabs.ae`
+  drives the whole collection with no window existing.
+- **The strip is `each`, not aether-ui's `tabs()`.** That widget is built
+  at window-build time: `tab("…")` is a builder verb, and there is no add,
+  remove, rename or reorder. A file explorer's tabs change while it runs,
+  so the strip is a row of `each` re-rendered from the collection
+  whenever the collection changes, and drag-to-reorder is the toolkit's
+  `reorderable` over that row — which moves the row and lets the app
+  rebuild, so a drag and a command are one path.
+- **The two lock levels are two marks, not one.** A locked tab cannot be
+  closed; a frozen one cannot be closed and its folder cannot change.
+  Freezing does not set the other lock — `tabs_can_close` refuses a
+  frozen tab on its own account — so unfreezing gives a tab back rather
+  than leaving it locked by a mark nobody chose.
+- **The listings are owned by the tabs, and the app borrows them.** That
+  is what let `load` hand a folder back when it replaces one, and so stop
+  a navigation from dropping a listing of a hundred thousand entries on
+  the floor; the leak was there before and tabs made it worth fixing.
+- **The tabs are written to the app's own state file** (`app/appstate`),
+  under `$GROVE_STATE` or `~/.config/grove/state.json`, whenever a tab
+  changes. An explicit `EXPLORER_START` wins over restoring, so a test, a
+  screenshot and `./run.sh /some/folder` are not met with last week's
+  tabs.
+
+What you can do: Cmd+T for a new tab, Cmd+W to close the one being looked
+at, Cmd+Shift+T to bring back the one closed last, Cmd+1…9 to go to one,
+Ctrl+Tab and its shift to walk the strip, and the Tab menu for the rest —
+duplicate, rename, pin, lock, freeze, close the others, and the sets.
+Cmd-click a folder in the grid for a tab behind the one you are looking
+at; Shift+Cmd-click for one in front; drag a tab along the strip to move
+it. A folder already open in a tab goes to that tab rather than opening a
+second one.
+
+One thing a tab does not do yet: a search left behind is stopped, not
+awaited. The results found so far stay on the tab and come back with it,
+but the run does not resume behind your back.
 
 ## Tests
 
@@ -177,21 +243,36 @@ are step 7, and a results tab is where they will land.
                        spec_search: the filters on their own, and over a
                        tree — recursion, hidden, kinds, sizes, content,
                        the loop, the stop, the cap, the slices
+                       spec_tabs: the collection with no window in it —
+                       opening, closing, the two locks, the pin, dragging,
+                       naming, the sets
+                       spec_appstate: what goes into the state file comes
+                       back out, and a file that will not parse is ignored
 ./run_tests.sh ui      spec_window: the window, the listing, going somewhere
                        spec_search: the bar, a name search, a content
                        search, closing, a saved search from the menu
+                       spec_tabs: the strip as a person sees it — opening,
+                       switching, going by number, naming, the locks and
+                       the pin, dragging, and the state file
 ```
 
-Both green. The unit specs build their own folders under a temporary
-directory; the UI specs drive the real app over its HTTP test server against
-a fixture `tests/fixtures.sh` makes, and read back what a person would see
-— a cell's text, a region's height — never the app's own variables.
+Both green: 86 unit specs and 44 driver specs. The unit specs build their
+own folders under a temporary directory; the UI specs drive the real app
+over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
+read back what a person would see — a cell's text, a region's height —
+never the app's own variables.
 
 Specs were checked by breaking the thing they test: reversing the natural
 order comparator's digit-run comparison turns four of them red, and putting
 it back turns them green; ignoring the search bar's name pattern turns two
-of the search cases red. The search engine's own first red came from the
+of the search cases red; dropping the frozen half of the second lock level
+turns the freeze case red. The search engine's own first red came from the
 descent bug above, before any of it was green.
+
+Two of those reds were the app's, found by the specs rather than by
+reading: the strip went on showing the folder a tab had left when the tab
+was renamed, and the state file said which tab was active *before* the
+switch rather than after it.
 
 ## Known shortfalls
 

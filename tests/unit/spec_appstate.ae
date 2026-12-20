@@ -1,0 +1,206 @@
+// spec_appstate — the app's own state file.
+//
+// The rule these specs exist to hold: what goes in comes back out, and a
+// state file that cannot be read never stops the explorer from starting.
+//
+// Every case writes under a temporary directory and takes it away again.
+// None reads or changes the real ~/.config/grove.
+
+import std.spec
+import std.string
+import std.fs
+import std.json
+import std.os (os_getenv)
+import appstate
+
+// A saved thing to write and read back: three tabs, one pinned and one
+// frozen, two closed, and a set whose paths hold the characters a JSON
+// string has to survive.
+filled() -> *appstate.Saved {
+    s = appstate.saved_new()
+    s.ok = 1
+    s.paths = make([]string, 3)
+    s.paths[0] = "/Users/paul/Projects"
+    s.paths[1] = "/tmp/with spaces"
+    s.paths[2] = "/tmp/quote\"and\\slash"
+    s.names = make([]string, 3)
+    s.names[0] = "Projects"
+    s.names[1] = "tmp"
+    s.names[2] = "tab\tin the name"
+    s.pinned = make([]int, 3)
+    s.pinned[0] = 1
+    s.locked = make([]int, 3)
+    s.locked[1] = 1
+    s.frozen = make([]int, 3)
+    s.frozen[2] = 1
+    s.active = 1
+    s.closed = make([]string, 2)
+    s.closed[0] = "/tmp/gone"
+    s.closed[1] = "/tmp/gone too"
+    one = make([]string, 2)
+    one[0] = "/a"
+    one[1] = "/b c"
+    appstate.saved_add_set(s, "Work", one, 1)
+    return s
+}
+
+// A file under a temporary directory.
+tmpfile(tag: string) -> string {
+    dir, err = fs.make_temp_dir("", "grove-appstate")
+    if string.length(err) != 0 { return "" }
+    return "${dir}/${tag}"
+}
+
+reading() {
+    fw = spec.init()
+    path = tmpfile("state.json")
+
+    spec.describe(fw, "reading the state file") {
+        spec.it("a file that is not there is a first run, not an error") callback {
+            s = appstate.state_read(path)
+            spec.assert_eq(s.ok, 0, "nothing read")
+            spec.assert_str_eq(appstate.saved_error(s), "", "and nothing went wrong")
+            spec.assert_eq(s.paths.len, 0, "no tabs")
+            appstate.saved_free(s)
+        }
+        spec.it("a file that will not parse is reported and ignored") callback {
+            _w = fs.write(path, "{ this is not json")
+            s = appstate.state_read(path)
+            spec.assert_eq(s.ok, 0, "nothing read")
+            spec.assert_true(string.length(appstate.saved_error(s)) > 0,
+                "and it says why: ${appstate.saved_error(s)}")
+            appstate.saved_free(s)
+            _d = fs.delete(path)
+        }
+        spec.it("an empty file is a first run") callback {
+            _w = fs.write(path, "")
+            s = appstate.state_read(path)
+            spec.assert_eq(s.ok, 0, "nothing read")
+            appstate.saved_free(s)
+            _d = fs.delete(path)
+        }
+        spec.it("everything that went in comes back out") callback {
+            src = filled()
+            werr = appstate.state_write(path, src)
+            spec.assert_str_eq(werr, "", "it wrote (${werr})")
+            back = appstate.state_read(path)
+            spec.assert_eq(back.ok, 1, "it read")
+            spec.assert_eq(back.paths.len, 3, "three tabs")
+            spec.assert_str_eq(back.paths[0], "/Users/paul/Projects", "the first")
+            spec.assert_str_eq(back.paths[1], "/tmp/with spaces", "the one with a space")
+            spec.assert_str_eq(back.paths[2], "/tmp/quote\"and\\slash",
+                "the one with a quote and a backslash in it")
+            spec.assert_str_eq(back.names[2], "tab\tin the name", "a tab in a name survives")
+            spec.assert_eq(back.pinned[0], 1, "pinned")
+            spec.assert_eq(back.pinned[1], 0, "and the rest are not")
+            spec.assert_eq(back.locked[1], 1, "locked")
+            spec.assert_eq(back.frozen[2], 1, "frozen")
+            spec.assert_eq(back.active, 1, "which one was active")
+            spec.assert_eq(back.closed.len, 2, "two closed")
+            spec.assert_str_eq(back.closed[1], "/tmp/gone too", "the last one")
+            appstate.saved_free(back)
+            appstate.saved_free(src)
+        }
+        spec.it("a set's paths come back as the set that was saved") callback {
+            src = filled()
+            werr = appstate.state_write(path, src)
+            back = appstate.state_read(path)
+            spec.assert_eq(appstate.set_count(back), 1, "one set")
+            spec.assert_str_eq(appstate.set_name(back, 0), "Work", "by that name")
+            spec.assert_eq(appstate.set_path_count(back, 0), 2, "with two paths")
+            spec.assert_str_eq(appstate.set_path_at(back, 0, 0), "/a", "the first")
+            spec.assert_str_eq(appstate.set_path_at(back, 0, 1), "/b c", "the second")
+            spec.assert_eq(appstate.set_active(back, 0), 1, "and its active tab")
+            got = appstate.set_paths_of(back, 0)
+            spec.assert_eq(got.len, 2, "gathered as two")
+            spec.assert_str_eq(got[1], "/b c", "in order")
+            appstate.saved_free(back)
+            appstate.saved_free(src)
+        }
+        spec.it("two sets keep their paths apart") callback {
+            // The flat array is the whole risk here: an offset off by one
+            // would hand one set another's folder.
+            s = appstate.saved_new()
+            a = make([]string, 2)
+            a[0] = "/one"
+            a[1] = "/two"
+            b = make([]string, 3)
+            b[0] = "/three"
+            b[1] = "/four"
+            b[2] = "/five"
+            appstate.saved_add_set(s, "First", a, 0)
+            appstate.saved_add_set(s, "Second", b, 2)
+            spec.assert_eq(appstate.set_count(s), 2, "two sets")
+            spec.assert_eq(appstate.set_path_count(s, 1), 3, "the second has three")
+            spec.assert_str_eq(appstate.set_path_at(s, 1, 0), "/three", "and starts there")
+            spec.assert_str_eq(appstate.set_path_at(s, 1, 2), "/five", "and ends there")
+            spec.assert_str_eq(appstate.set_path_at(s, 0, 1), "/two", "the first is untouched")
+            spec.assert_eq(appstate.set_active(s, 1), 2, "each keeps its own active")
+            appstate.saved_free(s)
+        }
+        spec.it("a file written before a mark existed still loads") callback {
+            // The pins and the locks were not always there. A tab object
+            // without them loads unmarked rather than failing the file.
+            _w = fs.write(path, "{\"version\":1,\"tabs\":[{\"path\":\"/a\",\"name\":\"A\"}],\"active\":0,\"closed\":[],\"sets\":[]}")
+            back = appstate.state_read(path)
+            spec.assert_eq(back.ok, 1, "it read")
+            spec.assert_eq(back.paths.len, 1, "one tab")
+            spec.assert_eq(back.pinned[0], 0, "unmarked")
+            spec.assert_eq(back.locked[0], 0, "unmarked")
+            appstate.saved_free(back)
+            _d = fs.delete(path)
+        }
+        spec.it("the written file is the JSON it claims to be") callback {
+            src = filled()
+            _w = appstate.state_write(path, src)
+            text, _r = fs.read(path)
+            doc, perr = json.parse(text)
+            spec.assert_true(doc != null, "it parses (${perr})")
+            v, _e = json.object_get(doc, "version")
+            spec.assert_eq(json.json_get_int(v), 1, "versioned")
+            tabs, _t = json.object_get(doc, "tabs")
+            spec.assert_eq(json.json_array_size(tabs), 3, "three tabs in the file")
+            json.json_free(doc)
+            appstate.saved_free(src)
+            _d = fs.delete(path)
+        }
+    }
+    _x = fs.delete(path)
+    return spec.run_summary(fw)
+}
+
+where() {
+    fw = spec.init()
+
+    spec.describe(fw, "where the state file lives") {
+        spec.it("there is always a path, and GROVE_STATE decides it") callback {
+            p = appstate.state_path()
+            spec.assert_true(string.length(p) > 0, "there is always a path (${p})")
+            here = os_getenv("GROVE_STATE")
+            if string.length(here) > 0 {
+                spec.assert_str_eq(p, here, "and it is the one that was set")
+            }
+        }
+        spec.it("a directory that is not there is made on the way") callback {
+            dir, err = fs.make_temp_dir("", "grove-appstate-deep")
+            if string.length(err) != 0 { return }
+            path = "${dir}/a/b/c/state.json"
+            src = filled()
+            werr = appstate.state_write(path, src)
+            spec.assert_str_eq(werr, "", "it wrote through the new directories (${werr})")
+            back = appstate.state_read(path)
+            spec.assert_eq(back.ok, 1, "and read back")
+            appstate.saved_free(back)
+            appstate.saved_free(src)
+            fs.remove_tree(dir)
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    rc = 0
+    rc = rc + reading()
+    rc = rc + where()
+    return rc
+}

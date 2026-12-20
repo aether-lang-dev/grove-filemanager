@@ -153,6 +153,18 @@ click_cell(app: *session.App, r: int, c: int) {
     ctrl = (mods & 2) / 2
     cmd = (mods & 8) / 8
     extra = ctrl + cmd
+    // A folder clicked with a modifier goes to a tab, the way it does in
+    // a browser: behind the one being looked at, or in front of it with
+    // Shift held. A folder already open in a tab goes to that tab rather
+    // than opening a second one. A FILE keeps what a modifier has always
+    // meant in a file manager — toggling its row out of ten thousand.
+    if extra > 0 {
+        e = app.folder.entries[app.rows[r].index]
+        if e.kind == model.KIND_DIR || e.kind == model.KIND_SYMLINK {
+            session.tab_open(app, e.path, 1 - shift, 1)
+            return
+        }
+    }
     if shift == 1 && app.anchor >= 0 {
         // From the anchor to here, and nothing else changes.
         session.clear_selection(app)

@@ -58,6 +58,11 @@ main() {
         saved_search("New this week", "", "", -1, 7)
         saved_search("Large logs", "*.log", "", 1048576, 0)
 
+        // A named tab set: a label, and the folders it holds one per
+        // line. The Tab menu opens them all at once; a set saved while
+        // the app is open joins these in the app's own state file.
+        tab_set("Home", "~\n~/Desktop\n~/Documents")
+
         // An action of the user's own: run a program with the selection's
         // folder as its working directory.
         action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",

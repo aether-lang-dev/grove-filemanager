@@ -32,8 +32,19 @@ run_unit() {
 }
 
 run_ui() {
+    # Build when the binary is missing OR any source is newer than it.
+    # Only checking for its existence meant a changed app was tested as
+    # the binary that was already there — green for the wrong reason.
+    stale=0
     if [ ! -x "$ROOT/build/grove" ]; then
-        echo "── ui    build/grove is missing; building"
+        stale=1
+    else
+        while read -r src; do
+            [ "$src" -nt "$ROOT/build/grove" ] && stale=1
+        done < <(find "$ROOT/app" -name '*.ae' -type f)
+    fi
+    if [ "$stale" = 1 ]; then
+        echo "── ui    building"
         "$ROOT/build.sh" || { echo "build failed"; return 1; }
     fi
     # The fixture the UI specs drive, built fresh: no spec reads or changes
@@ -45,8 +56,14 @@ run_ui() {
         name="$(basename "$spec" .ae)"
         printf '── ui    %s\n' "$name"
         port=$((9400 + RANDOM % 200))
+        # The app's own state file, fresh for every spec: a spec must not
+        # read or change the real home folder's settings, and "the tabs
+        # come back when the app restarts" must not make one run differ
+        # from the next.
+        state="/tmp/grove-state-${name}-$$.json"
+        rm -f "$state"
         AETHER_UI_TEST_PORT=$port AETHER_UI_HEADLESS=1 \
-            EXPLORER_START="$GROVE_FIXTURE" \
+            EXPLORER_START="$GROVE_FIXTURE" GROVE_STATE="$state" \
             "$ROOT/build/grove" > "$ROOT/build/.spec_$name.log" 2>&1 &
         app=$!
         # Wait for the driver to say it is listening, and no longer.
@@ -64,7 +81,7 @@ run_ui() {
             fails=$((fails + 1))
             continue
         fi
-        if ! (cd "$ROOT/tests/ui" && AETHER_UI_TEST_PORT=$port ae run "$spec"); then
+        if ! (cd "$ROOT/tests/ui" && AETHER_UI_TEST_PORT=$port GROVE_STATE="$state" ae run "$spec"); then
             fails=$((fails + 1))
             printf '   FAILED %s\n' "$name"
         fi

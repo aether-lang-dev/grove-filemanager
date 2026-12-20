@@ -27,7 +27,16 @@ exports(
     selected_paths, copy_selected, cut_selected, paste, rename_at,
     new_folder, new_file, duplicate_selected, trash_selected, delete_selected,
     begin_batch, resolve_and_apply, reload,
-    start_search, stop_search, close_results
+    start_search, stop_search, close_results,
+    // tabs
+    active_tab, tab_put_away, tab_install, tab_take_out, tab_active,
+    tab_open, tab_close, tab_close_active, tab_close_others,
+    tab_duplicate, tab_rename, tab_pin, tab_lock, tab_freeze,
+    tab_goto, tab_next, tab_prev, tab_reopen, tab_move,
+    tab_label_at, tab_path_at, tab_name_at, tab_count,
+    tab_can_close_at, tab_is_frozen_at, tab_is_pinned_at, tab_is_locked_at,
+    tab_save, tab_restore, tab_of_search, tabs_install_list,
+    tab_sets_save, tab_sets_use, tab_sets_count, tab_sets_name, tab_sets_define
 )
 
 import std.string
@@ -40,6 +49,8 @@ import ui
 import model
 import fsops
 import search
+import tabs
+import appstate
 
 // ── The columns ──────────────────────────────────────────────────────
 //
@@ -172,6 +183,31 @@ struct App {
     s_max: int
     s_newer: int
     s_older: int
+
+    // ── The tabs ────────────────────────────────────────────────────
+    //
+    // The collection, and the widgets the strip is built from. Everything
+    // above is the state of the tab that is ACTIVE; `tabs` is what the
+    // others are, put away. The chrome reads `tab_active` and follows.
+    tabs: ptr              // a *tabs.Tabs
+    tab_strip: ptr         // the `each` handle the strip is rendered from
+    tab_bar: ui.Widget     // the row it lives in, hidden with one tab
+    tab_menu: int          // the Tab menu, so a set saved at runtime can
+                           // be offered there and not only next start
+    on_tabs: fn            // the chrome's hook: the strip changed, rebuild it
+    state_file: string     // where the tabs are written and read back
+    state_dirty: int       // 1 since the last write, so a save is not wasted
+
+    // The row a name is typed into — renaming a tab, or naming a set of
+    // them. One row for both, because they are the same question, and a
+    // text field the driver can type into is a name a person can change.
+    name_bar: ui.Widget
+    name_field: ui.Widget
+    name_label: ui.Widget  // what the row is asking for, so the question
+                           // is on the screen and not only in the menu
+    name_state: int        // a ui_state_s handle
+    name_action: int       // 1 rename the tab, 2 save a set of tabs
+    name_row: int          // the tab being renamed, -1 for none
 }
 
 app_new(path: string) -> *App {
@@ -242,11 +278,32 @@ app_new(path: string) -> *App {
     a.s_max = 0
     a.s_newer = 0
     a.s_older = 0
+    // The first tab takes the folder the app was made with, so there is
+    // one listing and one owner of it from the first moment.
+    a.tabs = tabs.tabs_new()
+    first = tabs.tabs_add(a.tabs, path, tabs.tab_default_name(path), 0)
+    tabs.tabs_set_active(a.tabs, first)
+    t0 = tabs.tabs_get(a.tabs, first)
+    if t0 != null { t0.folder = a.folder }
+    a.tab_strip = null
+    a.tab_bar = ui.NO_WIDGET
+    a.tab_menu = 0
+    a.on_tabs = null
+    a.state_file = appstate.state_path()
+    a.state_dirty = 0
+    a.name_bar = ui.NO_WIDGET
+    a.name_field = ui.NO_WIDGET
+    a.name_label = ui.NO_WIDGET
+    a.name_state = 0
+    a.name_action = 0
+    a.name_row = -1
     return a
 }
 
+// The tabs own the listings and the switches — every tab's, including the
+// active one's, which is why the app does not free `folder` itself.
 app_free(a: *App) {
-    if a.folder != null { heap.free(a.folder) }
+    if a.tabs != null { tabs.tabs_free(a.tabs) }
     heap.free(a)
 }
 
@@ -259,6 +316,9 @@ app_free(a: *App) {
 // changed.
 
 load(a: *App, path: string) {
+    // A search on screen cannot follow a navigation, whoever started it:
+    // a click, a key, a double click, back, forward, or a drag.
+    end_results(a)
     a.gen = a.gen + 1
     mygen = a.gen
     a.loading = 1
@@ -274,7 +334,22 @@ load(a: *App, path: string) {
     a.nvis = 0
     // The app owns the folder and the worker fills it, so no listing ever
     // crosses the thread boundary as a pointer the app must keep.
+    //
+    // The folder being replaced belongs to this tab and to nobody else —
+    // a pointer moves between the app and the active tab and nowhere else
+    // — so handing it back here is what stops a navigation from leaking a
+    // listing of a hundred thousand entries every time.
+    old = a.folder
     a.folder = model.folder_new(path)
+    t = active_tab(a)
+    if t != null {
+        t.folder = a.folder
+        t.path = path
+        // A tab nobody has named is named by its folder, and keeps being
+        // until someone does name it.
+        if t.renamed == 0 { t.name = tabs.tab_default_name(path) }
+    }
+    if old != null && old != a.browse_folder { heap.free(old) }
     a.opts.quick = 1
     refresh(a)
 
@@ -359,19 +434,26 @@ refresh(a: *App) {
 
 // ── History ──────────────────────────────────────────────────────────
 
+// A frozen tab is the one you always come back to: its folder does not
+// change, however it is asked to. The second lock level, and the only one
+// that is about the folder rather than the tab.
+//
+// Asked by every road that GOES somewhere — a click, a key, back,
+// forward — and by none that merely refreshes what is already on the
+// screen: a frozen tab must still show what a change to its folder did.
+frozen_here(a: *App) -> int {
+    t = active_tab(a)
+    if t == null { return 0 }
+    return t.frozen
+}
+
 navigate(a: *App, path: string) {
-    // Going somewhere ends the results view: a search still running is
-    // told to stop, and its chain — which checks the app's state on every
-    // delivery — walks away without touching the screen again.
-    if a.in_results == 1 {
-        a.in_results = 0
-        if a.search != null {
-            sx = a.search as *search.Search
-            sx.stop = 1
-            a.search = null
-        }
-        if a.res_bar != ui.NO_WIDGET { ui.set_hidden(a.res_bar, 1) }
+    if frozen_here(a) == 1 {
+        set_message(a, "This tab is frozen — its folder cannot change")
+        return
     }
+    // Going somewhere ends the results view; `load` does the ending, and
+    // does it for back and forward too, so there is one road out.
     real, _k, _e = fs.realpath(path)
     if string.length(real) > 0 { path = real }
     // Walking back through history and then forward again drops the
@@ -388,7 +470,16 @@ navigate(a: *App, path: string) {
     a.nhist = a.nhist + 1
     a.hpos = a.nhist - 1
     if a.path_state != 0 { ui.ui_set_s(a.path_state, path) }
+    // A tab nobody has named is named by its folder, so going somewhere
+    // can rename the tab — and the strip has to follow, or it goes on
+    // showing the folder that was left. Only when it does: re-rendering
+    // the strip costs a closure per tab, and most navigations do not
+    // rename it.
+    before = tab_label_at(a, tabs.tabs_active(a.tabs))
     load(a, path)
+    if tab_label_at(a, tabs.tabs_active(a.tabs)) != before {
+        if a.on_tabs != null { call(a.on_tabs, a) }
+    }
     // The chrome follows: the breadcrumb, the title, the sidebar's idea of
     // where you are. Held here so every road to a new folder — a click, a
     // key, a double click, a drag — takes the same one.
@@ -407,12 +498,20 @@ can_forward(a: *App) -> int { return a.hpos < a.nhist - 1 }
 
 go_back(a: *App) {
     if can_back(a) == 0 { return }
+    if frozen_here(a) == 1 {
+        set_message(a, "This tab is frozen — its folder cannot change")
+        return
+    }
     a.hpos = a.hpos - 1
     load(a, a.hist[a.hpos])
 }
 
 go_forward(a: *App) {
     if can_forward(a) == 0 { return }
+    if frozen_here(a) == 1 {
+        set_message(a, "This tab is frozen — its folder cannot change")
+        return
+    }
     a.hpos = a.hpos + 1
     load(a, a.hist[a.hpos])
 }
@@ -804,8 +903,13 @@ resolve_and_apply(a: *App, resolution: int) {
 // Read the folder again. The selection does not survive: the rows are not
 // the same rows after a rename or a move, and a selection that pointed at
 // the wrong file is worse than none.
+//
+// A refresh is not a going-somewhere, so a frozen tab refreshes like any
+// other — and there is no new history entry either, because the folder did
+// not change and there is nowhere new to come back from.
 reload(a: *App) {
-    navigate(a, a.path)
+    load(a, a.path)
+    if a.after_navigate != null { call(a.after_navigate, a) }
 }
 
 // ── The status line ──────────────────────────────────────────────────
@@ -871,25 +975,24 @@ count_visible(a: *App) {
 // say so, frees itself, and does nothing.
 
 start_search(a: *App, crit: *search.Criteria) {
-    // A search already running is told to stop; its chain sees the id
-    // change and walks away without touching the screen.
-    if a.search != null {
-        old = a.search as *search.Search
-        old.stop = 1
-    }
-    if a.in_results == 0 {
-        // The folder on screen is kept, so closing the results puts it
-        // back exactly as it was.
-        a.browse_folder = a.folder
-    }
+    // A search already running is told to stop and its results are let go
+    // of: this one takes their place, and its chain — which checks the
+    // app's state on every delivery — walks away without painting.
+    end_results(a)
+    // The folder on screen is kept, so closing the results puts it back
+    // exactly as it was.
+    a.browse_folder = a.folder
     a.search_id = a.search_id + 1
     a.in_results = 1
     // The search finds what the view shows: hidden files included when
     // they are.
     crit.include_hidden = a.show_hidden
     // The results take the grid's place — the same `folder` the views
-    // read, filled as the slices land.
+    // read, filled as the slices land. The tab owns it from here, so a
+    // tab that is left behind takes its results with it.
     a.folder = model.folder_new("search")
+    t = active_tab(a)
+    if t != null { t.search_folder = a.folder }
     a.opts.quick = 0
     clear_selection(a)
     a.cursel = -1
@@ -917,8 +1020,15 @@ post_slice(a: *App, s: @keep ptr) {
         return null
     }) callback |_r: ptr| {
         if a.in_results == 0 || a.search_id != myid {
-            // The results were closed, or another search took their place.
-            // The worker is done with `s`; nobody else wants it.
+            // The results were closed, the tab was left behind, or
+            // another search took their place. The worker is done with
+            // `s`; nobody else wants it — but let go of it by the tab
+            // that owns it, so no tab is left pointing at what is freed.
+            ti = tab_of_search(a, myid)
+            if ti >= 0 {
+                t = tabs.tabs_get(a.tabs, ti)
+                if t != null { t.search = null }
+            }
             search.search_free(s)
             return
         }
@@ -992,6 +1102,11 @@ finish_search(a: *App, s: ptr) {
         msg = "Search done · ${x.matches} match${plural_l(x.matches)} · ${x.files_seen} files scanned"
     }
     a.search = null
+    // The tab that ran it is done with the struct too: the worker is
+    // finished, and a pointer to it left lying about is a pointer to
+    // something freed.
+    t = active_tab(a)
+    if t != null { t.search = null }
     show_res_bar(a, msg)
     set_status(a, msg)
     search.search_free(s)
@@ -1012,9 +1127,26 @@ stop_search(a: *App) {
     set_status(a, "Stopping…")
 }
 
-// Close the results: the search in flight is stopped, and the folder that
-// was on screen goes back exactly as it was.
+// Close the results: the search in flight is stopped, the results folder
+// is let go of, and the folder that was on screen goes back exactly as it
+// was.
 close_results(a: *App) {
+    if a.in_results == 0 { return }
+    end_results(a)
+    clear_selection(a)
+    a.cursel = -1
+    a.anchor = -1
+    rebuild(a)
+    set_status(a, status_text(a))
+}
+
+// End the results view, and let the folder behind them come back. One
+// road out of results, taken by closing them, by navigating away, and by
+// a search that takes another's place — which is what makes the results
+// folder's ownership a fact rather than a convention.
+//
+// Idempotent: with results not up, it does nothing at all.
+end_results(a: *App) {
     if a.in_results == 0 { return }
     a.in_results = 0
     if a.search != null {
@@ -1022,19 +1154,582 @@ close_results(a: *App) {
         x.stop = 1
         a.search = null
     }
+    if a.res_bar != ui.NO_WIDGET { ui.set_hidden(a.res_bar, 1) }
+    // The results were the app's own folder and nobody else wants them;
+    // the folder set aside behind them is the tab's, and goes back.
+    if a.folder != null && a.browse_folder != null && a.folder != a.browse_folder {
+        heap.free(a.folder)
+    }
     if a.browse_folder != null {
         a.folder = a.browse_folder
         a.browse_folder = null
     }
-    clear_selection(a)
-    a.cursel = -1
-    a.anchor = -1
-    rebuild(a)
-    if a.res_bar != ui.NO_WIDGET { ui.set_hidden(a.res_bar, 1) }
-    set_status(a, status_text(a))
+    t = active_tab(a)
+    if t != null {
+        t.in_results = 0
+        t.search_folder = null
+        t.search = null
+    }
 }
 
 plural_l(n: long) -> string {
     if n == 1 { return "" }
     return "s"
+}
+// ── The tabs ─────────────────────────────────────────────────────────
+//
+// One folder is on the screen at a time, and everything above is that
+// folder's state. A tab is the same state put away: `tab_put_away` writes
+// the app into the tab that is on the screen, `tab_install` writes a tab
+// into the app, and `tab_take_out` is the two together. The chrome
+// follows the active one, and no view knows there is more than one.
+//
+// The listings and the switches move with the state and are owned by the
+// tab; the app borrows them. That is why `load` can hand a folder back
+// without asking anybody's permission, and why closing a tab can free
+// what it held.
+
+// The tab that is on the screen, or null.
+active_tab(a: *App) -> *tabs.Tab {
+    if a.tabs == null { return null }
+    return tabs.tabs_get(a.tabs, tabs.tabs_active(a.tabs))
+}
+
+tab_count(a: *App) -> int { return tabs.tabs_count(a.tabs) }
+
+tab_active(a: *App) -> int { return tabs.tabs_active(a.tabs) }
+
+tab_path_at(a: *App, i: int) -> string {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return "" }
+    return t.path
+}
+
+tab_name_at(a: *App, i: int) -> string {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return "" }
+    return t.name
+}
+
+// What the strip says about a tab: its name, with the pin and the lock.
+tab_label_at(a: *App, i: int) -> string {
+    return tabs.tab_label(tabs.tabs_get(a.tabs, i))
+}
+
+tab_can_close_at(a: *App, i: int) -> int { return tabs.tabs_can_close(a.tabs, i) }
+
+tab_is_pinned_at(a: *App, i: int) -> int {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return 0 }
+    return t.pinned
+}
+
+tab_is_locked_at(a: *App, i: int) -> int {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return 0 }
+    return t.locked
+}
+
+tab_is_frozen_at(a: *App, i: int) -> int {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return 0 }
+    return t.frozen
+}
+
+// ── Putting the state away and taking it out ─────────────────────────
+
+// The app's state into the tab that is on the screen.
+//
+// A search left behind is stopped, not awaited. Its chain checks the
+// app's state on every delivery and walks away, and the results found so
+// far stay on the tab — so coming back shows what had been found, and
+// not a half-finished run that would resume behind the reader's back.
+tab_put_away(a: *App) {
+    if a.tabs == null { return }
+    t = tabs.tabs_get(a.tabs, tabs.tabs_active(a.tabs))
+    if t == null { return }
+    t.path = a.path
+    t.opts = a.opts
+    t.rows = a.rows
+    t.nrows = a.nrows
+    t.nvis = a.nvis
+    t.show_hidden = a.show_hidden
+    t.now = a.now
+    t.sel = a.sel
+    t.nsel = a.nsel
+    t.cursel = a.cursel
+    t.anchor = a.anchor
+    t.hist = a.hist
+    t.nhist = a.nhist
+    t.hpos = a.hpos
+    t.search_id = a.search_id
+    t.res_query = a.res_query
+    t.gen = a.gen
+    t.loading = a.loading
+    t.load_err = a.load_err
+    t.crumb_full = a.crumb_full
+    if a.in_results == 1 {
+        // What is on the screen is the results, and the folder behind
+        // them is the tab's own.
+        t.search_folder = a.folder
+        if a.browse_folder != null { t.folder = a.browse_folder }
+        t.in_results = 1
+        if a.search != null {
+            x = a.search as *search.Search
+            x.stop = 1
+            a.search = null
+        }
+        t.search = null
+    } else {
+        t.folder = a.folder
+        t.search_folder = null
+        t.in_results = 0
+        t.search = null
+    }
+}
+
+// A tab's state into the app, and the app onto the screen.
+//
+// No put-away here: `tab_take_out` is the two, and `tab_restore` and
+// `tab_sets_use` install a tab over a collection that was just thrown
+// away, where there would be nothing to put away into.
+tab_install(a: *App, i: int) {
+    if a.tabs == null { return }
+    n = tabs.tabs_count(a.tabs)
+    if i < 0 || i >= n { return }
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return }
+    // A tab that has never been looked at has no listing yet; it gets
+    // one when it is looked at, which is what `load` below does.
+    if t.folder == null { t.folder = model.folder_new(t.path) }
+    if t.opts == null { t.opts = tabs.opts_copy(a.opts) }
+    a.path = t.path
+    a.opts = t.opts
+    a.rows = t.rows
+    a.nrows = t.nrows
+    a.nvis = t.nvis
+    a.show_hidden = t.show_hidden
+    a.now = t.now
+    a.sel = t.sel
+    a.nsel = t.nsel
+    a.cursel = t.cursel
+    a.anchor = t.anchor
+    a.hist = t.hist
+    a.nhist = t.nhist
+    a.hpos = t.hpos
+    a.search_id = t.search_id
+    a.res_query = t.res_query
+    a.gen = t.gen
+    a.loading = t.loading
+    a.load_err = t.load_err
+    a.crumb_full = t.crumb_full
+    a.search = null
+    if t.in_results == 1 && t.search_folder != null {
+        a.in_results = 1
+        a.folder = t.search_folder
+        a.browse_folder = t.folder
+    } else {
+        a.in_results = 0
+        t.in_results = 0
+        a.folder = t.folder
+        a.browse_folder = null
+    }
+    tabs.tabs_set_active(a.tabs, i)
+    if a.path_state != 0 { ui.ui_set_s(a.path_state, a.path) }
+    // The chrome follows FIRST, and whether or not the rest of this runs:
+    // a tab that was never looked at is listed by `load` below, and the
+    // strip has to show it either way.
+    if a.after_navigate != null { call(a.after_navigate, a) }
+    if a.on_tabs != null { call(a.on_tabs, a) }
+    // A tab that was never listed is listed now, and the rest of this is
+    // its work: `load` paints, sets the status and ends any results.
+    if t.folder.listed == 0 && a.in_results == 0 {
+        load(a, t.path)
+        return
+    }
+    show_banner(a)
+    rebuild(a)
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+tab_take_out(a: *App, i: int) {
+    tab_put_away(a)
+    tab_install(a, i)
+}
+
+// The banner above the grid, for whatever the active tab is showing.
+show_banner(a: *App) {
+    if a.res_bar == ui.NO_WIDGET { return }
+    if a.in_results == 1 {
+        ui.set_hidden(a.res_bar, 0)
+        if a.res_label != ui.NO_WIDGET {
+            ui.set_text(a.res_label, "Search results · ${a.res_query}")
+        }
+    } else {
+        ui.set_hidden(a.res_bar, 1)
+    }
+}
+
+// ── Opening, closing, moving ─────────────────────────────────────────
+
+// Open a folder in a tab. `background` says whether to stay where we are:
+// a Cmd-click opens one behind the tab being looked at, and it lists
+// itself the first time it is looked at.
+//
+// A folder that is already open in a tab goes to that tab rather than
+// opening a second one, unless the caller asked for a new tab whatever.
+tab_open(a: *App, path: string, background: int, reuse: int) -> int {
+    real, _k, _e = fs.realpath(path)
+    if string.length(real) > 0 { path = real }
+    if reuse == 1 {
+        at = tabs.tabs_index_of_path(a.tabs, path)
+        if at >= 0 {
+            if at != tabs.tabs_active(a.tabs) { tab_take_out(a, at) }
+            return at
+        }
+    }
+    name = tabs.tab_default_name(path)
+    i = tabs.tabs_add(a.tabs, path, name, 0)
+    if i < 0 { return -1 }
+    t = tabs.tabs_get(a.tabs, i)
+    if t != null { t.folder = model.folder_new(path) }
+    if background == 0 {
+        tab_take_out(a, i)
+    } else {
+        // Behind the one being looked at: the strip changes, the screen
+        // does not. The new tab lists itself when it is next looked at.
+        if a.on_tabs != null { call(a.on_tabs, a) }
+        set_message(a, "Opened ${name} in a new tab")
+    }
+    // Saved last, so the file says which tab is active AFTER the switch
+    // rather than before it.
+    a.state_dirty = 1
+    tab_save(a)
+    return i
+}
+
+// Close a tab. The active one's neighbour takes its place, the way a
+// browser's does; a locked or frozen one, and the last one, are refused.
+tab_close(a: *App, i: int) {
+    if tabs.tabs_can_close(a.tabs, i) == 0 {
+        t = tabs.tabs_get(a.tabs, i)
+        if t != null && t.locked == 1 {
+            set_message(a, "That tab is locked")
+        } else if t != null && t.frozen == 1 {
+            set_message(a, "That tab is frozen")
+        } else {
+            set_message(a, "The last tab cannot be closed")
+        }
+        return
+    }
+    was_active = tabs.tabs_active(a.tabs) == i
+    // The neighbour the active tab would fall to, taken before the close
+    // moves everything after it along.
+    n = tabs.tabs_count(a.tabs)
+    neighbour = i - 1
+    if neighbour < 0 { neighbour = 1 }
+    if neighbour > n - 2 { neighbour = n - 2 }
+    path = tab_path_at(a, i)
+    _r = tabs.tabs_close(a.tabs, i)
+    if was_active {
+        tab_install(a, neighbour)
+    } else {
+        if a.on_tabs != null { call(a.on_tabs, a) }
+        set_message(a, "Closed ${path}")
+    }
+    a.state_dirty = 1
+    tab_save(a)
+}
+
+tab_close_active(a: *App) {
+    tab_close(a, tabs.tabs_active(a.tabs))
+}
+
+// Close every tab but this one. The ones that are locked and frozen stay,
+// because they were marked as not going.
+tab_close_others(a: *App, i: int) {
+    n = tabs.tabs_count(a.tabs)
+    // From the end, so the indices in front do not move under the loop.
+    for (k = n - 1; k >= 0; k--) {
+        if k == i { continue }
+        if tabs.tabs_can_close(a.tabs, k) == 1 { _r = tabs.tabs_close(a.tabs, k) }
+    }
+    tab_install(a, i)
+    a.state_dirty = 1
+    tab_save(a)
+}
+
+// A second tab on the same folder: the same listing, freshly made, so
+// the two can be moved about independently.
+tab_duplicate(a: *App, i: int) {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return }
+    path = t.path
+    was_active = tabs.tabs_active(a.tabs) == i
+    at = tabs.tabs_add(a.tabs, path, t.name, t.pinned)
+    if at < 0 { return }
+    nt = tabs.tabs_get(a.tabs, at)
+    if nt != null {
+        nt.folder = model.folder_new(path)
+        if t.renamed == 1 { nt.renamed = 1 }
+    }
+    if was_active { tab_take_out(a, at) } else { if a.on_tabs != null { call(a.on_tabs, a) } }
+    a.state_dirty = 1
+    tab_save(a)
+}
+
+tab_rename(a: *App, i: int, name: string) {
+    tabs.tabs_rename(a.tabs, i, name)
+    a.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+
+tab_pin(a: *App, i: int, on: int) {
+    tabs.tabs_pin(a.tabs, i, on)
+    a.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+
+tab_lock(a: *App, i: int, on: int) {
+    tabs.tabs_lock(a.tabs, i, on)
+    a.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+
+tab_freeze(a: *App, i: int, on: int) {
+    tabs.tabs_freeze(a.tabs, i, on)
+    a.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+
+tab_goto(a: *App, i: int) {
+    if i == tabs.tabs_active(a.tabs) { return }
+    tab_take_out(a, i)
+    // Which tab is active is part of what comes back, so it is written.
+    a.state_dirty = 1
+    tab_save(a)
+}
+
+tab_next(a: *App) {
+    at = tabs.tabs_next(a.tabs)
+    if at != tabs.tabs_active(a.tabs) {
+        tab_take_out(a, at)
+        a.state_dirty = 1
+        tab_save(a)
+    }
+}
+
+tab_prev(a: *App) {
+    at = tabs.tabs_prev(a.tabs)
+    if at != tabs.tabs_active(a.tabs) {
+        tab_take_out(a, at)
+        a.state_dirty = 1
+        tab_save(a)
+    }
+}
+
+// Reopen the tab closed last.
+tab_reopen(a: *App) {
+    path = tabs.tabs_closed_pop(a.tabs)
+    if string.length(path) == 0 {
+        set_message(a, "No closed tab to reopen")
+        return
+    }
+    at = tabs.tabs_add(a.tabs, path, tabs.tab_default_name(path), 0)
+    if at < 0 { return }
+    t = tabs.tabs_get(a.tabs, at)
+    if t != null { t.folder = model.folder_new(path) }
+    tab_take_out(a, at)
+    a.state_dirty = 1
+    tab_save(a)
+}
+
+// Drag a tab to a new place in the strip.
+tab_move(a: *App, from: int, to: int) {
+    tabs.tabs_move(a.tabs, from, to)
+    a.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+
+// The tab a running search belongs to, by its id, or -1. The slice chain
+// asks this when its delivery lands and the screen has moved on, so the
+// search is let go of by the tab that owns it rather than left pointing
+// at something freed.
+tab_of_search(a: *App, id: int) -> int {
+    n = tabs.tabs_count(a.tabs)
+    for (i = 0; i < n; i++) {
+        t = tabs.tabs_get(a.tabs, i)
+        if t != null && t.search != null && t.search_id == id { return i }
+    }
+    return -1
+}
+
+// ── Named tab sets ───────────────────────────────────────────────────
+
+tab_sets_count(a: *App) -> int { return tabs.tabs_sets_count(a.tabs) }
+
+tab_sets_name(a: *App, i: int) -> string { return tabs.tabs_sets_name(a.tabs, i) }
+
+// A set the config declared, rather than one a person saved: a name and
+// the folders it holds. Its tabs are named by their folders, because a
+// set declared in a file has no tab in it to take a name from.
+tab_sets_define(a: *App, name: string, paths: string[]) {
+    names = make([]string, paths.len)
+    for (i = 0; i < paths.len; i++) { names[i] = tabs.tab_default_name(paths[i]) }
+    tabs.tabs_sets_add(a.tabs, name, paths, names, 0)
+}
+
+// Save what is open, under a name.
+tab_sets_save(a: *App, name: string) {
+    tab_put_away(a)
+    ts = a.tabs
+    n = tabs.tabs_count(ts)
+    paths = make([]string, n)
+    names = make([]string, n)
+    for (i = 0; i < n; i++) {
+        t = tabs.tabs_get(ts, i)
+        paths[i] = t.path
+        names[i] = t.name
+    }
+    tabs.tabs_sets_add(ts, name, paths, names, tabs.tabs_active(ts))
+    a.state_dirty = 1
+    tab_save(a)
+    set_message(a, "Saved the set ${name}")
+}
+
+// Replace what is open with a set.
+tab_sets_use(a: *App, i: int) {
+    paths = tabs.tabs_sets_paths(a.tabs, i)
+    names = tabs.tabs_sets_names(a.tabs, i)
+    if paths.len == 0 {
+        set_message(a, "That set is empty")
+        return
+    }
+    tabs_install_list(a, paths, names, make([]int, 0), make([]int, 0),
+        make([]int, 0), tabs.tabs_sets_active(a.tabs, i))
+    a.state_dirty = 1
+    tab_save(a)
+}
+
+// Replace what is open with these folders, each with its marks. Restoring
+// the state file and switching to a named set are the same operation with
+// the list coming from different places, so it is written once.
+tabs_install_list(a: *App, paths: string[], names: string[],
+                  pinned: int[], locked: int[], frozen: int[], act: int) {
+    // The collection is thrown away rather than emptied: the tabs in it
+    // hold the listings the app is borrowing, and a half-replaced
+    // collection is a dangling pointer waiting to happen. The sets are
+    // not tabs — they are what the config declared and what a person
+    // saved — so they move across with it.
+    old = a.tabs
+    fresh = tabs.tabs_new()
+    tabs.tabs_move_sets(old, fresh)
+    a.tabs = fresh
+    tabs.tabs_free(old)
+    n = paths.len
+    for (i = 0; i < n; i++) {
+        at = tabs.tabs_add(a.tabs, paths[i], names[i], 0)
+        t = tabs.tabs_get(a.tabs, at)
+        if t == null { continue }
+        t.renamed = 1
+        if i < pinned.len && pinned[i] == 1 { t.pinned = 1 }
+        if i < locked.len && locked[i] == 1 { t.locked = 1 }
+        if i < frozen.len && frozen[i] == 1 { tabs.tabs_freeze(a.tabs, at, 1) }
+    }
+    if act < 0 || act >= n { act = 0 }
+    tab_install(a, act)
+}
+
+// ── The state file ───────────────────────────────────────────────────
+//
+// What the app changes about itself and a person did not write. Written
+// whenever a tab changes, because a state file that is one action behind
+// is a state file that loses a tab.
+
+tab_save(a: *App) {
+    if string.length(a.state_file) == 0 { return }
+    tab_put_away(a)
+    // A bare `ptr` has no fields, so the collection is seen as the struct
+    // it points at before anything is read off it.
+    ts = a.tabs as *tabs.Tabs
+    if ts == null { return }
+    n = tabs.tabs_count(ts)
+    s = appstate.saved_new()
+    s.paths = make([]string, n)
+    s.names = make([]string, n)
+    s.pinned = make([]int, n)
+    s.locked = make([]int, n)
+    s.frozen = make([]int, n)
+    for (i = 0; i < n; i++) {
+        t = tabs.tabs_get(ts, i)
+        s.paths[i] = t.path
+        s.names[i] = t.name
+        s.pinned[i] = t.pinned
+        s.locked[i] = t.locked
+        s.frozen[i] = t.frozen
+    }
+    s.active = tabs.tabs_active(ts)
+    s.closed = make([]string, ts.closed.len)
+    for (i = 0; i < ts.closed.len; i++) { s.closed[i] = ts.closed[i] }
+    m = tabs.tabs_sets_count(ts)
+    for (i = 0; i < m; i++) {
+        appstate.saved_add_set(s, tabs.tabs_sets_name(ts, i),
+            tabs.tabs_sets_paths(ts, i), tabs.tabs_sets_active(ts, i))
+    }
+    err = appstate.state_write(a.state_file, s)
+    appstate.saved_free(s)
+    a.state_dirty = 0
+    if string.length(err) != 0 { set_message(a, "Could not save the tabs: ${err}") }
+}
+
+// Bring back the tabs that were open when the app was last closed.
+// Returns 1 when there were any, so the caller knows whether to open its
+// start folder at all.
+//
+// An explicit EXPLORER_START wins over restoring: a test, a screenshot
+// and `./run.sh /some/folder` all set it, and none of them wants last
+// week's tabs in the way.
+tab_restore(a: *App) -> int {
+    saved = appstate.state_read(a.state_file)
+    if saved == null { return 0 }
+    if saved.ok == 0 {
+        if string.length(saved.error) > 0 {
+            set_message(a, "The state file could not be read: ${saved.error}")
+        }
+        appstate.saved_free(saved)
+        return 0
+    }
+    n = saved.paths.len
+    if n == 0 {
+        appstate.saved_free(saved)
+        return 0
+    }
+    tabs_install_list(a, saved.paths, saved.names, saved.pinned,
+        saved.locked, saved.frozen, saved.active)
+    ts = a.tabs as *tabs.Tabs
+    for (i = 0; i < saved.closed.len; i++) { tabs.tabs_closed_push(ts, saved.closed[i]) }
+    // The sets come back with their own names and their paths. The names
+    // their tabs wore are not kept — a set is a name and a list of
+    // folders, and a tab in one is named by its folder again.
+    m = appstate.set_count(saved)
+    for (i = 0; i < m; i++) {
+        // The config's sets were defined before this ran and came across
+        // with the collection; offering the same one twice is noise.
+        if tabs.tabs_sets_has(ts, appstate.set_name(saved, i)) == 1 { continue }
+        sp = appstate.set_paths_of(saved, i)
+        sn = make([]string, sp.len)
+        for (k = 0; k < sp.len; k++) { sn[k] = tabs.tab_default_name(sp[k]) }
+        tabs.tabs_sets_add(ts, appstate.set_name(saved, i), sp, sn,
+            appstate.set_active(saved, i))
+    }
+    appstate.saved_free(saved)
+    a.state_dirty = 1
+    tab_save(a)
+    return 1
 }

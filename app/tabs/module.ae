@@ -1,0 +1,558 @@
+// tabs — the tabs, and what each one holds while it is not on screen.
+//
+// One folder is on the screen at a time. The session's App holds the live
+// listing, the selection and the sort keys, and every view reads that and
+// nothing else. A tab is what the App becomes when it is not the one being
+// looked at: the same fields, put away. Switching tabs is a put-away and a
+// take-out, so the chrome follows the active tab and no view ever learns
+// there is more than one.
+//
+// That is why this module is data and nothing else. No widget, no disk, no
+// thread: a collection of tabs and the rules about closing, pinning and
+// locking them, which tests/unit/spec_tabs.ae drives with no window and no
+// folder existing.
+//
+// Two lock levels, as PROMPT.md §2 asks:
+//
+//   locked  — the tab cannot be closed.
+//   frozen  — it cannot be closed, and its folder cannot change either:
+//             the home tab you always come back to.
+//
+// A pinned tab is a third, unrelated thing: it is kept at the front of the
+// strip, where it does not drift, and it is otherwise an ordinary tab.
+
+exports(
+    Tab, tab_new, tab_free, tab_label, tab_default_name,
+    Tabs, tabs_new, tabs_free,
+    tabs_count, tabs_get, tabs_items, tabs_index, tabs_index_of_path,
+    tabs_add, tabs_close, tabs_move, tabs_rename,
+    tabs_active, tabs_set_active, tabs_next, tabs_prev,
+    tabs_can_close, tabs_pin, tabs_lock, tabs_freeze,
+    tabs_closed_push, tabs_closed_pop, tabs_closed_count,
+    tabs_sets_add, tabs_sets_count, tabs_sets_name, tabs_sets_paths,
+    tabs_sets_names, tabs_sets_active, tabs_sets_clear,
+    tabs_move_sets, tabs_sets_has,
+    opts_copy
+)
+
+import std.string
+import std.fs
+import std.list
+import model
+
+// ── One tab ──────────────────────────────────────────────────────────
+//
+// The state a folder keeps while it is not on the screen. Every field here
+// has its twin in `session.App`; the two are written to and from by exactly
+// two functions there (`tab_put_away` and `tab_take_out`), so the mapping
+// is written once and a spec can round-trip it.
+
+struct Tab {
+    // what the strip says
+    name: string
+    renamed: int          // 1 once a person named it; navigating keeps it
+
+    // where it is, and the two listings it can be showing. `folder` is the
+    // folder; `search_folder` is the results, and is null unless the tab
+    // is showing them — at which point what is on the screen is the
+    // results and `folder` is what goes back behind them.
+    path: string
+    folder: *model.Folder
+    search_folder: *model.Folder
+
+    // the order and the switches that made it
+    opts: *model.ViewOpts
+    rows: model.Row[]
+    nrows: int
+    nvis: int
+    show_hidden: int
+    now: long
+
+    // the selection: a flag per row, as in the App
+    sel: int[]
+    nsel: int
+    cursel: int
+    anchor: int
+
+    // where it has been
+    hist: string[]
+    nhist: int
+    hpos: int
+
+    // a search of its own, and the banner it left behind
+    in_results: int
+    search: ptr
+    search_id: int
+    res_query: string
+
+    // the listing in flight, and its generation, so a late result from a
+    // tab that is no longer on screen is dropped rather than painted
+    gen: int
+    loading: int
+    load_err: string
+
+    // the three marks
+    pinned: int
+    locked: int
+    frozen: int
+
+    // what the chrome remembers about it
+    scroll: int
+    crumb_full: int
+}
+
+tab_new(path: string, name: string) -> *Tab {
+    t = heap.new(Tab)
+    t.name = name
+    t.renamed = 0
+    t.path = path
+    t.folder = null
+    t.search_folder = null
+    t.opts = model.view_opts_new()
+    t.rows = make([]model.Row, 0)
+    t.nrows = 0
+    t.nvis = 0
+    t.show_hidden = 0
+    t.now = 0
+    t.sel = make([]int, 0)
+    t.nsel = 0
+    t.cursel = -1
+    t.anchor = -1
+    t.hist = make([]string, 0)
+    t.nhist = 0
+    t.hpos = -1
+    t.in_results = 0
+    t.search = null
+    t.search_id = 0
+    t.res_query = ""
+    t.gen = 0
+    t.loading = 0
+    t.load_err = ""
+    t.pinned = 0
+    t.locked = 0
+    t.frozen = 0
+    t.scroll = 0
+    t.crumb_full = 0
+    return t
+}
+
+// What a tab costs when it goes: its two listings and its switches. The
+// name and the marks are the tab's own.
+tab_free(t: *Tab) {
+    if t == null { return }
+    if t.folder != null { heap.free(t.folder) }
+    if t.search_folder != null { heap.free(t.search_folder) }
+    if t.opts != null { heap.free(t.opts) }
+    heap.free(t)
+}
+
+// The name a folder gets before anyone has named it: the folder's own
+// name, the root as "/", and nothing at all for an empty path.
+tab_default_name(path: string) -> string {
+    if string.length(path) == 0 { return "New tab" }
+    if string.equals(path, "/") == 1 { return "/" }
+    base = fs.path_basename(path)
+    if string.length(base) == 0 { return path }
+    return base
+}
+
+// What the strip says: the pin in front, the lock behind.
+tab_label(t: *Tab) -> string {
+    if t == null { return "" }
+    out = t.name
+    if t.pinned == 1 { out = "📌 ${out}" }
+    if t.locked == 1 || t.frozen == 1 { out = "${out} 🔒" }
+    return out
+}
+
+// A copy of the switches, so a new tab opens the way the one being left
+// did rather than at the app's defaults.
+opts_copy(src: *model.ViewOpts) -> *model.ViewOpts {
+    o = model.view_opts_new()
+    if src == null { return o }
+    o.show_hidden = src.show_hidden
+    o.filter = src.filter
+    o.fuzzy = src.fuzzy
+    o.match_start = src.match_start
+    o.match_end = src.match_end
+    o.case_sensitive = src.case_sensitive
+    o.ignore_accents = src.ignore_accents
+    o.folders_first = src.folders_first
+    o.fold = src.fold
+    o.group = src.group
+    o.now = src.now
+    o.quick = 0
+    o.keys = make([]model.SortKey, src.nkeys)
+    for (i = 0; i < src.nkeys; i++) { o.keys[i] = src.keys[i] }
+    o.nkeys = src.nkeys
+    return o
+}
+
+// ── The collection ───────────────────────────────────────────────────
+
+struct Tabs {
+    list: ptr             // a std.list of *Tab, in strip order
+    active: int
+    closed: string[]      // the paths of the tabs that were closed, last
+                          // one first, so "reopen" is a pop
+    sets: ptr             // a std.list of *TabSet
+}
+
+struct TabSet {
+    name: string
+    paths: string[]
+    names: string[]
+    active: int
+}
+
+tabs_new() -> *Tabs {
+    ts = heap.new(Tabs)
+    ts.list = list.list_new()
+    ts.active = -1
+    ts.closed = make([]string, 0)
+    ts.sets = list.list_new()
+    return ts
+}
+
+tabs_free(ts: *Tabs) {
+    if ts == null { return }
+    if ts.list != null {
+        // std.list does not own what it holds — a heap struct is not one
+        // of the two kinds it takes charge of — so each tab is freed here.
+        n = list.list_size(ts.list)
+        for (i = 0; i < n; i++) {
+            tab_free(list.list_get_raw(ts.list, i) as *Tab)
+        }
+        list.list_free(ts.list)
+    }
+    if ts.sets != null {
+        n = list.list_size(ts.sets)
+        for (i = 0; i < n; i++) { heap.free(list.list_get_raw(ts.sets, i)) }
+        list.list_free(ts.sets)
+    }
+    heap.free(ts)
+}
+
+tabs_count(ts: *Tabs) -> int {
+    if ts == null || ts.list == null { return 0 }
+    return list.list_size(ts.list)
+}
+
+// The tab at `i`, or null.
+tabs_get(ts: *Tabs, i: int) -> *Tab {
+    if ts == null || ts.list == null { return null }
+    if i < 0 || i >= list.list_size(ts.list) { return null }
+    return list.list_get_raw(ts.list, i) as *Tab
+}
+
+// The tabs as a list, for `each_update` to render the strip from. The
+// collection's own list, borrowed: nothing is copied and nothing is freed.
+tabs_items(ts: *Tabs) -> ptr {
+    if ts == null { return list.list_new() }
+    return ts.list
+}
+
+tabs_index(ts: *Tabs, t: *Tab) -> int {
+    if ts == null || ts.list == null || t == null { return -1 }
+    n = list.list_size(ts.list)
+    for (i = 0; i < n; i++) {
+        if list.list_get_raw(ts.list, i) == t { return i }
+    }
+    return -1
+}
+
+// The first tab showing this folder, or -1. Cmd-clicking a folder that is
+// already open in a tab should go to that tab, not open a second one.
+tabs_index_of_path(ts: *Tabs, path: string) -> int {
+    n = tabs_count(ts)
+    for (i = 0; i < n; i++) {
+        t = tabs_get(ts, i)
+        if t != null && string.equals(t.path, path) == 1 { return i }
+    }
+    return -1
+}
+
+// Where a pinned tab goes: in front of the ordinary ones. An ordinary tab
+// goes to the end, which is what `tabs_add` does by appending.
+tabs_insert_slot(ts: *Tabs) -> int {
+    n = tabs_count(ts)
+    for (i = 0; i < n; i++) {
+        if tabs_get(ts, i).pinned == 0 { return i }
+    }
+    return n
+}
+
+// Add a tab. `pinned` says whether it goes to the front. Returns its
+// index, or -1 when the collection is gone.
+tabs_add(ts: *Tabs, path: string, name: string, pinned: int) -> int {
+    if ts == null { return -1 }
+    t = tab_new(path, name)
+    t.pinned = pinned
+    n = tabs_count(ts)
+    // An ordinary tab belongs at the end, which is where the append puts
+    // it; a pin belongs in front of the ordinary ones, so it is moved.
+    at = n
+    if pinned == 1 { at = tabs_insert_slot(ts) }
+    list.list_add(ts.list, t)
+    if at < n { tabs_reinsert(ts, n, at) }
+    return tabs_index(ts, t)
+}
+
+// Can this tab be closed? The last one cannot, and neither can a locked
+// or a frozen one.
+tabs_can_close(ts: *Tabs, i: int) -> int {
+    if tabs_count(ts) <= 1 { return 0 }
+    t = tabs_get(ts, i)
+    if t == null { return 0 }
+    if t.locked == 1 { return 0 }
+    if t.frozen == 1 { return 0 }
+    return 1
+}
+
+// Close a tab. Refused — 0 returned — when it is locked, frozen, or the
+// last one. The path goes on the closed stack so "reopen" brings it back;
+// the caller frees what the tab held, because the App may still be
+// showing it.
+tabs_close(ts: *Tabs, i: int) -> int {
+    if tabs_can_close(ts, i) == 0 { return 0 }
+    t = tabs_get(ts, i)
+    if t == null { return 0 }
+    tabs_closed_push(ts, t.path)
+    list.list_remove(ts.list, i)
+    heap.free(t)
+    n = tabs_count(ts)
+    if ts.active >= n { ts.active = n - 1 }
+    if ts.active < 0 && n > 0 { ts.active = 0 }
+    return 1
+}
+
+// Move the tab at `from` to index `to` — the index it ends up at, both
+// counted in the order before the move, which is what the toolkit's
+// reorderable gesture hands over.
+tabs_move(ts: *Tabs, from: int, to: int) {
+    n = tabs_count(ts)
+    if from < 0 || to < 0 || from >= n || to >= n { return }
+    t = tabs_get(ts, from)
+    if t == null { return }
+    // The pin's edge: the first ordinary tab, so the pinned tabs are
+    // [0, edge). A pinned tab dragged past the edge is pulled back in
+    // front of them; an ordinary one dragged into the block is pushed
+    // behind, so the pin means what it says. With nothing pinned there is
+    // no edge to hold and every drop is allowed.
+    edge = n
+    for (i = 0; i < n; i++) {
+        if tabs_get(ts, i).pinned == 0 { edge = i; break }
+    }
+    // edge < n means something IS pinned: the block is [0, edge).
+    if edge < n {
+        if t.pinned == 1 && to >= edge { to = edge - 1 }
+        if t.pinned == 0 && to < edge { to = edge }
+    }
+    if to < 0 { to = 0 }
+    if to > n - 1 { to = n - 1 }
+    if from == to { return }
+    tabs_reinsert(ts, from, to)
+    // The active tab follows the tab it was on.
+    if ts.active == from {
+        ts.active = to
+    } else if from < ts.active && to >= ts.active {
+        ts.active = ts.active - 1
+    } else if from > ts.active && to <= ts.active {
+        ts.active = ts.active + 1
+    }
+}
+
+// Remove the tab at `from` and put it back at `to`, shifting the ones in
+// between. std.list appends and removes but does not insert, so the shift
+// is by hand: one pass, no allocation, no second list to keep straight.
+tabs_reinsert(ts: *Tabs, from: int, to: int) {
+    L = ts.list
+    moving = list.list_get_raw(L, from)
+    if from < to {
+        for (i = from; i < to; i++) {
+            list.list_set(L, i, list.list_get_raw(L, i + 1))
+        }
+    } else {
+        for (i = from; i > to; i--) {
+            list.list_set(L, i, list.list_get_raw(L, i - 1))
+        }
+    }
+    list.list_set(L, to, moving)
+}
+
+// Rename. An empty name leaves the old one; a name another tab already
+// wears is allowed, because two tabs on one folder are allowed.
+tabs_rename(ts: *Tabs, i: int, name: string) {
+    t = tabs_get(ts, i)
+    if t == null { return }
+    if string.length(name) == 0 { return }
+    t.name = name
+    t.renamed = 1
+}
+
+tabs_active(ts: *Tabs) -> int {
+    if ts == null { return -1 }
+    return ts.active
+}
+
+tabs_set_active(ts: *Tabs, i: int) {
+    if ts == null { return }
+    if i < 0 || i >= tabs_count(ts) { return }
+    ts.active = i
+}
+
+// The next and previous tab, wrapping at either end — what Ctrl+Tab and
+// its shift do in a browser.
+tabs_next(ts: *Tabs) -> int {
+    n = tabs_count(ts)
+    if n <= 1 { return ts.active }
+    return (ts.active + 1) % n
+}
+
+tabs_prev(ts: *Tabs) -> int {
+    n = tabs_count(ts)
+    if n <= 1 { return ts.active }
+    p = ts.active - 1
+    if p < 0 { p = n - 1 }
+    return p
+}
+
+// ── The marks ────────────────────────────────────────────────────────
+
+tabs_pin(ts: *Tabs, i: int, on: int) {
+    t = tabs_get(ts, i)
+    if t == null { return }
+    t.pinned = on
+}
+
+tabs_lock(ts: *Tabs, i: int, on: int) {
+    t = tabs_get(ts, i)
+    if t == null { return }
+    t.locked = on
+}
+
+// The second lock level: it cannot be closed, and its folder cannot
+// change. It is pinned too, because a home tab is the one you always come
+// back to and it should not drift.
+//
+// Freezing does not set `locked` — `tabs_can_close` refuses a frozen tab
+// on its own account — and unfreezing takes the pin off with it, because
+// the pin was the freeze's, not anyone's: a home tab is pinned so it does
+// not drift, and a tab that is no longer frozen should not be held there.
+tabs_freeze(ts: *Tabs, i: int, on: int) {
+    t = tabs_get(ts, i)
+    if t == null { return }
+    t.frozen = on
+    if on == 1 { t.pinned = 1 } else { t.pinned = 0 }
+}
+
+// ── Reopen the closed ────────────────────────────────────────────────
+
+tabs_closed_push(ts: *Tabs, path: string) {
+    if string.length(path) == 0 { return }
+    wider = make([]string, ts.closed.len + 1)
+    for (i = 0; i < ts.closed.len; i++) { wider[i] = ts.closed[i] }
+    wider[ts.closed.len] = path
+    ts.closed = wider
+}
+
+// The most recently closed path, taken off the stack. "" when there is
+// none, which is what "nothing to reopen" looks like.
+tabs_closed_pop(ts: *Tabs) -> string {
+    n = ts.closed.len
+    if n == 0 { return "" }
+    out = ts.closed[n - 1]
+    shorter = make([]string, n - 1)
+    for (i = 0; i < n - 1; i++) { shorter[i] = ts.closed[i] }
+    ts.closed = shorter
+    return out
+}
+
+tabs_closed_count(ts: *Tabs) -> int { return ts.closed.len }
+
+// ── Named tab sets ───────────────────────────────────────────────────
+//
+// A set is a name and the tabs that were open when it was saved, by path
+// and name, with which one was active. Switching to one replaces what is
+// open with what it holds. They are the app's own, written to its state
+// file, and a bookmark for a whole window's worth of folders.
+
+tabs_sets_add(ts: *Tabs, name: string, paths: string[], names: string[], active: int) {
+    if ts == null { return }
+    s = heap.new(TabSet)
+    s.name = name
+    s.paths = paths
+    s.names = names
+    s.active = active
+    list.list_add(ts.sets, s)
+}
+
+tabs_sets_count(ts: *Tabs) -> int {
+    if ts == null || ts.sets == null { return 0 }
+    return list.list_size(ts.sets)
+}
+
+tabs_sets_name(ts: *Tabs, i: int) -> string {
+    if ts == null || ts.sets == null { return "" }
+    if i < 0 || i >= list.list_size(ts.sets) { return "" }
+    s = list.list_get_raw(ts.sets, i) as *TabSet
+    if s == null { return "" }
+    return s.name
+}
+
+tabs_sets_paths(ts: *Tabs, i: int) -> string[] {
+    if ts == null || ts.sets == null { return make([]string, 0) }
+    if i < 0 || i >= list.list_size(ts.sets) { return make([]string, 0) }
+    s = list.list_get_raw(ts.sets, i) as *TabSet
+    if s == null { return make([]string, 0) }
+    return s.paths
+}
+
+tabs_sets_names(ts: *Tabs, i: int) -> string[] {
+    if ts == null || ts.sets == null { return make([]string, 0) }
+    if i < 0 || i >= list.list_size(ts.sets) { return make([]string, 0) }
+    s = list.list_get_raw(ts.sets, i) as *TabSet
+    if s == null { return make([]string, 0) }
+    return s.names
+}
+
+tabs_sets_active(ts: *Tabs, i: int) -> int {
+    if ts == null || ts.sets == null { return -1 }
+    if i < 0 || i >= list.list_size(ts.sets) { return -1 }
+    s = list.list_get_raw(ts.sets, i) as *TabSet
+    if s == null { return -1 }
+    return s.active
+}
+
+tabs_sets_clear(ts: *Tabs) {
+    if ts == null || ts.sets == null { return }
+    list.list_clear(ts.sets)
+}
+
+// Move the named sets from one collection to another. Replacing the tabs
+// — restoring the state file, or switching to a set — throws the old
+// collection away, and the sets in it are not the old tabs: they are what
+// the config declared and what a person saved, and they should survive.
+tabs_move_sets(src: *Tabs, dst: *Tabs) {
+    if src == null || dst == null { return }
+    if src.sets == null || dst.sets == null { return }
+    n = list.list_size(src.sets)
+    for (i = 0; i < n; i++) { list.list_add(dst.sets, list.list_get_raw(src.sets, i)) }
+    // Emptied first, so freeing the old collection does not free what
+    // was just handed over. A set is a raw pointer and the list does not
+    // own one, so clearing it drops the slots and nothing else.
+    list.list_clear(src.sets)
+}
+
+// Is a set already here by this name? Restoring a state file over a
+// collection the config has already filled would otherwise offer the
+// same set twice in the menu.
+tabs_sets_has(ts: *Tabs, name: string) -> int {
+    if ts == null || ts.sets == null { return 0 }
+    n = list.list_size(ts.sets)
+    for (i = 0; i < n; i++) {
+        s = list.list_get_raw(ts.sets, i) as *TabSet
+        if s != null && string.equals(s.name, name) == 1 { return 1 }
+    }
+    return 0
+}

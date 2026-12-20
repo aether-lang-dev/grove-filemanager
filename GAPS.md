@@ -113,14 +113,64 @@ bytes and the docs say so.
 ### A search a person ran cannot be saved
 
 `saved_search(…)` in the config DSL is a saved search, and the Search menu
-runs them; but a search run from the bar dies with the window, because the
-app has no state file yet to write one into. (The state file is not a gap
-in the toolkit — `std.json` writes and reads — it simply does not exist
-yet; the polish step builds it.)
+runs them; but a search run from the bar dies with the window, because
+there is no "Save this search" on the results banner to write one into.
 
-Smallest API: none in the toolkit. The fix is the app's own: a state file
-under `~/.config/grove`, and a "Save this search" button on the results
-banner that appends to it.
+The app's own state file exists now (`app/appstate`, under `$GROVE_STATE`
+or `~/.config/grove/state.json`) and holds the tabs, the closed stack and
+the named sets; a saved search would be one more array in it and a button
+on the banner. What is missing is the button, not the file.
+
+### A tab strip the toolkit cannot build
+
+`ui.tabs()` is built at window-build time. `tab("…")` is a builder verb
+whose `_ctx` the DSL injects, and there is no add, remove, rename,
+reorder or set-title — the four externs are `tabs_create`, `tab_add`,
+`tabs_selected`, `tabs_count`, `tabs_select` and `tabs_set_on_change`. A
+file explorer's tabs change while it runs: opened behind the one you are
+looking at, closed, dragged, pinned, renamed.
+
+The driver has `POST /widget/{id}/tab_select?i=N` and the widget JSON
+carries `tabSelected` and `tabCount`, so the *index* is drivable; the
+collection behind it is not.
+
+Smallest API: `ui.tabs_add(tv, title) -> Widget`, `ui.tabs_remove(tv, i)`,
+`ui.tabs_set_title(tv, i, title)` and `ui.tabs_move(tv, from, to)`, with
+the same routes on the driver.
+
+Where it would be called: the strip in `app/explorer`. Until then the
+strip is a row of `each` re-rendered from the collection, with
+`reorderable` over it for the drag — which works, and is one path for a
+drag and a command, but is not the toolkit's own tabs.
+
+### The mouse button is not in a click
+
+PROMPT.md §2 asks for middle-click to open a folder in a background tab.
+`datagrid_on_click` hands over `|r, c|` and nothing else, `onclick` a
+closure with no arguments, and `ui.modifiers()` a bitmask of shift, ctrl,
+alt and command. The only callbacks that carry a button are a textarea's
+and a canvas's `onpress`, and neither is where a grid row's click lands.
+
+Smallest API: a third argument on the cell and widget click callbacks —
+`|r, c, button|` — or mouse buttons in `modifiers()`.
+
+Where it would be called: `views.click_cell`. Until then Cmd/Ctrl-click
+does the job, and a folder already open in a tab goes to that tab.
+
+### Right-click menus do nothing on macOS and Windows
+
+`ui.context_menu_item` attaches items to a widget and works on GTK4. The
+example says it plainly: "AppKit/Win32 are currently no-op stubs". So a
+right-click on the tab strip opens nothing on the platform this app is
+built and used on first.
+
+Smallest API: the popover on AppKit (an `NSMenu` at the pointer) and on
+Win32 (a `TrackPopupMenu`), as GTK4 has.
+
+Where it would be called: a right-click menu on a tab, which PROMPT.md
+§8 wants for every built-in. Until then the Tab menu and the × beside each
+tab carry the same actions, and the strip has no right-click menu on
+macOS.
 
 ### A settings file the app writes is not a gap — but one is
 

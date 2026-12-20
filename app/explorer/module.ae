@@ -32,7 +32,7 @@ exports(
     explorer, Config, Cmd, cfg_new,
     start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
     key, colour_rule, place, favourite, action, hide_action, rename_action,
-    group_actions, saved_search, run_explorer, expand
+    group_actions, saved_search, tab_set, run_explorer, expand
 )
 
 import std.string
@@ -56,10 +56,15 @@ import ui (Widget, window, vstack, hstack, text, text_wrapped, btn, spacer, divi
     sheet_set_body, sheet_present, sheet_dismiss,
     menu_bar, menu, menu_item_command, menu_separator, menu_bar_add,
     attach_menu_bar, keymap, keymap_register, keymap_bind, keymap_attach,
-    command, enable_test_server, is_dark_mode)
+    command, enable_test_server, is_dark_mode,
+    // The tab strip is built from `each`: a row of children re-rendered
+    // from the collection whenever it changes, which is the only way a
+    // strip that grows and shrinks can be one path rather than two.
+    each, each_update, each_parent, reorderable, tooltip)
 import model
 import session
 import views
+import tabs
 
 // ── The configuration ────────────────────────────────────────────────
 
@@ -101,6 +106,8 @@ struct Config {
     nfavs: int
     searches: string[]   // saved searches: "label<TAB>pattern<TAB>content<TAB>min_bytes<TAB>newer_days"
     nsearches: int
+    tsets: string[]      // named tab sets: "name<TAB>path, one folder per line"
+    ntsets: int
 }
 
 cmd_make(id: string, label: string, accel: string, kind: string, arg: string, group: string) -> Cmd {
@@ -132,6 +139,8 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.nfavs = 0
     c.searches = make([]string, 0)
     c.nsearches = 0
+    c.tsets = make([]string, 0)
+    c.ntsets = 0
     return c
 }
 
@@ -258,6 +267,23 @@ saved_search(_ctx: ptr, label: string, pattern: string, content: string,
     c.nsearches = c.nsearches + 1
 }
 
+// A named tab set: a name, and the folders it holds one per line. The Tab
+// menu switches to it, and a set a person saves while the app is open
+// joins these in the app's own state file.
+//
+//   tab_set("Work", "~/Projects\n~/work\n~/notes")
+//
+// The config DSL is flat — a nested block cannot see the enclosing
+// context — so one word carries the whole set rather than a block of them.
+tab_set(_ctx: ptr, name: string, paths: string) {
+    c = _ctx as *Config
+    wider = make([]string, c.ntsets + 1)
+    for (i = 0; i < c.ntsets; i++) { wider[i] = c.tsets[i] }
+    wider[c.ntsets] = "${name}\t${paths}"
+    c.tsets = wider
+    c.ntsets = c.ntsets + 1
+}
+
 // The command object for a command, or 0 when there is none.
 cmd_handle(c: *Config, i: int) -> ptr {
     if c.handles == null { return null }
@@ -337,8 +363,10 @@ run_explorer(c: *Config) {
     path_state = ui.ui_state_s(start)
     status_state = ui.ui_state_s("")
     rename_state = ui.ui_state_s("")
+    name_state = ui.ui_state_s("")
     app.path_state = path_state
     app.status = status_state
+    app.name_state = name_state
 
     // The search bar's fields, each two-way bound to a state: typing
     // fills the state, and "Find" reads them from there — so the bar and
@@ -353,6 +381,32 @@ run_explorer(c: *Config) {
 
     window(c.title, c.width, c.height) {
         root = vstack(0) {
+            // The tab strip: one row per tab — its name, and a close
+            // beside it when it can be closed — re-rendered from the
+            // collection whenever the collection changes. A row is a box
+            // of its own, so a drag moves a whole tab and not half of one.
+            tabbar = hstack(4) {
+                height(32)
+                bg_color(0.88, 0.90, 0.94, 1.0)
+                strip = each("h", 2) callback |item: ptr, i: int, parent: Widget| {
+                    render_tab(app, item, i, parent)
+                }
+                app.tab_strip = strip
+                nb = btn("＋") callback { new_tab_here(app) }
+                tooltip(nb as int, "New tab")
+                spacer()
+            }
+            app.tab_bar = tabbar
+            // Drag a tab along the strip to move it. The toolkit does not
+            // move the children: it says where one would land and the app
+            // rebuilds from its state, so a drag and a command are the
+            // one path and neither can disagree with the other. The strip
+            // is read back off the app, because a local declared inside a
+            // block is not visible outside it.
+            reorderable(each_parent(app.tab_strip)) callback |from: int, to: int| {
+                session.tab_move(app, from, to)
+            }
+
             // The toolbar: where you have been, where you are, and the
             // filter you are typing into. A bar of its own height, not a
             // share of the window — `height(40)` and `weight(1)` in the
@@ -486,6 +540,38 @@ run_explorer(c: *Config) {
                         }
                         ui.set_hidden(rbar, 1)
                         app.rename_bar = rbar
+                        // The row a name is typed into: renaming a tab,
+                        // or naming a set of them. One row for both,
+                        // because they are the same question — and a text
+                        // field is a name a person can see and change,
+                        // where a dialog would be one they cannot.
+                        nbar = hstack(6) {
+                            height(34)
+                            bg_color(0.93, 0.94, 0.99, 1.0)
+                            nlbl = text("Name")
+                            app.name_label = nlbl
+                            nfield = textfield_bound("Name", name_state) {
+                                onsubmit() callback |t: string| {
+                                    commit_name(app, t)
+                                }
+                                // Escape puts it back, as it does for a
+                                // file's name.
+                                onkey() callback |k: string| {
+                                    if string.equals(k, "Escape") == 0 { return }
+                                    ui.set_hidden(app.name_bar, 1)
+                                    app.name_action = 0
+                                    app.name_row = -1
+                                }
+                            }
+                            app.name_field = nfield
+                            btn("Cancel") callback {
+                                ui.set_hidden(app.name_bar, 1)
+                                app.name_action = 0
+                                app.name_row = -1
+                            }
+                        }
+                        ui.set_hidden(nbar, 1)
+                        app.name_bar = nbar
                         g = views.details_grid(app)
                         app.grid = g
                     }
@@ -520,12 +606,9 @@ run_explorer(c: *Config) {
         }
         content_inset(root)
 
-        build_menu_bar(c, app)
-        build_keymap(c)
-
-        port = os_getenv("AETHER_UI_TEST_PORT")
-        if string.length(port) > 0 { enable_test_server(9222) }
-
+        // The hooks first: everything below that changes what is on the
+        // screen goes through them, and a tab brought back from the state
+        // file is no exception.
         // The breadcrumb follows the folder, wherever the folder comes
         // from: a click, a key, a double click, a drag.
         app.after_navigate = |x: ptr| {
@@ -538,10 +621,152 @@ run_explorer(c: *Config) {
             a = x as *session.App
             clash_sheet(a)
         }
+        // The strip follows the collection, wherever the collection came
+        // from: a click, a key, a menu, a drag, or a tab brought back.
+        app.on_tabs = |x: ptr| {
+            a = x as *session.App
+            rebuild_tabs(a)
+        }
 
-        // The first folder, once the grid exists to receive it.
-        session.navigate(app, start)
+        // The sets the config declared, then the tabs that were open when
+        // the app was last closed — both before the menus are built, so a
+        // menu that offers a set is offering one that exists.
+        define_configured_sets(c, app)
+        env_start = os_getenv("EXPLORER_START")
+        restored = 0
+        if string.length(env_start) == 0 { restored = session.tab_restore(app) }
+        if restored == 0 {
+            // The first folder, once the grid exists to receive it.
+            session.navigate(app, start)
+        }
+        rebuild_tabs(app)
+
+        build_menu_bar(c, app)
+        build_keymap(c)
+
+        port = os_getenv("AETHER_UI_TEST_PORT")
+        if string.length(port) > 0 { enable_test_server(9222) }
+
         session.set_status(app, session.status_text(app))
+    }
+}
+
+// ── The tab strip ────────────────────────────────────────────────────
+//
+// One row per tab, re-rendered from the collection whenever the
+// collection changes. `each_update` clears the row and renders every tab
+// again, which is the whole of it: a tab added, closed, renamed, pinned
+// or moved is a different strip, and there is only one way to draw one.
+
+rebuild_tabs(app: *session.App) {
+    if app.tab_strip == null { return }
+    ts = app.tabs as *tabs.Tabs
+    if ts == null { return }
+    each_update(app.tab_strip, tabs.tabs_items(ts))
+}
+
+// One tab in the strip: its name, and a close beside it when it can be
+// closed. The row is a box of its own so the drag gesture moves a whole
+// tab and not half of one, and the active one is the only one that stands
+// out — a strip where every tab looks the same is a list, not a strip.
+render_tab(app: *session.App, item: ptr, i: int, parent: Widget) {
+    t = item as *tabs.Tab
+    label = tabs.tab_label(t)
+    closable = session.tab_can_close_at(app, i)
+    hstack(parent as int, 0) {
+        if session.tab_active(app) == i { bg_color(0.99, 0.99, 1.0, 1.0) }
+        _b = btn(label) callback { session.tab_goto(app, i) }
+        if closable == 1 { _x = btn("×") callback { session.tab_close(app, i) } }
+    }
+}
+
+// A new tab on the folder being looked at.
+new_tab_here(app: *session.App) {
+    session.tab_open(app, app.path, 0, 0)
+}
+
+// ── The name row ─────────────────────────────────────────────────────
+//
+// Renaming a tab and naming a set of them are the same question, so they
+// share one row: a label that says which, a field, and Cancel.
+
+begin_tab_rename(app: *session.App, i: int) {
+    if app.name_bar == ui.NO_WIDGET { return }
+    app.name_action = 1
+    app.name_row = i
+    if app.name_label != ui.NO_WIDGET { ui.set_text(app.name_label, "Rename tab") }
+    _s = ui.ui_set_s(app.name_state, session.tab_name_at(app, i))
+    ui.set_text(app.name_field, session.tab_name_at(app, i))
+    ui.set_hidden(app.name_bar, 0)
+    ui.focus(app.name_field)
+}
+
+begin_set_name(app: *session.App) {
+    if app.name_bar == ui.NO_WIDGET { return }
+    app.name_action = 2
+    app.name_row = -1
+    if app.name_label != ui.NO_WIDGET { ui.set_text(app.name_label, "Save these tabs as") }
+    _s = ui.ui_set_s(app.name_state, "")
+    ui.set_text(app.name_field, "")
+    ui.set_hidden(app.name_bar, 0)
+    ui.focus(app.name_field)
+}
+
+// What the name row was for, and what was typed into it.
+commit_name(app: *session.App, typed: string) {
+    if app.name_action == 1 {
+        session.tab_rename(app, app.name_row, typed)
+    } else if app.name_action == 2 {
+        session.tab_sets_save(app, typed)
+        // A set saved now is offered now, not at the next start: the menu
+        // is built once, but an item can be added to it afterwards.
+        add_set_item(app, typed, session.tab_sets_count(app) - 1)
+    }
+    ui.set_hidden(app.name_bar, 1)
+    app.name_action = 0
+    app.name_row = -1
+}
+
+// One set in the Tab menu, added after the menu was built.
+add_set_item(app: *session.App, name: string, i: int) {
+    if app.tab_menu == 0 { return }
+    h = ui.command("Set: ${name}", "", || { session.tab_sets_use(app, i) })
+    ui.menu_item_command(app.tab_menu, h)
+}
+
+// The sets the config declared: a name, and the folders one per line,
+// each expanded the way every path in the config is.
+define_configured_sets(c: *Config, app: *session.App) {
+    for (si = 0; si < c.ntsets; si++) {
+        sentry = c.tsets[si]
+        stab = string.index_of(sentry, "\t")
+        sname = sentry
+        sbody = sentry
+        if stab > 0 {
+            sname = string.substring(sentry, 0, stab)
+            sbody = string.substring(sentry, stab + 1, string.length(sentry))
+        }
+        slines = string.string_split(sbody, "\n")
+        sn = string.string_array_size(slines)
+        // Counted first, so the array holds exactly the folders and no
+        // empty ones: a set of three folders is three tabs, not three
+        // tabs and a couple of blanks.
+        scount = 0
+        for (sk = 0; sk < sn; sk++) {
+            if string.length(string.string_array_get(slines, sk)) > 0 {
+                scount = scount + 1
+            }
+        }
+        spaths = make([]string, scount)
+        scount = 0
+        for (sk = 0; sk < sn; sk++) {
+            sp = string.string_array_get(slines, sk)
+            if string.length(sp) == 0 { continue }
+            spaths[scount] = expand(sp)
+            scount = scount + 1
+        }
+        string.string_array_free(slines)
+        if scount > 0 { session.tab_sets_define(app, sname, spaths) }
     }
 }
 
@@ -820,6 +1045,39 @@ run_saved(app: *session.App, c: *Config, i: int) {
 build_menu_bar(c: *Config, app: *session.App) {
     bar = ui.menu_bar()
 
+    // Tab, first: it is what every other menu acts on.
+    tabm = ui.menu("Tab")
+    app.tab_menu = tabm
+    add_item(tabm, c, "tab.new")
+    add_item(tabm, c, "tab.close")
+    add_item(tabm, c, "tab.reopen")
+    ui.menu_separator(tabm)
+    add_item(tabm, c, "tab.next")
+    add_item(tabm, c, "tab.prev")
+    ui.menu_separator(tabm)
+    add_item(tabm, c, "tab.duplicate")
+    add_item(tabm, c, "tab.rename")
+    add_item(tabm, c, "tab.pin")
+    add_item(tabm, c, "tab.lock")
+    add_item(tabm, c, "tab.freeze")
+    ui.menu_separator(tabm)
+    add_item(tabm, c, "tab.close_others")
+    ui.menu_separator(tabm)
+    add_item(tabm, c, "tab.sets.save")
+    // The sets, each a command of its own: the closure takes the loop's
+    // `i` by value, one binding per iteration, so every item switches to
+    // the set it was made for. Read off the live collection rather than
+    // the config, so the indices are the ones the session counts by.
+    nsets = session.tab_sets_count(app)
+    if nsets > 0 { ui.menu_separator(tabm) }
+    for (i = 0; i < nsets; i++) {
+        at = i
+        label = session.tab_sets_name(app, i)
+        h = ui.command("Set: ${label}", "", || { session.tab_sets_use(app, at) })
+        ui.menu_item_command(tabm, h)
+    }
+    ui.menu_bar_add(bar, tabm)
+
     gonav = ui.menu("Go")
     add_item(gonav, c, "nav.back")
     add_item(gonav, c, "nav.forward")
@@ -917,6 +1175,58 @@ declare_commands(c: *Config, app: *session.App) {
         ui.command("Up one folder", "Cmd+↑", || { session.go_up(app) }))
     register(c, "nav.reload", "Reload", "Cmd+R", "Go",
         ui.command("Reload", "Cmd+R", || { session.navigate(app, app.path) }))
+
+    // Tab. Every one of them is a command with an id, so a user's config
+    // can hide, rename or re-key it without rewriting it.
+    register(c, "tab.new", "New Tab", "Cmd+T", "Tab",
+        ui.command("New Tab", "Cmd+T", || { new_tab_here(app) }))
+    register(c, "tab.close", "Close Tab", "Cmd+W", "Tab",
+        ui.command("Close Tab", "Cmd+W", || { session.tab_close_active(app) }))
+    register(c, "tab.reopen", "Reopen Closed Tab", "Cmd+Shift+T", "Tab",
+        ui.command("Reopen Closed Tab", "Cmd+Shift+T", || { session.tab_reopen(app) }))
+    register(c, "tab.next", "Next Tab", "Ctrl+Tab", "Tab",
+        ui.command("Next Tab", "Ctrl+Tab", || { session.tab_next(app) }))
+    register(c, "tab.prev", "Previous Tab", "Ctrl+Shift+Tab", "Tab",
+        ui.command("Previous Tab", "Ctrl+Shift+Tab", || { session.tab_prev(app) }))
+    register(c, "tab.duplicate", "Duplicate Tab", "", "Tab",
+        ui.command("Duplicate Tab", "", || {
+            session.tab_duplicate(app, session.tab_active(app))
+        }))
+    register(c, "tab.rename", "Rename Tab…", "", "Tab",
+        ui.command("Rename Tab…", "", || {
+            begin_tab_rename(app, session.tab_active(app))
+        }))
+    register(c, "tab.pin", "Pin Tab", "", "Tab",
+        ui.command("Pin Tab", "", || {
+            i = session.tab_active(app)
+            session.tab_pin(app, i, 1 - session.tab_is_pinned_at(app, i))
+        }))
+    register(c, "tab.lock", "Lock Tab", "", "Tab",
+        ui.command("Lock Tab", "", || {
+            i = session.tab_active(app)
+            session.tab_lock(app, i, 1 - session.tab_is_locked_at(app, i))
+        }))
+    register(c, "tab.freeze", "Freeze Tab", "", "Tab",
+        ui.command("Freeze Tab", "", || {
+            i = session.tab_active(app)
+            session.tab_freeze(app, i, 1 - session.tab_is_frozen_at(app, i))
+        }))
+    register(c, "tab.close_others", "Close Other Tabs", "", "Tab",
+        ui.command("Close Other Tabs", "", || {
+            session.tab_close_others(app, session.tab_active(app))
+        }))
+    register(c, "tab.sets.save", "Save These Tabs as a Set…", "", "Tab",
+        ui.command("Save These Tabs as a Set…", "", || { begin_set_name(app) }))
+    // Cmd+1 … Cmd+9 go to that tab, as in a browser. The closure takes
+    // the loop's `at` by value, one binding per iteration, so each one
+    // goes to the tab it was made for.
+    for (n = 1; n <= 9; n++) {
+        at = n
+        register(c, "tab.goto${at}", "Tab ${at}", "Cmd+${at}", "Tab",
+            ui.command("Tab ${at}", "Cmd+${at}", || {
+                if at <= session.tab_count(app) { session.tab_goto(app, at - 1) }
+            }))
+    }
 
     // View
     register(c, "view.toggle_hidden", "Show hidden files", "Cmd+Shift+.", "View",

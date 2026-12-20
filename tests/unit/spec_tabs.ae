@@ -1,0 +1,379 @@
+// spec_tabs — the tab collection, with no window and no folder on disk.
+//
+// The rules these specs exist to hold:
+//
+//   * the last tab cannot be closed, and neither can a locked or frozen
+//     one — the two lock levels PROMPT.md §2 asks for;
+//   * a pinned tab stays at the front of the strip, through an add and
+//     through a drag;
+//   * closing remembers the path, so "reopen" brings it back;
+//   * the active tab follows a drag, and a move never loses a tab;
+//   * a set round-trips through the one string it travels as.
+//
+// Nothing here builds a widget or lists a folder: the collection is data,
+// and that is the point of it being a module of its own.
+
+import std.spec
+import std.string
+import tabs
+import model
+
+// ── Helpers ──────────────────────────────────────────────────────────
+
+// A collection of `n` tabs named t0 … tn-1, the first one active.
+strip_of(n: int) -> *tabs.Tabs {
+    ts = tabs.tabs_new()
+    for (i = 0; i < n; i++) {
+        tabs.tabs_add(ts, "/folder${i}", "t${i}", 0)
+    }
+    tabs.tabs_set_active(ts, 0)
+    return ts
+}
+
+// The names in strip order, as one string — the whole order in one
+// assertion, so a move that loses a tab is obvious rather than puzzling.
+order_of(ts: *tabs.Tabs) -> string {
+    out = ""
+    n = tabs.tabs_count(ts)
+    for (i = 0; i < n; i++) {
+        if i > 0 { out = "${out} " }
+        out = "${out}${tabs.tabs_get(ts, i).name}"
+    }
+    return out
+}
+
+adding() {
+    fw = spec.init()
+
+    spec.describe(fw, "opening tabs") {
+        spec.it("a new tab goes to the end of an ordinary strip") callback {
+            ts = strip_of(2)
+            at = tabs.tabs_add(ts, "/three", "t2", 0)
+            spec.assert_eq(at, 2, "it is third")
+            spec.assert_eq(tabs.tabs_count(ts), 3, "and there are three")
+            spec.assert_str_eq(order_of(ts), "t0 t1 t2", "the order is the order")
+            tabs.tabs_free(ts)
+        }
+        spec.it("a pinned tab goes to the front, ahead of the ordinary ones") callback {
+            ts = strip_of(2)
+            at = tabs.tabs_add(ts, "/pinned", "P", 1)
+            spec.assert_eq(at, 0, "the pin takes the first place")
+            spec.assert_str_eq(order_of(ts), "P t0 t1", "and the rest follow")
+            tabs.tabs_free(ts)
+        }
+        spec.it("a second pin goes after the first, not after everything") callback {
+            ts = strip_of(1)
+            tabs.tabs_add(ts, "/p1", "P1", 1)
+            tabs.tabs_add(ts, "/p2", "P2", 1)
+            spec.assert_str_eq(order_of(ts), "P1 P2 t0", "both pins hold the front")
+            tabs.tabs_free(ts)
+        }
+        spec.it("the same folder can be open in two tabs") callback {
+            ts = strip_of(1)
+            tabs.tabs_add(ts, "/folder0", "again", 0)
+            spec.assert_eq(tabs.tabs_count(ts), 2, "two tabs")
+            spec.assert_eq(tabs.tabs_index_of_path(ts, "/folder0"), 0,
+                "and the first is the one a click finds")
+            tabs.tabs_free(ts)
+        }
+        spec.it("a path that is not open is not found") callback {
+            ts = strip_of(1)
+            spec.assert_eq(tabs.tabs_index_of_path(ts, "/nowhere"), -1, "nothing there")
+            tabs.tabs_free(ts)
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+closing() {
+    fw = spec.init()
+
+    spec.describe(fw, "closing tabs") {
+        spec.it("the last tab cannot be closed") callback {
+            ts = tabs.tabs_new()
+            tabs.tabs_add(ts, "/only", "only", 0)
+            spec.assert_eq(tabs.tabs_can_close(ts, 0), 0, "refused")
+            spec.assert_eq(tabs.tabs_close(ts, 0), 0, "and closing says no")
+            spec.assert_eq(tabs.tabs_count(ts), 1, "it is still there")
+            tabs.tabs_free(ts)
+        }
+        spec.it("a locked tab cannot be closed, an ordinary one can") callback {
+            ts = strip_of(2)
+            tabs.tabs_lock(ts, 0, 1)
+            spec.assert_eq(tabs.tabs_can_close(ts, 0), 0, "the locked one refuses")
+            spec.assert_eq(tabs.tabs_close(ts, 0), 0, "closing says no")
+            spec.assert_eq(tabs.tabs_can_close(ts, 1), 1, "the other one does not")
+            spec.assert_eq(tabs.tabs_close(ts, 1), 1, "and it closes")
+            spec.assert_str_eq(order_of(ts), "t0", "only the locked one is left")
+            tabs.tabs_free(ts)
+        }
+        spec.it("a frozen tab cannot be closed either") callback {
+            ts = strip_of(2)
+            tabs.tabs_freeze(ts, 0, 1)
+            spec.assert_eq(tabs.tabs_can_close(ts, 0), 0, "refused")
+            spec.assert_eq(tabs.tabs_close(ts, 0), 0, "closing says no")
+            spec.assert_eq(tabs.tabs_get(ts, 0).frozen, 1, "still frozen")
+            // Freezing pins, because a home tab should not drift. It does
+            // not set the other lock: `tabs_can_close` refuses a frozen
+            // tab on its own account, and unfreezing must give the tab
+            // back rather than leave it locked by a mark nobody chose.
+            spec.assert_eq(tabs.tabs_get(ts, 0).pinned, 1, "and pins")
+            spec.assert_eq(tabs.tabs_get(ts, 0).locked, 0, "but does not lock")
+            tabs.tabs_freeze(ts, 0, 0)
+            spec.assert_eq(tabs.tabs_can_close(ts, 0), 1, "and unfreezing lets it go")
+            spec.assert_eq(tabs.tabs_get(ts, 0).pinned, 0,
+                "and takes the pin the freeze put there back off")
+            tabs.tabs_free(ts)
+        }
+        spec.it("closing a tab remembers its path for reopen") callback {
+            ts = strip_of(3)
+            _r = tabs.tabs_close(ts, 1)
+            spec.assert_eq(tabs.tabs_closed_count(ts), 1, "one remembered")
+            spec.assert_str_eq(order_of(ts), "t0 t2", "the strip closed over it")
+            back = tabs.tabs_closed_pop(ts)
+            spec.assert_str_eq(back, "/folder1", "the path comes back")
+            spec.assert_eq(tabs.tabs_closed_count(ts), 0, "and the stack is empty")
+            spec.assert_str_eq(tabs.tabs_closed_pop(ts), "", "then there is nothing")
+            tabs.tabs_free(ts)
+        }
+        spec.it("closing leaves the active tab in range") callback {
+            ts = strip_of(3)
+            tabs.tabs_set_active(ts, 2)
+            _r = tabs.tabs_close(ts, 2)
+            spec.assert_true(tabs.tabs_active(ts) < tabs.tabs_count(ts),
+                "the active tab is still one of them (${tabs.tabs_active(ts)})")
+            tabs.tabs_free(ts)
+        }
+        spec.it("a closed tab's own state does not outlive it") callback {
+            // The tab holds two listings and the switches; freeing the
+            // collection must take them with it. Checked by building a
+            // collection large enough that a leak would be obvious in a
+            // long run, and closing every one of them.
+            ts = tabs.tabs_new()
+            for (i = 0; i < 50; i++) { tabs.tabs_add(ts, "/f${i}", "t${i}", 0) }
+            tabs.tabs_set_active(ts, 0)
+            while tabs.tabs_count(ts) > 1 { _r = tabs.tabs_close(ts, 1) }
+            spec.assert_eq(tabs.tabs_count(ts), 1, "one left")
+            spec.assert_eq(tabs.tabs_closed_count(ts), 49, "49 remembered")
+            tabs.tabs_free(ts)
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+moving() {
+    fw = spec.init()
+
+    spec.describe(fw, "dragging tabs") {
+        spec.it("a tab dragged right lands where the gesture said") callback {
+            ts = strip_of(4)
+            tabs.tabs_move(ts, 0, 2)
+            spec.assert_str_eq(order_of(ts), "t1 t2 t0 t3", "t0 is now third")
+            tabs.tabs_free(ts)
+        }
+        spec.it("a tab dragged left lands where the gesture said") callback {
+            ts = strip_of(4)
+            tabs.tabs_move(ts, 3, 1)
+            spec.assert_str_eq(order_of(ts), "t0 t3 t1 t2", "t3 is now second")
+            tabs.tabs_free(ts)
+        }
+        spec.it("dropping a tab where it already is changes nothing") callback {
+            ts = strip_of(3)
+            tabs.tabs_move(ts, 1, 1)
+            spec.assert_str_eq(order_of(ts), "t0 t1 t2", "untouched")
+            tabs.tabs_free(ts)
+        }
+        spec.it("no tab is lost or doubled by a move") callback {
+            ts = strip_of(5)
+            tabs.tabs_move(ts, 0, 4)
+            tabs.tabs_move(ts, 4, 0)
+            tabs.tabs_move(ts, 2, 3)
+            spec.assert_eq(tabs.tabs_count(ts), 5, "still five")
+            seen = ""
+            for (i = 0; i < 5; i++) {
+                name = tabs.tabs_get(ts, i).name
+                spec.assert_true(string.contains(order_of(ts), name) == 1,
+                    "${name} is still on the strip")
+                seen = "${seen}${name} "
+            }
+            spec.assert_eq(string.length(seen), 5 * 3, "five names, no extras")
+            tabs.tabs_free(ts)
+        }
+        spec.it("the active tab follows the one it was dragged") callback {
+            ts = strip_of(4)
+            tabs.tabs_set_active(ts, 0)
+            tabs.tabs_move(ts, 0, 2)
+            spec.assert_eq(tabs.tabs_active(ts), 2, "it moved with its tab")
+            tabs.tabs_set_active(ts, 3)
+            tabs.tabs_move(ts, 0, 2)
+            spec.assert_eq(tabs.tabs_active(ts), 3, "and the others shift around it")
+            tabs.tabs_free(ts)
+        }
+        spec.it("a pinned tab dragged past the ordinary ones comes back") callback {
+            ts = tabs.tabs_new()
+            tabs.tabs_add(ts, "/p", "P", 1)
+            tabs.tabs_add(ts, "/a", "A", 0)
+            tabs.tabs_add(ts, "/b", "B", 0)
+            tabs.tabs_move(ts, 0, 2)
+            spec.assert_str_eq(order_of(ts), "P A B", "the pin holds the front")
+            tabs.tabs_free(ts)
+        }
+        spec.it("an ordinary tab dragged into the pinned block goes behind it") callback {
+            ts = tabs.tabs_new()
+            tabs.tabs_add(ts, "/p", "P", 1)
+            tabs.tabs_add(ts, "/a", "A", 0)
+            tabs.tabs_add(ts, "/b", "B", 0)
+            tabs.tabs_move(ts, 2, 0)
+            spec.assert_str_eq(order_of(ts), "P B A", "B is behind the pin, not in front")
+            tabs.tabs_free(ts)
+        }
+        spec.it("an out-of-range move is refused, not a crash") callback {
+            ts = strip_of(2)
+            tabs.tabs_move(ts, 0, 9)
+            tabs.tabs_move(ts, 9, 0)
+            tabs.tabs_move(ts, -1, 0)
+            spec.assert_str_eq(order_of(ts), "t0 t1", "untouched")
+            tabs.tabs_free(ts)
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+naming() {
+    fw = spec.init()
+
+    spec.describe(fw, "naming and marking tabs") {
+        spec.it("a rename sticks, and says the tab was named by hand") callback {
+            ts = strip_of(1)
+            tabs.tabs_rename(ts, 0, "Work")
+            spec.assert_str_eq(tabs.tabs_get(ts, 0).name, "Work", "it is called Work")
+            spec.assert_eq(tabs.tabs_get(ts, 0).renamed, 1, "by hand")
+            tabs.tabs_rename(ts, 0, "")
+            spec.assert_str_eq(tabs.tabs_get(ts, 0).name, "Work", "an empty name changes nothing")
+            tabs.tabs_free(ts)
+        }
+        spec.it("the default name is the folder's own") callback {
+            spec.assert_str_eq(tabs.tab_default_name("/Users/paul/Projects"), "Projects",
+                "the last piece")
+            spec.assert_str_eq(tabs.tab_default_name("/"), "/", "the root is the root")
+            spec.assert_str_eq(tabs.tab_default_name(""), "New tab", "and nothing is a new tab")
+        }
+        spec.it("the label shows the pin and the lock") callback {
+            ts = strip_of(1)
+            spec.assert_str_eq(tabs.tab_label(tabs.tabs_get(ts, 0)), "t0", "plain")
+            tabs.tabs_pin(ts, 0, 1)
+            spec.assert_str_eq(tabs.tab_label(tabs.tabs_get(ts, 0)), "📌 t0", "pinned")
+            tabs.tabs_lock(ts, 0, 1)
+            spec.assert_str_eq(tabs.tab_label(tabs.tabs_get(ts, 0)), "📌 t0 🔒", "and locked")
+            tabs.tabs_free(ts)
+        }
+        spec.it("next and previous wrap at either end") callback {
+            ts = strip_of(3)
+            tabs.tabs_set_active(ts, 2)
+            spec.assert_eq(tabs.tabs_next(ts), 0, "the last wraps to the first")
+            tabs.tabs_set_active(ts, 0)
+            spec.assert_eq(tabs.tabs_prev(ts), 2, "the first wraps to the last")
+            tabs.tabs_set_active(ts, 1)
+            spec.assert_eq(tabs.tabs_next(ts), 2, "and the middle just goes on")
+            tabs.tabs_free(ts)
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+switches() {
+    fw = spec.init()
+
+    spec.describe(fw, "the switches a new tab inherits") {
+        spec.it("a copy of the switches carries every one of them") callback {
+            src = model.view_opts_new()
+            src.show_hidden = 1
+            src.filter = "readme"
+            src.fuzzy = 0
+            src.case_sensitive = 1
+            src.ignore_accents = 1
+            src.folders_first = 0
+            src.fold = 0
+            src.group = model.GROUP_KIND
+            src.keys = make([]model.SortKey, 2)
+            src.keys[0] = model.SortKey { col: model.COL_MTIME, desc: 1 }
+            src.keys[1] = model.SortKey { col: model.COL_NAME, desc: 0 }
+            src.nkeys = 2
+            o = tabs.opts_copy(src)
+            spec.assert_eq(o.show_hidden, 1, "hidden")
+            spec.assert_str_eq(o.filter, "readme", "the filter")
+            spec.assert_eq(o.fuzzy, 0, "fuzzy off")
+            spec.assert_eq(o.case_sensitive, 1, "case")
+            spec.assert_eq(o.ignore_accents, 1, "accents")
+            spec.assert_eq(o.folders_first, 0, "folders mixed in")
+            spec.assert_eq(o.group, model.GROUP_KIND, "the grouping")
+            spec.assert_eq(o.nkeys, 2, "two sort keys")
+            spec.assert_eq(o.keys[0].col, model.COL_MTIME, "the first key")
+            spec.assert_eq(o.keys[0].desc, 1, "running down")
+            spec.assert_eq(o.keys[1].col, model.COL_NAME, "the second key")
+            spec.assert_eq(o.quick, 0, "and never the quick first paint")
+            heap.free(o)
+            heap.free(src)
+        }
+        spec.it("a copy is a copy: changing it leaves the original alone") callback {
+            src = model.view_opts_new()
+            src.group = model.GROUP_DATE
+            o = tabs.opts_copy(src)
+            o.group = model.GROUP_SIZE
+            spec.assert_eq(src.group, model.GROUP_DATE, "the original kept its grouping")
+            heap.free(o)
+            heap.free(src)
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+sets() {
+    fw = spec.init()
+
+    spec.describe(fw, "named tab sets") {
+        spec.it("a set keeps the paths, the names and the active one") callback {
+            ts = tabs.tabs_new()
+            paths = make([]string, 2)
+            paths[0] = "/a"
+            paths[1] = "/b"
+            names = make([]string, 2)
+            names[0] = "A"
+            names[1] = "B"
+            tabs.tabs_sets_add(ts, "Work", paths, names, 1)
+            spec.assert_eq(tabs.tabs_sets_count(ts), 1, "one set")
+            spec.assert_str_eq(tabs.tabs_sets_name(ts, 0), "Work", "by that name")
+            p = tabs.tabs_sets_paths(ts, 0)
+            spec.assert_eq(p.len, 2, "two paths")
+            spec.assert_str_eq(p[1], "/b", "the second")
+            n = tabs.tabs_sets_names(ts, 0)
+            spec.assert_str_eq(n[0], "A", "and the first name")
+            spec.assert_eq(tabs.tabs_sets_active(ts, 0), 1, "which one was active")
+            tabs.tabs_free(ts)
+        }
+        spec.it("clearing the sets leaves the collection usable") callback {
+            ts = tabs.tabs_new()
+            tabs.tabs_sets_add(ts, "Work", make([]string, 0), make([]string, 0), 0)
+            tabs.tabs_sets_clear(ts)
+            spec.assert_eq(tabs.tabs_sets_count(ts), 0, "none left")
+            at = tabs.tabs_add(ts, "/a", "A", 0)
+            spec.assert_eq(at, 0, "and a tab can still be added")
+            tabs.tabs_free(ts)
+        }
+        // How a set travels through the state file is `state`'s business,
+        // and spec_state.ae round-trips it there — as a JSON array, so a
+        // folder whose name holds a tab or a quote survives it.
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    rc = 0
+    rc = rc + adding()
+    rc = rc + closing()
+    rc = rc + moving()
+    rc = rc + naming()
+    rc = rc + switches()
+    rc = rc + sets()
+    return rc
+}

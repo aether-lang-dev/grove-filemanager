@@ -1,0 +1,306 @@
+// appstate — the app's own state file.
+//
+// (Not `state`: that is a reserved word in Aether, and a module named for
+// it would have to be escaped at every use.)
+//
+// What the app changes about itself and a person did not write: the tabs
+// that were open, which one was active, what was closed, and the named tab
+// sets. Everything a person would write by hand lives in their
+// `my-explorer.ae` (PROMPT.md §9); this is the other half, and it is JSON
+// because std.json writes and reads and nothing else is needed for it.
+//
+// The path is $GROVE_STATE when that is set — which is how a test drives
+// the app without touching the real home folder — and otherwise
+// $XDG_STATE_HOME/grove/state.json, or ~/.config/grove/state.json.
+//
+// Reading is forgiving: a missing file is a first run, and a file that
+// will not parse is reported and ignored rather than fatal. The app opens
+// on its start folder either way; a corrupt state file must not be a
+// reason the explorer will not start.
+//
+// A set's paths are held flat, one array for every set with a count each,
+// because Aether has no `make([][]string, n)` — and the accessors below
+// are the only way callers see it, so the flatness stays here.
+
+exports(
+    Saved, saved_new, saved_free, saved_add_set,
+    state_path, state_read, state_write, saved_error,
+    set_count, set_name, set_active, set_paths_of, set_path_count, set_path_at
+)
+
+import std.string
+import std.fs
+import std.os (os_getenv)
+import std.json
+
+// Bumped when the shape changes, so a file written by an older build can
+// be recognised rather than half-read.
+const STATE_VERSION = 1
+
+struct Saved {
+    // 1 when a file was read and it parsed. 0 means "first run, or it
+    // could not be read" — and `error` says which.
+    ok: int
+    error: string
+
+    // the tabs, in strip order
+    paths: string[]
+    names: string[]
+    pinned: int[]
+    locked: int[]
+    frozen: int[]
+    active: int
+
+    // what was closed, most recent last
+    closed: string[]
+
+    // the named sets: one name and one active index per set, and every
+    // set's paths end to end in `set_paths`
+    set_names: string[]
+    set_active: int[]
+    set_counts: int[]
+    set_paths: string[]
+}
+
+saved_new() -> *Saved {
+    s = heap.new(Saved)
+    s.ok = 0
+    s.error = ""
+    s.paths = make([]string, 0)
+    s.names = make([]string, 0)
+    s.pinned = make([]int, 0)
+    s.locked = make([]int, 0)
+    s.frozen = make([]int, 0)
+    s.active = -1
+    s.closed = make([]string, 0)
+    s.set_names = make([]string, 0)
+    s.set_active = make([]int, 0)
+    s.set_counts = make([]int, 0)
+    s.set_paths = make([]string, 0)
+    return s
+}
+
+saved_free(s: *Saved) {
+    if s != null { heap.free(s) }
+}
+
+saved_error(s: *Saved) -> string {
+    if s == null { return "" }
+    return s.error
+}
+
+// Where the state file lives.
+state_path() -> string {
+    p = os_getenv("GROVE_STATE")
+    if string.length(p) > 0 { return p }
+    xdg = os_getenv("XDG_STATE_HOME")
+    if string.length(xdg) > 0 { return "${xdg}/grove/state.json" }
+    home = os_getenv("HOME")
+    if string.length(home) > 0 { return "${home}/.config/grove/state.json" }
+    return "grove-state.json"
+}
+
+// ── The sets, read back ──────────────────────────────────────────────
+
+set_count(s: *Saved) -> int { return s.set_names.len }
+
+set_name(s: *Saved, i: int) -> string {
+    if i < 0 || i >= s.set_names.len { return "" }
+    return s.set_names[i]
+}
+
+set_active(s: *Saved, i: int) -> int {
+    if i < 0 || i >= s.set_active.len { return -1 }
+    return s.set_active[i]
+}
+
+set_path_count(s: *Saved, i: int) -> int {
+    if i < 0 || i >= s.set_counts.len { return 0 }
+    return s.set_counts[i]
+}
+
+// How many paths set `i` has before it, in the flat array.
+set_offset(s: *Saved, i: int) -> int {
+    at = 0
+    for (k = 0; k < i && k < s.set_counts.len; k++) { at = at + s.set_counts[k] }
+    return at
+}
+
+set_path_at(s: *Saved, i: int, k: int) -> string {
+    at = set_offset(s, i) + k
+    if at < 0 || at >= s.set_paths.len { return "" }
+    return s.set_paths[at]
+}
+
+// One set's paths, gathered into an array the caller owns.
+set_paths_of(s: *Saved, i: int) -> string[] {
+    n = set_path_count(s, i)
+    out = make([]string, n)
+    for (k = 0; k < n; k++) { out[k] = set_path_at(s, i, k) }
+    return out
+}
+
+// ── Building one ─────────────────────────────────────────────────────
+
+// Add a set to a Saved on the way in. `paths` is copied into the flat
+// array; the caller keeps its own.
+saved_add_set(s: *Saved, name: string, paths: string[], active: int) {
+    s.set_names = push_str(s.set_names, name)
+    s.set_active = push_int(s.set_active, active)
+    s.set_counts = push_int(s.set_counts, paths.len)
+    for (i = 0; i < paths.len; i++) { s.set_paths = push_str(s.set_paths, paths[i]) }
+}
+
+// ── Reading ──────────────────────────────────────────────────────────
+
+state_read(path: string) -> *Saved {
+    s = saved_new()
+    if fs.exists(path) == 0 { return s }
+    text, rerr = fs.read(path)
+    if string.length(rerr) != 0 {
+        s.error = rerr
+        return s
+    }
+    doc, perr = json.parse(text)
+    if doc == null {
+        s.error = perr
+        return s
+    }
+    tabs, _t = json.object_get(doc, "tabs")
+    if tabs != null {
+        n = json.json_array_size(tabs)
+        for (i = 0; i < n; i++) {
+            t, _e = json.array_get(tabs, i)
+            if t == null { continue }
+            p, _perr = json.object_get(t, "path")
+            ps, _ = json.get_string(p)
+            nm, _nerr = json.object_get(t, "name")
+            ns, _ = json.get_string(nm)
+            s.paths = push_str(s.paths, ps)
+            s.names = push_str(s.names, ns)
+            s.pinned = push_int(s.pinned, read_flag(t, "pinned"))
+            s.locked = push_int(s.locked, read_flag(t, "locked"))
+            s.frozen = push_int(s.frozen, read_flag(t, "frozen"))
+        }
+    }
+    act, _a = json.object_get(doc, "active")
+    if act != null { s.active = json.json_get_int(act) }
+    cl, _c = json.object_get(doc, "closed")
+    if cl != null {
+        n = json.json_array_size(cl)
+        for (i = 0; i < n; i++) {
+            v, _e = json.array_get(cl, i)
+            vs, _ = json.get_string(v)
+            s.closed = push_str(s.closed, vs)
+        }
+    }
+    sets, _s = json.object_get(doc, "sets")
+    if sets != null {
+        n = json.json_array_size(sets)
+        for (i = 0; i < n; i++) {
+            st, _e = json.array_get(sets, i)
+            if st == null { continue }
+            nm, _nerr = json.object_get(st, "name")
+            ns, _ = json.get_string(nm)
+            paths, _p = json.object_get(st, "paths")
+            one = make([]string, 0)
+            if paths != null {
+                pn = json.json_array_size(paths)
+                for (k = 0; k < pn; k++) {
+                    v, _e2 = json.array_get(paths, k)
+                    vs, _ = json.get_string(v)
+                    one = push_str(one, vs)
+                }
+            }
+            sa = 0
+            sav, _a2 = json.object_get(st, "active")
+            if sav != null { sa = json.json_get_int(sav) }
+            saved_add_set(s, ns, one, sa)
+        }
+    }
+    json.json_free(doc)
+    s.ok = 1
+    return s
+}
+
+// A flag, read as 0 when it is not there: a file written before the mark
+// existed still loads, and the tab is simply not marked.
+read_flag(t: ptr, key: string) -> int {
+    v, _e = json.object_get(t, key)
+    if v == null { return 0 }
+    return json.json_get_int(v)
+}
+
+push_str(arr: string[], v: string) -> string[] {
+    wider = make([]string, arr.len + 1)
+    for (i = 0; i < arr.len; i++) { wider[i] = arr[i] }
+    wider[arr.len] = v
+    return wider
+}
+
+push_int(arr: int[], v: int) -> int[] {
+    wider = make([]int, arr.len + 1)
+    for (i = 0; i < arr.len; i++) { wider[i] = arr[i] }
+    wider[arr.len] = v
+    return wider
+}
+
+// ── Writing ──────────────────────────────────────────────────────────
+//
+// The whole file, every time: it is a few hundred bytes, and a state file
+// half-written is worse than none.
+
+state_write(path: string, s: *Saved) -> string {
+    if s == null { return "nothing to write" }
+    root = json.obj()
+    _v = json.set(root, "version", json.from_int(STATE_VERSION))
+    tabs = json.arr()
+    n = s.paths.len
+    for (i = 0; i < n; i++) {
+        t = json.obj()
+        _n = json.set(t, "path", json.str(at(s.paths, i, n)))
+        _m = json.set(t, "name", json.str(at(s.names, i, n)))
+        _p = json.set(t, "pinned", json.from_int(at_i(s.pinned, i, n)))
+        _l = json.set(t, "locked", json.from_int(at_i(s.locked, i, n)))
+        _f = json.set(t, "frozen", json.from_int(at_i(s.frozen, i, n)))
+        _a = json.push(tabs, t)
+    }
+    _t = json.set(root, "tabs", tabs)
+    _ac = json.set(root, "active", json.from_int(s.active))
+    closed = json.arr()
+    for (i = 0; i < s.closed.len; i++) {
+        _c = json.push(closed, json.str(s.closed[i]))
+    }
+    _cl = json.set(root, "closed", closed)
+    sets = json.arr()
+    for (i = 0; i < s.set_names.len; i++) {
+        st = json.obj()
+        _sn = json.set(st, "name", json.str(s.set_names[i]))
+        one = json.arr()
+        for (k = 0; k < set_path_count(s, i); k++) {
+            _sp = json.push(one, json.str(set_path_at(s, i, k)))
+        }
+        _sp2 = json.set(st, "paths", one)
+        _sa = json.set(st, "active", json.from_int(set_active(s, i)))
+        _st = json.push(sets, st)
+    }
+    _se = json.set(root, "sets", sets)
+    text, enc_err = json.encode(root)
+    json.json_free(root)
+    if string.length(enc_err) != 0 { return enc_err }
+    dir = fs.path_dirname(path)
+    if string.length(dir) > 0 { _m = fs.mkdir_p(dir) }
+    return fs.write(path, text)
+}
+
+// An element, or "" when the arrays disagree — a state file half-written
+// by an older build should load what it can, not crash.
+at(arr: string[], i: int, n: int) -> string {
+    if i < 0 || i >= n || i >= arr.len { return "" }
+    return arr[i]
+}
+
+at_i(arr: int[], i: int, n: int) -> int {
+    if i < 0 || i >= n || i >= arr.len { return 0 }
+    return arr[i]
+}

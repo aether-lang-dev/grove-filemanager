@@ -6,7 +6,7 @@ from it, which aether-ui widget or Aether module does each job, how to shape
 the code in the builder style, the order to build in, how to test, and what
 is known to be missing.
 
-Set up on 2026-12-19; step 6 (search) landed 2026-12-20. Aether 0.1002.0
+Set up on 2026-12-19; search and tabs landed 2026-12-20. Aether 0.1002.0
 is installed (`ae version`; `ae upgrade` for anything newer). aether-ui is
 the submodule `ext/aether-ui`
 (https://github.com/aether-lang-dev/aether-ui, pinned at c1537a4c).
@@ -195,12 +195,10 @@ drive with no window.
 Each step ends green (`./run_tests.sh`), with screenshots looked at, a
 `PROGRESS.md` entry and a commit.
 
-Steps 1–6 and the preview are **done** — see §11 for what exists and what
-it measured. What is left, in the order to take it:
+Everything before this list is **done** — see §11 for what exists and what
+it measured. Step 6 (tabs) landed 2026-12-20. What is left, in the order
+to take it:
 
-6. **Tabs** — browser-grade: middle-click or Cmd/Ctrl-click opens in a
-   background tab, drag to reorder, close/reopen/duplicate/rename/pin, two
-   lock levels, restored on restart, named tab sets.
 7. **Two panes** — source and target, the pane keys; copy and move go
    "over there" with one key.
 8. **The command palette and type-ahead** — Cmd/Ctrl+Shift+P runs any
@@ -283,9 +281,10 @@ and would otherwise be paid for twice.
 
 ### What exists
 
-`app/` holds the explorer in seven modules, `./run_tests.sh` is green
-(43 unit specs over `model`, `fsops` and `search`; 20 driver specs over the
-real window), and `./build.sh && ./run.sh` opens it.
+`app/` holds the explorer in nine modules, `./run_tests.sh` is green
+(86 unit specs over `model`, `fsops`, `search`, `tabs` and `appstate`;
+44 driver specs over the real window), and `./build.sh && ./run.sh` opens
+it.
 
 - `app/model` — listing, natural sort, several sort keys, grouping,
   filtering, colour rules. No window in it; the unit specs drive it with no
@@ -301,37 +300,48 @@ real window), and `./build.sh && ./run.sh` opens it.
   slice's completion — on the UI thread — drains the matches, repaints and
   posts the next slice. That is the only shape the worker contract allows
   (one ptr in, one ptr out), and it is what makes results stream.
-- `app/explorer` — the window, commands, keys, menus, breadcrumb, rename
-  row, clash sheet, search bar, all declared in one trailing block.
+- `app/tabs` — the tab collection: what a tab holds while it is not on the
+  screen, and the rules about closing, pinning, locking and dragging.
+  Data and nothing else — no widget, no disk, no thread — so its unit spec
+  drives the whole collection with no window existing.
+- `app/appstate` — the app's own state file: the tabs that were open, the
+  closed stack, the named sets. JSON over `std.json`, forgiving on the way
+  in: a file that will not parse is reported and ignored, never fatal.
+- `app/explorer` — the window, commands, keys, menus, breadcrumb, tab
+  strip, rename row, name row, clash sheet, search bar, all declared in
+  one trailing block.
 - `app/main.ae` — the shipped defaults, in the same language a user writes.
 
-Two decisions worth remembering when the tabs come: search results are
-the session's `folder` itself while they are on screen (the browse folder
-is kept aside in `browse_folder`), which is why results sort, filter and
-act like any folder for free; and a search that is running is abandoned,
-not awaited, by anything that changes what is on screen — the slice chain
-checks the app's state on every delivery and walks away.
+Two decisions worth remembering: search results are the session's `folder`
+itself while they are on screen (the browse folder is kept aside in
+`browse_folder`), which is why results sort, filter and act like any folder
+for free; and a search that is running is abandoned, not awaited, by
+anything that changes what is on screen — the slice chain checks the app's
+state on every delivery and walks away.
 
-What step 6 of the remaining work (tabs) inherits, so it is not
+What step 7 of the remaining work (two panes) inherits, so it is not
 re-derived:
 
-- The session holds exactly ONE folder on screen — `folder`, with
-  `browse_folder` kept aside while search results are up — and the grid,
-  breadcrumb, status, rename row and search bar all read it. Tabs mean a
-  collection of those states (folder, selection, sort keys, filter, scroll,
-  the running search's id) with the chrome following the active one; the
-  chrome's hooks (`after_navigate`, `on_clash`) already go through the
-  session, so they keep working per tab.
-- aether-ui has the widget (`tabs() { tab("…") { … } }`,
-  `examples/tabs_demo`) but the app has never wired it; the tab strip is
-  chrome the app builds, and a tab's body is the pane the grid lives in.
-- "Restored on restart" and "named tab sets" need the app's own state
-  file, which does not exist yet. GAPS.md already says the toolkit is not
-  the blocker (`std.json` writes and reads); building it is part of this
-  step, and it is also where tags and column widths will land.
-- Search results live in the browse pane under a banner today; a results
-  tab is where they settle, since a tab holds the same folder machinery a
-  browse folder does.
+- A tab is the session's state put away, and the session still holds
+  exactly ONE folder on screen: `tab_put_away` writes the app into the
+  active tab, `tab_install` writes a tab into the app, and `tab_take_out`
+  is the two. Two panes means two of those collections, or one collection
+  shown twice — the first is the smaller change, and the chrome's hooks
+  (`after_navigate`, `on_clash`, `on_tabs`) already go through the session
+  per active tab, so they keep working.
+- The listings and the switches are owned by the tabs and borrowed by the
+  app. That is what let `load` hand a folder back when it replaces one;
+  keep that rule and a second pane cannot double-free a listing.
+- The strip is `each`, not aether-ui's `tabs()` — that widget is built at
+  window-build time and has no add, remove, rename or reorder (GAPS.md).
+  A second pane with its own tabs is a second `each`, and `render_tab` is
+  already a function of (app, tab, index, parent).
+- The state file is `app/appstate` and is written whenever a tab changes.
+  Two panes' tabs, the window size and the column widths all belong in
+  it; tags were always going to land there too.
+- Search results are per-tab state now (`in_results`, `search_folder`),
+  under a banner in the pane. A search left behind is stopped, not
+  awaited; its results come back with the tab.
 
 Measured, not asserted: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, and builds its whole sorted view in 168 ms; the same folder is
@@ -398,16 +408,46 @@ re-learn them.
 - **stdout is fully buffered when redirected**, so a `println` in a GUI
   program never reaches a log file before the process is killed. Debug by
   reading the driver's `/widgets`, not by printing.
+- **`state` is a reserved word**, and so is a module named for it: a
+  module called `state` has to be escaped as `` `state` `` at every use.
+  The app's state file is `app/appstate` for that reason.
+- **`make([][]string, n)` does not exist** — an array of arrays of value
+  structs cannot be made, only `T[]` of one `T`. A set of path lists is
+  held flat with a count per set, and the accessors hide the flatness.
+- **A local declared inside a builder block is not visible outside it**,
+  the same rule as a closure not seeing the local it is inside declaring.
+  A handle a later statement needs goes on the app (`app.tab_strip`), not
+  into a local.
+- **`each_update` and `reorderable` return nothing**; assigning their
+  result is a compile error (E0200). Call them as statements.
+- **The driver can drive a reorderable child**: `POST /widget/{id}/drag?x=
+  &y=&dx=&dy=` presses at (x, y) inside the child and releases (dx, dy)
+  away, and the gap the toolkit computes counts the stack's CHILDREN. The
+  geometry must be the children's, not a leaf inside one — mixing the two
+  puts the release in the wrong gap and the drag moves nothing.
+- **`POST /widget/{id}/submit` is Return in a text field**, which is how a
+  spec commits a bound field's `onsubmit`.
 
 ### Where the tests live and how to run them
 
 `./run_tests.sh unit` runs every `tests/unit/spec_*.ae` — `spec_model`,
-`spec_fsops`, `spec_search`; `./run_tests.sh ui` builds the app, makes a
-fixture with `tests/fixtures.sh`, starts it headless on a free port and
-runs every `tests/ui/spec_*.ae` against it — `spec_window`, `spec_search`.
-`./run_tests.sh` runs both.
+`spec_fsops`, `spec_search`, `spec_tabs`, `spec_appstate`;
+`./run_tests.sh ui` builds the app when any source is newer than the
+binary, makes a fixture with `tests/fixtures.sh`, starts it headless on a
+free port with a fresh `GROVE_STATE` per spec and runs every
+`tests/ui/spec_*.ae` against it — `spec_window`, `spec_search`,
+`spec_tabs`. `./run_tests.sh` runs both.
 `tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into
-`shots/`.
+`shots/`; a picture that takes doing has a script at
+`tools/shots/<name>.sh` that the shot runs first, with the port as `$1`,
+so it is reproducible from the repo rather than from whatever was clicked.
+
+Two things the harness got wrong and now gets right, because each cost a
+false green: `run_tests.sh ui` used to rebuild only when the binary was
+MISSING, so a changed app was tested as the binary that was already
+there; and every spec now runs against a fresh `GROVE_STATE`, because the
+app writes its tabs to one and a second run would otherwise open the first
+run's tabs.
 
 One driver spec is skipped on purpose — the grid-filling gap in GAPS.md —
 so that closing the gap is a one-word edit and not a test to write again.

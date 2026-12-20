@@ -1,0 +1,718 @@
+// spec_tabs — the tab strip, driven through the real app over its HTTP
+// test server.
+//
+// Everything here is read back from the running window the way a person
+// would read it: what the strip says, what the grid shows, what the
+// breadcrumb says. Nothing reads the app's own variables.
+//
+// The strip is found by its "＋", which is in that row and nowhere else:
+// its y names the row, and every button in the row is a tab, a close, or
+// the new-tab one. The breadcrumb carries a folder's name too, so a case
+// that means a TAB has to say it is looking at the strip.
+//
+// The app is started by run_tests.sh against a fixture folder it built
+// under a temporary directory, with its state file under another.
+//
+// The cases run in order against one window, and each says what it needs
+// rather than assuming what the case before it left behind.
+
+import std.spec
+import std.string
+import std.fs
+import std.json
+import std.os (os_getenv)
+import uidriver
+
+const CLOSE = "×"
+const NEWTAB = "＋"
+
+// ── Reading the window back ──────────────────────────────────────────
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+by_text(t: string) -> int { return uidriver.widget_id_by_text(t) }
+
+grid_id() -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    id = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
+            id = uidriver.field_int(w, "id")
+        }
+    }
+    json.json_free(v)
+    return id
+}
+
+// A cell IN THE GRID whose text is `t`. The sidebar has a "Documents" and
+// the strip can have a tab of that name, so a case that means a row has
+// to say it is looking at the grid.
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = grid_id()
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        if x < gx || x > gx + gw { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+double_click_in_grid(t: string) {
+    id = grid_cell(t)
+    if id == 0 { return }
+    uidriver.post_ok("/widget/${id}/double_click", "POST double click")
+}
+
+// Is the grid showing `t`?
+grid_shows(t: string) -> int { return grid_cell(t) != 0 }
+
+// Wait for the grid to show `t`, or for the waiting to run out.
+wait_grid(t: string) -> int {
+    for (i = 0; i < 60; i++) {
+        if grid_shows(t) == 1 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+// ── Reading the strip ────────────────────────────────────────────────
+
+// The y of the strip's row: the "＋" is in it and nowhere else.
+strip_y() -> int {
+    plus = by_text(NEWTAB)
+    if plus == 0 { return -1 }
+    return uidriver.widget_int_field_by_id(plus, "y")
+}
+
+// Is this widget a button in the strip's row?
+in_strip(w: ptr, y: int) -> int {
+    if string.equals(uidriver.field_str(w, "type"), "button") == 0 { return 0 }
+    if uidriver.field_int(w, "y") != y { return 0 }
+    return 1
+}
+
+// How many tabs are on the strip: the buttons in its row that are neither
+// the new-tab one nor a close.
+tab_count() -> int {
+    y = strip_y()
+    if y < 0 { return 0 }
+    v = all_widgets()
+    if v == null { return 0 }
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if in_strip(w, y) == 0 { continue }
+        t = uidriver.field_str(w, "text")
+        if string.equals(t, CLOSE) == 1 { continue }
+        if string.equals(t, NEWTAB) == 1 { continue }
+        n = n + 1
+    }
+    json.json_free(v)
+    return n
+}
+
+// How many close buttons the strip has. A locked or frozen tab has none,
+// so this is the number of tabs that CAN be closed.
+close_count() -> int {
+    y = strip_y()
+    if y < 0 { return 0 }
+    v = all_widgets()
+    if v == null { return 0 }
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if in_strip(w, y) == 0 { continue }
+        if string.equals(uidriver.field_str(w, "text"), CLOSE) == 1 { n = n + 1 }
+    }
+    json.json_free(v)
+    return n
+}
+
+// Is any tab on the strip pinned? The pin is in the label, so this reads
+// the strip rather than the app.
+strip_has_pin() -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.contains(uidriver.field_str(w, "text"), "📌") == 1 { found = 1 }
+    }
+    json.json_free(v)
+    return found
+}
+
+// The tab whose name is exactly `name`, or 0.
+tab_id_named(name: string) -> int {
+    y = strip_y()
+    if y < 0 { return 0 }
+    v = all_widgets()
+    if v == null { return 0 }
+    id = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if in_strip(w, y) == 0 { continue }
+        if string.equals(uidriver.field_str(w, "text"), name) == 0 { continue }
+        id = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return id
+}
+
+// The close button of the tab named `name`: the "×" nearest to its right.
+// A locked tab has none, and this answers 0.
+close_of(name: string) -> int {
+    lab = tab_id_named(name)
+    if lab == 0 { return 0 }
+    lx = uidriver.widget_int_field_by_id(lab, "x")
+    y = strip_y()
+    v = all_widgets()
+    if v == null { return 0 }
+    best = 0
+    bestx = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if in_strip(w, y) == 0 { continue }
+        if string.equals(uidriver.field_str(w, "text"), CLOSE) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        if x <= lx { continue }
+        if best == 0 || x < bestx { best = uidriver.field_int(w, "id"); bestx = x }
+    }
+    json.json_free(v)
+    return best
+}
+
+// The tabs' names, left to right. The strip is a handful of tabs, so the
+// order is found by selection sort over their measured x — and every
+// comparison costs a round trip, which is the honest price of reading a
+// window back rather than being told.
+strip_order() -> string[] {
+    y = strip_y()
+    if y < 0 { return make([]string, 0) }
+    v = all_widgets()
+    if v == null { return make([]string, 0) }
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if in_strip(w, y) == 0 { continue }
+        t = uidriver.field_str(w, "text")
+        if string.equals(t, CLOSE) == 1 { continue }
+        if string.equals(t, NEWTAB) == 1 { continue }
+        n = n + 1
+    }
+    ids = make([]int, n)
+    k = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if in_strip(w, y) == 0 { continue }
+        t = uidriver.field_str(w, "text")
+        if string.equals(t, CLOSE) == 1 { continue }
+        if string.equals(t, NEWTAB) == 1 { continue }
+        ids[k] = uidriver.field_int(w, "id")
+        k = k + 1
+    }
+    json.json_free(v)
+    for (i = 0; i < n; i++) {
+        best = i
+        for (j = i + 1; j < n; j++) {
+            ax = uidriver.widget_int_field_by_id(ids[best], "x")
+            bx = uidriver.widget_int_field_by_id(ids[j], "x")
+            if bx < ax { best = j }
+        }
+        if best != i { tmp = ids[i]; ids[i] = ids[best]; ids[best] = tmp }
+    }
+    out = make([]string, n)
+    for (i = 0; i < n; i++) { out[i] = uidriver.widget_text_by_id(ids[i]) }
+    return out
+}
+
+// The tab's own row: the box its name sits in, which is what a drag moves.
+row_of(name: string) -> int {
+    lab = tab_id_named(name)
+    if lab == 0 { return 0 }
+    return uidriver.widget_int_field_by_id(lab, "parent")
+}
+
+// The name row's field. The row is the one whose label says what is being
+// named — "Rename tab" or "Save these tabs as" — and the field is the
+// textfield in it.
+name_field_id() -> int {
+    lab = by_text("Rename tab")
+    if lab == 0 { lab = by_text("Save these tabs as") }
+    if lab == 0 { return 0 }
+    row = uidriver.widget_int_field_by_id(lab, "parent")
+    v = all_widgets()
+    if v == null { return 0 }
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "parent") != row { continue }
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+// Down to one tab: every close that can be clicked, clicked. A locked or
+// frozen tab cannot be, and the cases that lock one put it back.
+close_down_to_one() {
+    guard = 0
+    while tab_count() > 1 && guard < 30 {
+        guard = guard + 1
+        y = strip_y()
+        v = all_widgets()
+        found = 0
+        if v != null {
+            for (i = 0; i < json.json_array_size(v); i++) {
+                w = json.json_array_get_raw(v, i)
+                if in_strip(w, y) == 0 { continue }
+                if string.equals(uidriver.field_str(w, "text"), CLOSE) == 0 { continue }
+                found = uidriver.field_int(w, "id")
+                break
+            }
+            json.json_free(v)
+        }
+        if found == 0 { break }
+        uidriver.click_widget(found)
+        sleep(300)
+    }
+}
+
+// Up until the fixture is on the screen, so a case has somewhere known to
+// work from however the cases before it left the window.
+back_to_fixture() {
+    guard = 0
+    while grid_shows("README.md") == 0 && guard < 12 {
+        guard = guard + 1
+        up = by_text("↑")
+        if up == 0 { break }
+        uidriver.click_widget(up)
+        sleep(400)
+    }
+}
+
+// ── The specs ────────────────────────────────────────────────────────
+
+opening() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "opening tabs") {
+        spec.it("the app opens with one tab, named for the folder") callback {
+            spec.assert_eq(tab_count(), 1, "one tab on the strip")
+            spec.assert_true(tab_id_named("grove-fixture") != 0,
+                "and it is named for the folder that is open")
+        }
+        spec.it("Cmd+T opens a second tab on the same folder") callback {
+            fired = uidriver.window_key("Cmd+T")
+            spec.assert_true(fired == 1, "the key was handled")
+            sleep(400)
+            spec.assert_eq(tab_count(), 2, "two tabs now")
+        }
+        spec.it("the ＋ button opens a tab too") callback {
+            uidriver.click_widget(by_text(NEWTAB))
+            sleep(400)
+            spec.assert_eq(tab_count(), 3, "three tabs now")
+        }
+        spec.it("a tab is closed by its ×") callback {
+            spec.assert_true(close_of("grove-fixture") != 0, "the tab has a close")
+            uidriver.click_widget(close_of("grove-fixture"))
+            sleep(400)
+            spec.assert_eq(tab_count(), 2, "one went")
+            spec.assert_true(tab_id_named("grove-fixture") != 0, "and one is left")
+        }
+        spec.it("the last tab cannot be closed") callback {
+            close_down_to_one()
+            spec.assert_eq(tab_count(), 1, "down to one")
+            spec.assert_true(close_of("grove-fixture") == 0,
+                "and the last one has no close to click")
+            _fired = uidriver.window_key("Cmd+W")
+            sleep(400)
+            spec.assert_eq(tab_count(), 1, "and Cmd+W closed nothing")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+switching() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "switching between tabs") {
+        spec.it("two tabs to begin with") callback {
+            uidriver.click_widget(by_text(NEWTAB))
+            sleep(400)
+            spec.assert_eq(tab_count(), 2, "the fixture in both of them")
+        }
+        spec.it("going into a folder names the tab for it") callback {
+            double_click_in_grid("Documents")
+            spec.assert_true(wait_grid("letter.txt") == 1, "we are in Documents")
+            spec.assert_true(tab_id_named("Documents") != 0,
+                "and the strip is named for it now, not for the folder left")
+        }
+        spec.it("clicking another tab goes back to it") callback {
+            uidriver.click_widget(tab_id_named("grove-fixture"))
+            spec.assert_true(wait_grid("README.md") == 1,
+                "the fixture is back on the screen")
+            spec.assert_true(tab_id_named("Documents") != 0,
+                "and the Documents tab is still there")
+        }
+        spec.it("Cmd-clicking a folder opens it BEHIND the one being looked at") callback {
+            before = tab_count()
+            id = grid_cell("Pictures")
+            spec.assert_true(id != 0, "Pictures is in the grid")
+            // 8 is the command key, as modifiers() reads it.
+            uidriver.click_widget_mods(id, 8)
+            sleep(500)
+            spec.assert_eq(tab_count(), before + 1, "a tab was opened")
+            spec.assert_true(tab_id_named("Pictures") != 0, "named for the folder")
+            spec.assert_true(grid_shows("README.md") == 1,
+                "and the screen did not move — the fixture is still up")
+        }
+        spec.it("Shift+Cmd-clicking a folder opens it IN FRONT") callback {
+            // Pictures already has a tab from the case before, so this
+            // must GO TO that tab rather than open a third one.
+            before = tab_count()
+            id = grid_cell("Pictures")
+            spec.assert_true(id != 0, "Pictures is in the grid")
+            // 9 is shift and command together.
+            uidriver.click_widget_mods(id, 9)
+            sleep(600)
+            spec.assert_eq(tab_count(), before, "no third tab was opened")
+            spec.assert_true(grid_shows("holiday.png") == 1,
+                "and Pictures is on the screen now")
+        }
+        spec.it("Cmd+W closes the tab being looked at") callback {
+            n = tab_count()
+            uidriver.window_key("Cmd+W")
+            sleep(500)
+            spec.assert_eq(tab_count(), n - 1, "the one on the screen went")
+            spec.assert_true(tab_id_named("Pictures") == 0, "and it was Pictures")
+        }
+        spec.it("Cmd+Shift+T brings back the tab closed last") callback {
+            n = tab_count()
+            uidriver.window_key("Cmd+Shift+T")
+            sleep(600)
+            spec.assert_eq(tab_count(), n + 1, "it came back")
+            spec.assert_true(tab_id_named("Pictures") != 0, "by the name it had")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+numbering() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "going to a tab by number") {
+        spec.it("Cmd+1 and Cmd+2 go to the tab they number") callback {
+            // Set up from somewhere known: one tab, on the fixture, with
+            // Documents opened behind it. Then the two tabs are the
+            // fixture and Documents, and the screen says which is which.
+            close_down_to_one()
+            back_to_fixture()
+            spec.assert_eq(tab_count(), 1, "one tab to begin with")
+            id = grid_cell("Documents")
+            spec.assert_true(id != 0, "Documents is in the grid")
+            uidriver.click_widget_mods(id, 8)
+            sleep(600)
+            spec.assert_eq(tab_count(), 2, "Documents opened behind it")
+            uidriver.window_key("Cmd+2")
+            sleep(600)
+            spec.assert_true(grid_shows("letter.txt") == 1,
+                "Cmd+2 is the Documents tab")
+            uidriver.window_key("Cmd+1")
+            sleep(600)
+            spec.assert_true(grid_shows("README.md") == 1,
+                "and Cmd+1 is the fixture")
+            spec.assert_true(grid_shows("letter.txt") == 0, "which is not Documents")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+naming() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "naming tabs and sets of them") {
+        spec.it("a tab can be renamed, and the strip says so") callback {
+            close_down_to_one()
+            back_to_fixture()
+            uidriver.menu_activate_item("Rename Tab…")
+            sleep(400)
+            f = name_field_id()
+            spec.assert_true(f != 0, "the name row has a field to type into")
+            uidriver.post_ok("/widget/${f}/set_text?v=Workstuff", "type the new name")
+            uidriver.post_ok("/widget/${f}/submit", "commit it with Return")
+            sleep(500)
+            spec.assert_true(tab_id_named("Workstuff") != 0,
+                "the strip is named for it now")
+            spec.assert_true(tab_id_named("grove-fixture") == 0,
+                "and not for the folder any more")
+        }
+        spec.it("a renamed tab keeps its name when it moves") callback {
+            // Going somewhere renames a tab only until someone has named
+            // it; after that the name is the person's.
+            id = grid_cell("Documents")
+            spec.assert_true(id != 0, "Documents is in the grid")
+            double_click_in_grid("Documents")
+            sleep(600)
+            spec.assert_true(tab_id_named("Workstuff") != 0,
+                "the tab is still called Workstuff inside Documents")
+            back_to_fixture()
+            spec.assert_true(tab_id_named("Workstuff") != 0,
+                "and still called that on the way back")
+        }
+        spec.it("a tab can be duplicated") callback {
+            n = tab_count()
+            uidriver.menu_activate_item("Duplicate Tab")
+            sleep(500)
+            spec.assert_eq(tab_count(), n + 1, "there is one more tab")
+            spec.assert_true(tab_id_named("Workstuff") != 0,
+                "and it is a copy of the one that was duplicated")
+        }
+        spec.it("a set of tabs can be saved, and opened again") callback {
+            // Two tabs on two folders, saved as a set; then something
+            // else opened, and the set put those two back.
+            close_down_to_one()
+            back_to_fixture()
+            id = grid_cell("Documents")
+            spec.assert_true(id != 0, "Documents is in the grid")
+            uidriver.click_widget_mods(id, 8)
+            sleep(600)
+            spec.assert_eq(tab_count(), 2, "the fixture and Documents")
+            uidriver.menu_activate_item("Save These Tabs as a Set…")
+            sleep(400)
+            f = name_field_id()
+            spec.assert_true(f != 0, "the name row has a field")
+            uidriver.post_ok("/widget/${f}/set_text?v=Twoplus", "name the set")
+            uidriver.post_ok("/widget/${f}/submit", "save it")
+            sleep(600)
+            // Now open a third tab, so switching to the set has to REPLACE
+            // what is open rather than add to it.
+            uidriver.click_widget(by_text(NEWTAB))
+            sleep(500)
+            spec.assert_eq(tab_count(), 3, "three tabs open")
+            uidriver.menu_activate_item("Set: Twoplus")
+            sleep(800)
+            spec.assert_eq(tab_count(), 2, "the set put those two back")
+            spec.assert_true(grid_shows("README.md") == 1 || grid_shows("letter.txt") == 1,
+                "and one of them is on the screen")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+marks() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "the two lock levels and the pin") {
+        spec.it("a locked tab has no close, and cannot be closed") callback {
+            close_down_to_one()
+            back_to_fixture()
+            uidriver.click_widget(by_text(NEWTAB))
+            sleep(400)
+            spec.assert_eq(tab_count(), 2, "two tabs to lock one of")
+            uidriver.menu_activate_item("Lock Tab")
+            sleep(400)
+            spec.assert_eq(close_count(), 1, "one of them can no longer be closed")
+            n = tab_count()
+            uidriver.window_key("Cmd+W")
+            sleep(500)
+            spec.assert_eq(tab_count(), n, "and Cmd+W closed nothing")
+            uidriver.menu_activate_item("Lock Tab")
+            sleep(400)
+            spec.assert_eq(close_count(), 2, "unlocking brings the close back")
+        }
+        spec.it("a frozen tab's folder cannot change") callback {
+            close_down_to_one()
+            back_to_fixture()
+            // Two tabs, so that "cannot be closed" is about the freeze and
+            // not about being the last one — which cannot be closed
+            // either, and would make this case pass for the wrong reason.
+            uidriver.click_widget(by_text(NEWTAB))
+            sleep(400)
+            spec.assert_eq(tab_count(), 2, "two tabs")
+            spec.assert_eq(close_count(), 2, "and both can be closed")
+            uidriver.menu_activate_item("Freeze Tab")
+            sleep(400)
+            spec.assert_eq(close_count(), 1, "the frozen one can no longer be closed")
+            // Try to go somewhere: a double click on a folder in the grid.
+            double_click_in_grid("Documents")
+            sleep(700)
+            spec.assert_true(grid_shows("README.md") == 1,
+                "the frozen tab is still on the folder it was frozen on")
+            spec.assert_true(grid_shows("letter.txt") == 0, "and did not go into it")
+            uidriver.menu_activate_item("Freeze Tab")
+            sleep(400)
+            spec.assert_eq(close_count(), 2, "and unfreezing gives it back")
+        }
+        spec.it("a pin shows in the strip, and comes off again") callback {
+            // A fresh tab, so the case does not depend on whether the one
+            // before it was pinned: pinning toggles, and toggling a tab
+            // that is already pinned would take the pin off.
+            uidriver.click_widget(by_text(NEWTAB))
+            sleep(500)
+            spec.assert_true(strip_has_pin() == 0, "the new tab is not pinned")
+            uidriver.menu_activate_item("Pin Tab")
+            sleep(500)
+            spec.assert_true(strip_has_pin() == 1, "the strip says which tab is pinned")
+            order = strip_order()
+            spec.assert_true(order.len > 0, "and the strip still has its tabs")
+            spec.assert_true(string.contains(order[order.len - 1], "📌") == 1,
+                "the pin is on the tab that was pinned (${order[order.len - 1]})")
+            uidriver.menu_activate_item("Pin Tab")
+            sleep(500)
+            spec.assert_true(strip_has_pin() == 0, "and unpinning takes it off")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+dragging() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "dragging a tab along the strip") {
+        spec.it("a tab dragged past its neighbour lands behind it") callback {
+            // Two tabs of known names, the first one dragged past the
+            // second, and the order read back off the strip.
+            close_down_to_one()
+            back_to_fixture()
+            id = grid_cell("Documents")
+            spec.assert_true(id != 0, "Documents is in the grid")
+            uidriver.click_widget_mods(id, 8)
+            sleep(600)
+            spec.assert_eq(tab_count(), 2, "the fixture and Documents")
+            was = strip_order()
+            spec.assert_true(was.len == 2, "two tabs, in this order")
+            if was.len != 2 { return }
+            // The names are read off the strip rather than assumed, so a
+            // pin or a lock left by an earlier case cannot break this one.
+            first_name = was[0]
+            second_name = was[1]
+            // Both ROWS, not one row and one label: the gesture counts the
+            // strip's children, and a label is a child of a row, not of
+            // the strip. Mixing the two puts the release point in the wrong
+            // place and the drag moves nothing.
+            a = row_of(first_name)
+            b = row_of(second_name)
+            spec.assert_true(a != 0 && b != 0, "both are on the strip")
+            if a == 0 || b == 0 { return }
+            ax = uidriver.widget_int_field_by_id(a, "x")
+            aw = uidriver.widget_int_field_by_id(a, "w")
+            ah = uidriver.widget_int_field_by_id(a, "h")
+            bx = uidriver.widget_int_field_by_id(b, "x")
+            bw = uidriver.widget_int_field_by_id(b, "w")
+            spec.assert_true(bx > ax, "the first is the left one")
+            // Press in the middle of the first row and release just past
+            // the second one's middle: the gap rule counts both children,
+            // so the first lands behind the second.
+            px = aw / 2
+            py = ah / 2
+            dx = (bx + bw / 2 + 2) - (ax + px)
+            uidriver.post_ok("/widget/${a}/drag?x=${px}&y=${py}&dx=${dx}&dy=0",
+                "drag the first tab past the second")
+            sleep(700)
+            now = strip_order()
+            spec.assert_true(now.len == 2, "no tab was lost by the drag")
+            if now.len != 2 { return }
+            spec.assert_str_eq(now[0], second_name, "${second_name} is now first")
+            spec.assert_str_eq(now[1], first_name, "and ${first_name} is second")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+persisting() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "the tabs the app keeps for itself") {
+        spec.it("opening a tab writes the app's state file") callback {
+            path = os_getenv("GROVE_STATE")
+            spec.assert_true(string.length(path) > 0,
+                "the run said where the state file is")
+            uidriver.click_widget(by_text(NEWTAB))
+            sleep(600)
+            text, rerr = fs.read(path)
+            spec.assert_true(string.length(rerr) == 0, "it could be read (${rerr})")
+            doc, perr = json.parse(text)
+            spec.assert_true(doc != null, "and it is JSON (${perr})")
+            if doc != null {
+                tabs, _t = json.object_get(doc, "tabs")
+                n = json.json_array_size(tabs)
+                spec.assert_true(n >= 2, "the file holds the tabs that are open (${n})")
+                act, _a = json.object_get(doc, "active")
+                spec.assert_true(json.json_get_int(act) >= 0 && json.json_get_int(act) < n,
+                    "and says which one is active")
+                json.json_free(doc)
+            }
+        }
+        spec.it("the file holds the folders, not only the names") callback {
+            path = os_getenv("GROVE_STATE")
+            text, _r = fs.read(path)
+            doc, _p = json.parse(text)
+            if doc == null {
+                spec.assert_true(false, "the state file parses")
+                return
+            }
+            tabs, _t = json.object_get(doc, "tabs")
+            one, _e = json.array_get(tabs, 0)
+            p, _pe = json.object_get(one, "path")
+            ps, _ = json.get_string(p)
+            spec.assert_true(string.length(ps) > 0, "the first tab has a folder (${ps})")
+            spec.assert_true(fs.exists(ps) == 1, "and it is a folder that is there")
+            json.json_free(doc)
+        }
+        spec.it("a closed tab is remembered, so it can come back") callback {
+            path = os_getenv("GROVE_STATE")
+            n = tab_count()
+            uidriver.window_key("Cmd+W")
+            sleep(600)
+            spec.assert_eq(tab_count(), n - 1, "a tab went")
+            text, _r = fs.read(path)
+            doc, _p = json.parse(text)
+            if doc == null {
+                spec.assert_true(false, "the state file still parses")
+                return
+            }
+            closed, _c = json.object_get(doc, "closed")
+            spec.assert_true(json.json_array_size(closed) >= 1,
+                "and the one that went is remembered (${json.json_array_size(closed)})")
+            json.json_free(doc)
+            uidriver.window_key("Cmd+Shift+T")
+            sleep(600)
+            spec.assert_eq(tab_count(), n, "and it came back")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    rc = 0
+    rc = rc + opening()
+    rc = rc + switching()
+    rc = rc + numbering()
+    rc = rc + naming()
+    rc = rc + marks()
+    rc = rc + dragging()
+    rc = rc + persisting()
+    return rc
+}
