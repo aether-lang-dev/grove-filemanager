@@ -6,8 +6,9 @@ from it, which aether-ui widget or Aether module does each job, how to shape
 the code in the builder style, the order to build in, how to test, and what
 is known to be missing.
 
-Set up on 2026-12-19. Aether 0.989.0 is installed (`ae version`; 0.998.0 is
-out, `ae upgrade` installs it). aether-ui is the submodule `ext/aether-ui`
+Set up on 2026-12-19; step 6 (search) landed 2026-12-20. Aether 0.1002.0
+is installed (`ae version`; `ae upgrade` for anything newer). aether-ui is
+the submodule `ext/aether-ui`
 (https://github.com/aether-lang-dev/aether-ui, pinned at c1537a4c).
 
 ## 1. The folder
@@ -183,7 +184,7 @@ app/
 tests/
   unit/              std.spec on model/, fsops/, tools/
   ui/                AetherUIDriver specs, one per feature
-  fixtures.ae        builds folder trees under a temp dir
+  fixtures.sh        builds folder trees under a temp dir
 ```
 
 Model first, views second: every view reads a model that a unit test can
@@ -230,10 +231,12 @@ it measured. What is left, in the order to take it:
   feature, written against fixture folders.
 - **Unit tests** with `std.spec` for everything under `model/`, `fsops/` and
   `tools/`, which need no window.
-- **Fixtures:** `tests/fixtures.ae` builds trees under `make_temp_dir`:
-  mixed kinds, unicode and emoji names, very long names, symlinks (and a
-  loop), hidden files, a 100,000-file folder, an unreadable folder, nested
-  archives. No test touches the real home folder, trash or settings.
+- **Fixtures:** `tests/fixtures.sh` builds trees under a temp dir (the
+  small one for the UI specs, `big` for the performance ones): mixed kinds,
+  unicode and emoji names, very long names, symlinks (and a loop), hidden
+  files, folders with spaces in their names, a 100,000-file folder. No test
+  touches the real home folder, trash or settings. The unit specs build
+  their own trees in Aether with `fs.make_temp_dir`.
 - **A test must have failed to count:** break the feature, watch the spec go
   red, put it back.
 - **Feature checklist:** FileManagerNet's 87 end-to-end tests
@@ -273,9 +276,10 @@ over from the MIT inputs.
 
 ## 11. State of play — read this first when resuming
 
-Written 2026-12-19, after the first working sessions. `PROGRESS.md` has
-the pictures and `GAPS.md` the toolkit's shortfalls; this is the part that
-is not in either and would otherwise be paid for twice.
+Written 2026-12-19 after the first working sessions; brought up to date
+2026-12-20 after step 6 (search). `PROGRESS.md` has the pictures and
+`GAPS.md` the toolkit's shortfalls; this is the part that is not in either
+and would otherwise be paid for twice.
 
 ### What exists
 
@@ -307,6 +311,27 @@ is kept aside in `browse_folder`), which is why results sort, filter and
 act like any folder for free; and a search that is running is abandoned,
 not awaited, by anything that changes what is on screen — the slice chain
 checks the app's state on every delivery and walks away.
+
+What step 6 of the remaining work (tabs) inherits, so it is not
+re-derived:
+
+- The session holds exactly ONE folder on screen — `folder`, with
+  `browse_folder` kept aside while search results are up — and the grid,
+  breadcrumb, status, rename row and search bar all read it. Tabs mean a
+  collection of those states (folder, selection, sort keys, filter, scroll,
+  the running search's id) with the chrome following the active one; the
+  chrome's hooks (`after_navigate`, `on_clash`) already go through the
+  session, so they keep working per tab.
+- aether-ui has the widget (`tabs() { tab("…") { … } }`,
+  `examples/tabs_demo`) but the app has never wired it; the tab strip is
+  chrome the app builds, and a tab's body is the pane the grid lives in.
+- "Restored on restart" and "named tab sets" need the app's own state
+  file, which does not exist yet. GAPS.md already says the toolkit is not
+  the blocker (`std.json` writes and reads); building it is part of this
+  step, and it is also where tags and column widths will land.
+- Search results live in the browse pane under a banner today; a results
+  tab is where they settle, since a tab holds the same folder machinery a
+  browse folder does.
 
 Measured, not asserted: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, and builds its whole sorted view in 168 ms; the same folder is
@@ -376,10 +401,11 @@ re-learn them.
 
 ### Where the tests live and how to run them
 
-`./run_tests.sh unit` runs `tests/unit/spec_model.ae` and
-`spec_fsops.ae`; `./run_tests.sh ui` builds the app, makes a fixture with
-`tests/fixtures.sh`, starts it headless on a free port and runs
-`tests/ui/spec_window.ae` against it. `./run_tests.sh` runs both.
+`./run_tests.sh unit` runs every `tests/unit/spec_*.ae` — `spec_model`,
+`spec_fsops`, `spec_search`; `./run_tests.sh ui` builds the app, makes a
+fixture with `tests/fixtures.sh`, starts it headless on a free port and
+runs every `tests/ui/spec_*.ae` against it — `spec_window`, `spec_search`.
+`./run_tests.sh` runs both.
 `tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into
 `shots/`.
 
