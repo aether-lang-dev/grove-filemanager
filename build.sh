@@ -9,9 +9,12 @@
 # this repo's build/ rather than the toolkit's, and points the module search
 # path at the toolkit checkout so `import ui` resolves from here.
 #
-# The driver is always linked (aether-ui's build.sh compiles the test server
-# in); whether it LISTENS is the app's decision — Grove opens its port only
-# when AETHER_UI_TEST_PORT is set, so no release ships a socket.
+# The driver is linked because aether-ui's build.sh stopped linking it by
+# default (8465384d): a release build has no test socket in it at all unless
+# the build asks for one. Grove always asks — the specs drive the real
+# window over it — but whether the socket LISTENS is still the app's
+# decision: Grove opens its port only when AETHER_UI_TEST_PORT is set.
+export AETHER_UI_WITH_DRIVER=1
 set -e
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"

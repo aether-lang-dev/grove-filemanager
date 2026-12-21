@@ -463,6 +463,56 @@ kind condition turned off turned red exactly the two kind cases.
 menu refills on. The menu itself is drawn by the OS and no window picture
 carries it; what it holds in every state is the five driver cases.
 
+## The toolkit's reply, and the pin move
+
+aether-ui answered `GAPS.md` on 2026-12-21 — `GAPS_response1.md`, kept at
+the repo root — and the pin moved from `c1537a4c` to `6c5d9bbe` to take
+what the reply carries: the standard macOS Edit menu, the corrected
+comments on `context_menu_item` and `datagrid_fit_height`, and the build
+that leaves the driver out unless it is asked for it
+(`AETHER_UI_WITH_DRIVER=1`, which `build.sh` now sets — a build without it
+starts fine and never opens its test port).
+
+Three things moved with it:
+
+- **The grid's two `datagrid_fit_height` calls are gone.** They passed the
+  pane's height — the toolbar's and the banner's included — so the grid was
+  72 px taller than its room, clipped by its container, its horizontal
+  scrollbar below the visible edge until the next window resize. The reply
+  measured the app instead of the toolkit and found exactly that; the
+  calls are deleted and the comment that justified them goes with them.
+- **The filling grid still does not fill, here.** With the calls gone the
+  grid is not clipped, but its root stays at its rows' height — 545 in a
+  656 region, and 545 in a 756 region after a resize to 1500x900 — at the
+  old pin and at main, in one pane, in two, and in two with the preview
+  shown; `on_layout` on the grid's own widget reports the rows' height,
+  not the region, so there is no layout callback to fill the root from.
+  The reply's table says a filling grid fills by itself; that number has
+  not reproduced here in any of those states, and the skipped case in
+  `spec_window` stays skipped over the question, with both measurements
+  written into GAPS.md and a repro that compiles. One consequence reached
+  the specs: the fold hides the last rows' cells, so the two "everything
+  visible" search cases now assert the folder's first entry, the banner
+  and the hidden files staying out, rather than README.md at the fold —
+  and no match count, because the search counts entries the view hides
+  and a spec should not claim a count it cannot name.
+- **The right-click row was stale, and the reply says so.**
+  `context_menu_item` works on macOS — an `NSMenu` at the pointer, the
+  toolkit's own spec green — and Win32 has a real implementation that was
+  read but not run; the "no-op stubs" sentence was documentation, corrected
+  in 6c5d9bbe. The tab strip can have its menu today; putting the
+  selection's actions where a right-click expects them is the next pass,
+  not a blocked one.
+
+One question the move leaves open, asked of the toolkit rather than worked
+around: the bar has a menu titled "Edit", so the standard Edit menu is not
+added to it, and the path, search, rename and palette fields still have no
+Command-C/-V/-X/-A — the app's own commands on those keys act on files,
+not on text (GAPS.md).
+
+After the move: 109 unit specs and 80 driver specs green, one of them
+skipped over the grid question.
+
 ## Tests
 
 ```

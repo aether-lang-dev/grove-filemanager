@@ -194,12 +194,26 @@ window_specs() {
             _r = uidriver.resize_window(1280, 800)
         }
         // The grid should FILL the pane and follow it down as well as
-        // across. It does not: inside this split view it stops at the
-        // height of its first rows. That is a gap in the toolkit, repro and
-        // all in GAPS.md; the case stays here, skipped, so that filling the
-        // gap is a one-word edit and not a test to write again.
+        // across. Two wrong turns and one open question sit here, and the
+        // case is skipped over all of them until the question is answered.
+        //
+        // The first wrong turn was the app's: two datagrid_fit_height
+        // calls told the grid the PANE's height — toolbar and banner
+        // included — so the grid was 72 px taller than its room and
+        // clipped, its horizontal scrollbar below the visible edge until
+        // the next resize. aether-ui's reply found that, and the calls
+        // are gone.
+        //
+        // The open question: with the calls gone the grid is not clipped,
+        // but it is still the height of its rows — 545 in a 656 region,
+        // and 545 in a 756 region after a resize to 1500x900 — at the old
+        // pin and at main (6c5d9bbe), in one pane, in two, and in two with
+        // the preview shown. aether-ui's table says a filling grid fills
+        // by itself ("zstack 656, grid 656"); that number has not been
+        // reproduced here, in any of those states, and the case stays
+        // skipped until the two measurements are reconciled (GAPS.md).
         skip_it("the grid fills the pane and follows it down",
-                "a filling grid stops at its first rows inside this split view (GAPS.md)") callback {
+                "the filling grid's root stays at its rows' height; aether-ui's table says it fills (GAPS.md)") callback {
             g = grid_id()
             was = uidriver.widget_int_field_by_id(g, "h")
             if uidriver.resize_window(1500, 900) == 1 {

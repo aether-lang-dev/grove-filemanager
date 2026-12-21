@@ -758,13 +758,13 @@ grow_selection(a: *App) {
 refresh(a: *App) {
     if a.grid == null { return }
     _r = ui.datagrid_set_rows(a.grid, a.nrows)
-    // The region's height, handed to the grid: a filling grid is given the
-    // room it has (that is what datagrid_fit_height is for), and left to
-    // its own layout it stopped at the height of its first rows.
-    if a.pane != ui.NO_WIDGET {
-        ph = ui.get_height(a.pane)
-        if ph > 0 { ui.datagrid_fit_height(a.grid, ph) }
-    }
+    // No height is handed to the grid: it is made with zero shown rows, so
+    // it fills the region its parent gives it and follows the window by
+    // itself. It used to be told the pane's height here — which is the
+    // toolbar's and the banner's too — and was 72 px taller than the room
+    // it has, clipped by its zstack, its horizontal scrollbar below the
+    // visible edge until the next resize (GAPS.md, the row aether-ui
+    // answered by showing the calls were the bug).
     _f = ui.datagrid_refresh(a.grid)
 }
 

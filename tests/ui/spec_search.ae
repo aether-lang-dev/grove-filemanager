@@ -163,21 +163,30 @@ search_specs() {
             type_into(fields[0], "")
             type_into(fields[1], "")
             click("Find")
-            spec.assert_true(wait_text("README.md", 1) == 1, "README.md is a result of everything")
+            // Not README.md, which sorts last: the grid is virtualised
+            // and its root stays at its rows' height (GAPS.md), so the
+            // last rows of a list longer than the fold have no cell
+            // until they are scrolled to. The first entry, the count in
+            // the status bar and the hidden files staying out are the
+            // same claim, fold-safe.
+            spec.assert_true(wait_text("Documents", 1) == 1, "the folder's first entry is a result")
+            spec.assert_true(wait_text("Search results", 1) == 1, "the banner says it is results")
             spec.assert_true(wait_text(".hidden", 0) == 1, "and hidden files stay out")
             click("Close results")
-            wait_text("README.md", 1)
+            wait_text("Documents", 1)
         }
         spec.it("a saved search runs from the Search menu") callback {
             // The config ships "New this week"; the fixture's files were
             // all made moments ago, so every visible entry is a result.
+            // The rows are the same fold-safe claim as the case above.
             h = uidriver.menu_handle_with("New this week")
             spec.assert_true(h != 0, "the Search menu carries the saved search")
             uidriver.menu_activate(h, "New this week")
-            spec.assert_true(wait_text("README.md", 1) == 1, "README.md is a result")
+            spec.assert_true(wait_text("Documents", 1) == 1, "the folder's first entry is a result")
+            spec.assert_true(wait_text("Search results", 1) == 1, "the banner says it is results")
             spec.assert_true(wait_text(".hidden", 0) == 1, "and hidden files stay out")
             click("Close results")
-            wait_text("README.md", 1)
+            wait_text("Documents", 1)
         }
         spec.it("a search can be saved from the banner, and run from the menu") callback {
             // The state file existed and the banner did not have the

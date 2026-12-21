@@ -160,23 +160,26 @@ Smallest API: a third argument on the cell and widget click callbacks —
 Where it would be called: `views.click_cell`. Until then Cmd/Ctrl-click
 does the job, and a folder already open in a tab goes to that tab.
 
-### Right-click menus do nothing on macOS and Windows
+### Right-click menus: real on macOS, real but unrun on Windows
 
-`ui.context_menu_item` attaches items to a widget and works on GTK4. The
-example says it plainly: "AppKit/Win32 are currently no-op stubs". So a
-right-click on the tab strip opens nothing on the platform this app is
-built and used on first.
+The "no-op stubs" sentence this row used to quote — from
+`examples/context_menu/context_menu.ae` and `aether_ui_backend.h` — was
+stale documentation, not code. aether-ui's reply (`GAPS_response1.md`,
+2026-12-21) measures `ui.context_menu_item` working on AppKit: an `NSMenu`
+attached to the widget, shown at the pointer, with the toolkit's own
+`context_menu` spec green on macOS. Win32 has a real implementation too —
+a `TrackPopupMenu` from `WM_CONTEXTMENU` — whose code was read but not run
+for the reply. Both comments were corrected in 6c5d9bbe.
 
-Smallest API: the popover on AppKit (an `NSMenu` at the pointer) and on
-Win32 (a `TrackPopupMenu`), as GTK4 has.
+So this row is no longer a blocker: on macOS the tab strip can have its
+right-click menu today, and the next pass can put the selection's actions
+where a right-click expects them, leaving the menu bar for the keyboard
+and for discoverability. What remains unverified is Windows, by reading
+rather than by running.
 
-Where it would be called: a right-click menu on a tab, which PROMPT.md
-§8 wants for every built-in — and, more of it now, the Actions menu, which
-is §8's whole surface (the config's conditions over the built-ins) and
-which for now lives in the menu bar, because a menu the OS draws is a menu
-a right-click cannot stand in for. Until the popover exists the Tab menu
-and the × beside each tab carry the tab's actions, the Actions menu
-carries the selection's, and the strip has no right-click menu on macOS.
+Smallest API: none on macOS. On Windows, a run of the implementation —
+and nothing more, since the driver's `/popup` already records the menu a
+right-click pops.
 
 ### A menu cannot hold a menu
 
@@ -260,43 +263,67 @@ h: 0` from `GET /widgets` while the second takes the whole width.
 Smallest API: nothing — this is a layout bug in the split view's pane
 distribution, and `examples/split_demo` should grow a three-pane case.
 
-### A filling grid stops at the height of its first rows
+### A filling grid's root stays at its rows' height
 
 `datagrid(0, 0, 0, 0, 0)` is documented to fill the region it is given and
 follow the window (`docs/design/data-grid.md`, `examples/gridfill_demo`,
-whose spec measures it at several window sizes). Inside the explorer's
-split-view pane it does not: the grid's outer zstack takes the pane's whole
-688 px and the grid inside it stays at 521 — its header plus the twenty-one
-rows it built — however large the window grows, and `datagrid_fit_height`
-with any number does not move it.
+whose spec measures it at several window sizes). In the explorer it does
+not: the grid's own container takes the region — 656 px — and the grid's
+root stays at its header plus rows, 545 px on the twenty-one-row fixture,
+and stays 545 after `POST /window/resize?w=1500&h=900` grows the region to
+756. Measured at the old pin (c1537a4c) and at main (6c5d9bbe), in one
+pane, in two panes, and in two panes with the preview shown.
 
-Repro, on macOS at the pinned toolkit (c1537a4c):
+Two wrong turns are written down here so they are not retaken:
+
+- The app called `datagrid_fit_height` twice — in `on_layout` and in
+  `session.refresh` — passing the PANE's height, which is the toolbar's
+  and the banner's too. The grid came out 72 px taller than its room, was
+  clipped by its container, and its horizontal scrollbar sat below the
+  visible edge until the next window resize. aether-ui's reply
+  (`GAPS_response1.md`, 2026-12-21) found this; the calls are gone, and
+  `datagrid_fit_height` is for a grid of a fixed number of rows, not a
+  filling one (its comment was corrected in 6c5d9bbe).
+- The earlier version of this row blamed the toolkit, and its repro did
+  not compile: it used `pane` and `g` inside the blocks that assign them
+  (E0300).
+
+The open question is what aether-ui's table reads as "grid" — its
+no-call build says "zstack 656, grid 656", and here the container fills
+while the grid's root does not, in every state above. The widget with
+`role: grid` is the root; the containers above it carry no role. If their
+656 is the root, the two measurements disagree and the states they ran
+are the ones to compare; if it is a container, this row is a duplicate of
+a behaviour that already works and the skipped spec in
+`tests/ui/spec_window.ae` comes back the moment that is settled.
+
+Repro, on macOS, at c1537a4c and at 6c5d9bbe — compiles and runs:
 
 ```aether
-vstack(0) {
-    hstack(6) { height(40); text("toolbar") }
-    splitview("h") {
-        weight(1)
-        vstack(0) { width(220); text("sidebar") }
-        pane = vstack(0) {
-            g = datagrid(0, 0, 0, 0, 0) { cells() callback |r, c| { return "x" }
-                                          headers() callback |c| { return "h" } }
-            on_layout(pane) callback |w, h| { datagrid_fit_height(g, h) }
+import ui (window, vstack, hstack, height, text, datagrid, cells, headers)
+
+main() {
+    window("fill", 900, 700) {
+        vstack(0) {
+            hstack(4) { height(34); text("bar") }
+            datagrid(0, 3, 0, 0, 0) {
+                cells() callback |r: int, c: int| { return "row ${r} col ${c}" }
+                headers() callback |c: int| { return "col ${c}" }
+            }
         }
     }
-    hstack(8) { height(24); text("status") }
 }
 ```
 
-Read back `GET /widgets`: the zstack is the pane's height, the grid's root
-is not, and `POST /window/resize?w=1500&h=900` changes neither. The same
-grid in `examples/gridfill_demo` — a split view inside a row, with a
-fixed-height box beside it in the pane — fills and follows.
-
-What the app does meanwhile: nothing. The grid shows its rows and scrolls;
-in a tall window there is empty space below them. `session.refresh` hands
-the grid the pane's measured height on every refresh, which is the
-documented way to size one, and it is not enough here.
+Read back `GET /widgets`: the grid's container and the vstack inside it
+take 642; the grid's root is 41 — header and three rows, no more. And
+`on_layout` on the grid's own widget reports 41, not 642: the region is
+not what the root is given at layout time, so there is no layout callback
+to read the region from and fill the root with — the container simply does
+not pass it down. Width
+is a separate, settled matter: a filling grid adds columns, it does not
+stretch them, so a window wider than the columns leaves space to the
+right by design.
 
 ### Sorting 100,000 rows by a text column runs the general comparator
 
@@ -332,3 +359,28 @@ a console of its own. Neither is here yet.
 What the app does meanwhile: nothing portable to fall back to, so on
 those platforms the kind fails with whatever the shell says and the status
 bar carries it. The kind's name stays; only its body is per-platform.
+
+### A bar with an Edit menu keeps it — and loses the standard Edit menu
+
+macOS grew a standard Edit menu in 101f307d — Command-C, -V, -X, -A and -Z
+reaching whichever text view holds the focus — with two rules: a bar that
+already has a menu titled "Edit" keeps it and the standard one is not
+added, and an item that already carries one of those keys keeps the key,
+the standard item giving it up. The explorer's bar has an Edit menu
+(Select all, Invert selection, Clear selection, Tag Selection), so after
+moving the pin past 101f307d the standard menu is still not added, and the
+path, search, rename and palette fields still have no Command-C/-V/-X/-A:
+the app's own commands carrying those keys act on files, not on text.
+
+What is asked: either the standard items merge into an existing
+Edit-titled menu, with the app's own keys yielding where they collide, or
+the text views take the keys while they hold the focus whatever the bar is
+titled. Until one of those, a field cannot be copied out of with the
+keyboard — and a file manager whose rename row cannot paste a path is a
+small, daily wrong.
+
+Smallest API: a merge rule in the backend for the bar's first Edit menu,
+or the keys handled by the text views themselves on focus. The driver
+already sends the keys (`window_key`); what it cannot do yet is read back
+what landed on the clipboard, so proving the merge needs that route or a
+spec that watches a field rather than the clipboard.

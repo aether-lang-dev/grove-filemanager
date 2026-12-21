@@ -6,10 +6,11 @@ from it, which aether-ui widget or Aether module does each job, how to shape
 the code in the builder style, the order to build in, how to test, and what
 is known to be missing.
 
-Set up on 2026-12-19; steps 6 through 9 landed 2026-12-20 and 21. Aether
-0.1002.0 is installed (`ae version`; `ae upgrade` for anything newer).
+Set up on 2026-12-19; steps 6 through 10 landed 2026-12-20 and 21. Aether
+0.1010.0 is installed (`ae version`; `ae upgrade` for anything newer).
 aether-ui is the submodule `ext/aether-ui`
-(https://github.com/aether-lang-dev/aether-ui, pinned at c1537a4c).
+(https://github.com/aether-lang-dev/aether-ui, pinned at 6c5d9bbe — moved
+from c1537a4c to take aether-ui's reply to GAPS.md; see §11).
 
 ## 1. The folder
 
@@ -509,6 +510,24 @@ re-learn them.
   FFmpeg. `build.sh` here stages the entry under `build/.entry` first, so
   the check sees the entry and nothing else; imports resolve from
   `AETHER_LIB_DIR`, so the copy loses nothing.
+- **The toolkit's `build.sh` leaves the driver out unless
+  `AETHER_UI_WITH_DRIVER=1` is set at build time** (8465384d, after
+  c1537a4c): a build without it starts fine and never opens its test
+  port, and every driver spec fails with nothing listening. Our
+  `build.sh` exports it; the comment that said "the driver is always
+  linked" went with the pin move.
+- **A filling grid fills its container, not its root**: `datagrid(0,…)`'s
+  container takes the region and the grid's root inside it stays at
+  header-plus-rows — measured at c1537a4c and at 6c5d9bbe, in one pane,
+  two, and two with the preview (GAPS.md). `datagrid_fit_height` is for a
+  grid of a fixed row count; passing it the PANE's height — toolbar and
+  banner included — made the grid 72 px taller than its room and clipped,
+  which was the app's own bug and is gone.
+- **A menu bar with a menu titled "Edit" keeps it, and the standard
+  macOS Edit menu is not added** (101f307d): the text fields therefore
+  have no platform Command-C/-V/-X/-A, and the app's own commands on
+  those keys act on files, not text (GAPS.md). Renaming our menu is not
+  the answer; the merge or the focused-view keys are.
 
 ### Where the tests live and how to run them
 

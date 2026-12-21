@@ -873,9 +873,6 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
         gl = views.build_gallery(app)
     }
     app.pane = p
-    on_layout(p) callback |w: int, h: int| {
-        ui.datagrid_fit_height(app.grid, h)
-    }
     return p
 }
 
