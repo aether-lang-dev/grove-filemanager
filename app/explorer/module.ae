@@ -32,14 +32,19 @@ exports(
     explorer, Config, Cmd, cfg_new,
     start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
     key, colour_rule, place, favourite, action, hide_action, rename_action,
-    group_actions, saved_search, tab_set, run_explorer, expand
+    group_actions, action_when, apply_mods, saved_search, tab_set,
+    run_explorer, expand,
+    // The context actions, for the specs: what the menu lists, what the
+    // selection lets through, and the templates the user's own actions
+    // run with.
+    cmd_make, cmd_make_cond, actions_listed, cmd_ok, template_expand, SelParts
 )
 
 import std.string
 import std.fs
 import std.list
 import std.time
-import std.os (os_getenv)
+import std.os (os_getenv, exec, run_capture)
 import ui
 import fsops
 import search
@@ -81,6 +86,14 @@ struct Cmd {
     arg: string        // its argument, a template over ${sel.…} and ${dir}
     group: string      // the menu it belongs to
     hidden: int
+    // Conditions, as data (PROMPT.md §8): what the Actions menu lists a
+    // command by while the selection lets it. All three AND; a command
+    // with none of them always holds. Set by `action_when`, by stable id,
+    // on a built-in or on the user's own.
+    cond: int          // 0 any, 1 nothing selected, 2 exactly one, 4 several
+    cond_kind: string  // "" any, "file", "folder", "alias" — every selected
+                       // entry must be of it; "?" a kind nothing can be
+    cond_find: string  // a wildcard every selected name must match, "" any
 }
 
 struct Config {
@@ -97,6 +110,16 @@ struct Config {
     units: int
     cmds: Cmd[]
     ncmds: int
+    // The modify layer, as recorded: the config's block runs before the
+    // built-ins exist, so hide_action and friends write what they were
+    // told here and apply_mods runs it after declare_commands. One record
+    // per call, tab-separated, by the stable id:
+    //   hide<TAB>id
+    //   rename<TAB>id<TAB>label
+    //   group<TAB>id<TAB>group
+    //   when<TAB>id<TAB>none|one|many|any<TAB>file|folder|alias|""<TAB>pattern
+    mods: string[]
+    nmods: int
     keys: string[]       // "combo<TAB>id"
     nkeys: int
     rules: model.ColourRule[]
@@ -114,7 +137,22 @@ struct Config {
 cmd_make(id: string, label: string, accel: string, kind: string, arg: string, group: string) -> Cmd {
     return Cmd {
         id: id, label: label, accel: accel, kind: kind, arg: arg,
-        group: group, hidden: 0
+        group: group, hidden: 0,
+        cond: 0, cond_kind: "", cond_find: ""
+    }
+}
+
+// The same, with conditions on it: what the selection's count is, the
+// kind every selected entry must be, and the wildcard every selected
+// name must match. `action_when` sets these by id after the fact; this
+// is the form a command is made with them from the start.
+cmd_make_cond(id: string, label: string, accel: string, kind: string,
+              arg: string, group: string, cond: int, cond_kind: string,
+              cond_find: string) -> Cmd {
+    return Cmd {
+        id: id, label: label, accel: accel, kind: kind, arg: arg,
+        group: group, hidden: 0,
+        cond: cond, cond_kind: cond_kind, cond_find: cond_find
     }
 }
 
@@ -129,6 +167,8 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.units = 1024
     c.cmds = make([]Cmd, 0)
     c.ncmds = 0
+    c.mods = make([]string, 0)
+    c.nmods = 0
     c.handles = list.list_new()
     c.keys = make([]string, 0)
     c.nkeys = 0
@@ -232,25 +272,106 @@ action(_ctx: ptr, id: string, label: string, accel: string, kind: string, arg: s
     c.ncmds = c.ncmds + 1
 }
 
+// The modify layer, by stable id. The config's block runs before the
+// built-ins exist — the builder runs the block first, then its body — so
+// these RECORD what they were told and `apply_mods` runs the records
+// after `declare_commands`, when every id is in the list. An id that
+// names nothing is a no-op, as it always was.
+//
+//   hide_action("view.group_size")
+//   rename_action("edit.rename", "Rename…")
+//   group_actions("nav.up", "Go")
+
 hide_action(_ctx: ptr, id: string) {
     c = _ctx as *Config
-    for (i = 0; i < c.ncmds; i++) {
-        if string.equals(c.cmds[i].id, id) == 1 { c.cmds[i].hidden = 1 }
-    }
+    mod_push(c, "hide\t${id}")
 }
 
 rename_action(_ctx: ptr, id: string, label: string) {
     c = _ctx as *Config
-    for (i = 0; i < c.ncmds; i++) {
-        if string.equals(c.cmds[i].id, id) == 1 { c.cmds[i].label = label }
-    }
+    mod_push(c, "rename\t${id}\t${label}")
 }
 
 group_actions(_ctx: ptr, id: string, group: string) {
     c = _ctx as *Config
-    for (i = 0; i < c.ncmds; i++) {
-        if string.equals(c.cmds[i].id, id) == 1 { c.cmds[i].group = group }
+    mod_push(c, "group\t${id}\t${group}")
+}
+
+// Conditions on an action — a built-in or one of the user's own — by its
+// stable id: when the selection is none, one or many, what kind every
+// selected entry must be (file, folder, alias), and a wildcard every
+// selected name must match. The conditions AND, and the Actions menu
+// lists the command only while they all hold.
+//
+//   action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",
+//          "terminal", "cd \${sel.dir}")
+//   action_when("tools.terminal", "one", "", "")
+//   action_when("file.trash", "many", "file", "")
+//
+// An unknown id is a no-op; an unknown count word means "any", and an
+// unknown kind word means a kind no entry can be, so the action never
+// shows rather than showing when it should not.
+action_when(_ctx: ptr, id: string, count: string, kind: string, find: string) {
+    c = _ctx as *Config
+    mod_push(c, "when\t${id}\t${count}\t${kind}\t${find}")
+}
+
+mod_push(c: *Config, rec: string) {
+    wider = make([]string, c.nmods + 1)
+    for (i = 0; i < c.nmods; i++) { wider[i] = c.mods[i] }
+    wider[c.nmods] = rec
+    c.mods = wider
+    c.nmods = c.nmods + 1
+}
+
+// The modify layer, applied: one pass over what the config recorded, by
+// the ids it named things by. Runs after declare_commands — and before
+// register_user_actions, so a hidden user action never gets a handle.
+apply_mods(c: *Config) {
+    for (m = 0; m < c.nmods; m++) {
+        rec = c.mods[m]
+        parts = string.string_split(rec, "\t")
+        n = string.string_array_size(parts)
+        if n >= 2 {
+            word = string.string_array_get(parts, 0)
+            id = string.string_array_get(parts, 1)
+            at = cmd_index(c, id)
+            if at >= 0 {
+                if string.equals(word, "hide") == 1 {
+                    c.cmds[at].hidden = 1
+                } else if string.equals(word, "rename") == 1 {
+                    if n > 2 { c.cmds[at].label = string.string_array_get(parts, 2) }
+                } else if string.equals(word, "group") == 1 {
+                    if n > 2 { c.cmds[at].group = string.string_array_get(parts, 2) }
+                } else if string.equals(word, "when") == 1 {
+                    if n > 2 { c.cmds[at].cond = when_bit(string.string_array_get(parts, 2)) }
+                    if n > 3 { c.cmds[at].cond_kind = kind_word(string.string_array_get(parts, 3)) }
+                    if n > 4 { c.cmds[at].cond_find = string.string_array_get(parts, 4) }
+                }
+            }
+        }
+        string.string_array_free(parts)
     }
+}
+
+// "none", "one", "many", "any" — and anything else — into the bit the
+// command carries.
+when_bit(w: string) -> int {
+    if string.equals(w, "none") == 1 { return 1 }
+    if string.equals(w, "one") == 1 { return 2 }
+    if string.equals(w, "many") == 1 { return 4 }
+    return 0
+}
+
+// The kind word into the word the command carries: the three an entry
+// can be, "" for any, and "?" — which nothing can be, so an action
+// conditioned on a kind that does not exist never shows.
+kind_word(k: string) -> string {
+    if string.equals(k, "file") == 1 { return "file" }
+    if string.equals(k, "folder") == 1 { return "folder" }
+    if string.equals(k, "alias") == 1 { return "alias" }
+    if string.length(k) == 0 { return "" }
+    return "?"
 }
 
 // A saved search: a label for the menu, and the criteria it runs with —
@@ -367,6 +488,13 @@ run_explorer(c: *Config) {
     // acts on the pane being looked at, so the same key does the right
     // thing in either half of a split window.
     declare_commands(c, shell)
+
+    // The modify layer the config recorded — hides, renames, regroups and
+    // conditions, by stable id — applied now that every built-in exists,
+    // and the user's own actions made commands of their own, so the
+    // menus, the keymap and the palette can fire them like any built-in.
+    apply_mods(c)
+    register_user_actions(c, shell)
 
     status_state = ui.ui_state_s("")
     name_state = ui.ui_state_s("")
@@ -598,6 +726,11 @@ run_explorer(c: *Config) {
         // captures locals that outlive it, where one made inside
         // open_palette would capture its own parameters.
         _ptick = ui.timer(150, || { palette_tick(c, shell) })
+
+        // The Actions menu's tick, beside it: same shape, same reason —
+        // a closure made here captures the locals that outlive it, where
+        // one made inside a function would capture its own parameters.
+        _atick = ui.timer(150, || { actions_tick(c, shell) })
 
         build_menu_bar(c, shell)
         build_keymap(c)
@@ -1447,6 +1580,16 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(editm, c, "edit.tag")
     ui.menu_bar_add(bar, editm)
 
+    // Actions, the config's surface: the user's own actions and any
+    // built-in given conditions, filtered by what is selected now. Built
+    // empty here and filled by actions_rebuild — once now, for whatever
+    // is selected at start, and on every selection change after (the
+    // tick). It sits before Tools on purpose: a spec that finds a menu
+    // by an item both carry gets this one first.
+    actions_m = ui.menu("Actions")
+    shell.shared.actions_menu = actions_m
+    ui.menu_bar_add(bar, actions_m)
+
     toolsm = ui.menu("Tools")
     for (i = 0; i < c.ncmds; i++) {
         cm = c.cmds[i]
@@ -1457,6 +1600,10 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
         ui.menu_item_command(toolsm, h)
     }
     ui.menu_bar_add(bar, toolsm)
+
+    // The Actions menu starts filled for whatever is selected at start —
+    // nothing, usually, which is the menu saying so.
+    actions_rebuild(c, shell)
 
     ui.attach_menu_bar(0, bar)
 }
@@ -1701,6 +1848,222 @@ register(c: *Config, id: string, label: string, accel: string, group: string, ha
     // A slot per command, so the handles line up with the commands.
     while list.list_size(c.handles) < c.ncmds { list.list_add(c.handles, null) }
     list.list_set(c.handles, c.ncmds - 1, handle)
+}
+
+// ── Context actions ──────────────────────────────────────────────────
+//
+// The Actions menu: the config's surface over the built-ins. It lists
+// the user's own actions and any built-in someone gave conditions to,
+// filtered by what is selected now — refilled on every selection change,
+// because the toolkit has no way to take an item out of a built menu and
+// a menu that cannot be edited has to be one that is rebuilt (menu_clear
+// and start again, which is what actions_rebuild does).
+//
+// The right-click that would open it natively is a stub on this platform
+// (GAPS.md), so for now it lives in the menu bar, next to the menus it
+// draws from.
+
+// Is this command one the Actions menu carries: one of the user's own,
+// or a built-in someone gave conditions to? The built-ins already have
+// their menus; the Actions menu is where the DSL lives.
+actions_listed(cm: Cmd) -> int {
+    if string.equals(cm.kind, "builtin") == 0 { return 1 }
+    if cm.cond != 0 { return 1 }
+    if string.length(cm.cond_kind) > 0 { return 1 }
+    if string.length(cm.cond_find) > 0 { return 1 }
+    return 0
+}
+
+// Do a command's conditions hold for what is selected now? The three
+// AND: the selection's count, the kind every selected entry shares, and
+// a wildcard every selected name matches. A command with no conditions
+// always holds.
+cmd_ok(a: *session.App, cm: Cmd) -> int {
+    n = session.selected_count(a)
+    if cm.cond == 1 { if n != 0 { return 0 } }
+    if cm.cond == 2 { if n != 1 { return 0 } }
+    if cm.cond == 4 { if n < 2 { return 0 } }
+    if string.length(cm.cond_kind) > 0 {
+        // A kind condition needs something to be of a kind.
+        if n == 0 { return 0 }
+        k = session.selected_kind(a)
+        if k < 0 { return 0 }
+        if string.equals(cm.cond_kind, "file") == 1 {
+            if k != model.KIND_FILE { return 0 }
+        } else if string.equals(cm.cond_kind, "folder") == 1 {
+            if k != model.KIND_DIR { return 0 }
+        } else if string.equals(cm.cond_kind, "alias") == 1 {
+            if k != model.KIND_SYMLINK { return 0 }
+        } else {
+            // "?" or anything else no entry can be: never shows.
+            return 0
+        }
+    }
+    if string.length(cm.cond_find) > 0 {
+        if n == 0 { return 0 }
+        if session.all_selected_match(a, cm.cond_find) == 0 { return 0 }
+    }
+    return 1
+}
+
+// The selection's parts, as the templates read them: the first selected
+// entry's path, name, extension and folder — the folder of the selection
+// when there is one, the folder on the screen when there is not.
+struct SelParts {
+    path: string
+    name: string
+    ext: string
+    dir: string
+}
+
+sel_parts(a: *session.App) -> SelParts {
+    out = SelParts { path: "", name: "", ext: "", dir: a.path }
+    paths = session.selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 { return out }
+    first, _pe = list.get_string(paths, 0)
+    if string.length(first) == 0 { return out }
+    out.path = first
+    slash = model.index_of_last(first, "/")
+    if slash >= 0 {
+        out.name = string.substring(first, slash + 1, string.length(first))
+        out.dir = string.substring(first, 0, slash + 1)
+        // A trailing slash, kept only for the root: "cd /tmp/" reads
+        // wrong where "cd /tmp" reads right.
+        if string.length(out.dir) > 1 && string.ends_with(out.dir, "/") == 1 {
+            out.dir = string.substring(out.dir, 0, string.length(out.dir) - 1)
+        }
+    } else {
+        out.name = first
+    }
+    dot = model.index_of_last(out.name, ".")
+    if dot > 0 {
+        out.ext = string.substring(out.name, dot, string.length(out.name))
+    }
+    return out
+}
+
+// ${sel.path}, ${sel.name}, ${sel.ext} and ${sel.dir} in an action's
+// argument, for one selection. A template with nothing to fill it with
+// reads as empty, so an action conditioned on a selection never runs
+// half-substituted.
+template_expand(tmpl: string, sp: SelParts) -> string {
+    // The tokens are written escaped: inside a string literal `${…}` is
+    // interpolation, and these are the literal words a config's argument
+    // carries, not values from here.
+    out = string.string_replace_all(tmpl, "\${sel.path}", sp.path)
+    out = string.string_replace_all(out, "\${sel.name}", sp.name)
+    out = string.string_replace_all(out, "\${sel.ext}", sp.ext)
+    out = string.string_replace_all(out, "\${sel.dir}", sp.dir)
+    return out
+}
+
+// The terminal, with a command line in it. macOS first (PROMPT.md §10):
+// AppleScript tells Terminal to run it in a window of its own. The line
+// goes into the script as a quoted string, so its backslashes and quotes
+// are escaped on the way in.
+run_in_terminal(cmdline: string) -> string {
+    esc = string.string_replace_all(cmdline, "\\", "\\\\")
+    esc = string.string_replace_all(esc, "\"", "\\\"")
+    script = "tell application \"Terminal\" to do script \"${esc}\""
+    argv = list.list_new()
+    list.list_add(argv, "-e")
+    list.list_add(argv, script)
+    out, st, err = run_capture("osascript", argv, null)
+    list.list_free(argv)
+    if string.length(err) > 0 { return err }
+    if st != 0 { return "Terminal could not be told (${out})" }
+    return ""
+}
+
+// One of the user's own actions, run: the argument's templates filled
+// from the selection, then the kind does what it says. "terminal" opens
+// Terminal with it; anything else — "program" — is a command line run
+// through the shell.
+//
+// It runs here, on the UI thread, and waits: short commands only until
+// the job queue (step 12) owns them, which is what GAPS.md says.
+run_user_action(c: *Config, at: int, shell: *session.Shell) {
+    if at < 0 || at >= c.ncmds { return }
+    cm = c.cmds[at]
+    a = session.shell_active(shell)
+    sp = sel_parts(a)
+    arg = template_expand(cm.arg, sp)
+    err = ""
+    if string.equals(cm.kind, "terminal") == 1 {
+        err = run_in_terminal(arg)
+    } else {
+        _out, e2 = exec(arg)
+        err = e2
+    }
+    if string.length(err) > 0 {
+        session.set_message(a, "${cm.label} failed: ${err}")
+    } else {
+        session.set_message(a, "${cm.label} ran")
+    }
+}
+
+// The user's own actions become commands of their own, so the menus,
+// the keymap and the palette fire them like any built-in. A built-in
+// that claimed the id already has its handle — a config that re-declared
+// one keeps the app's behaviour under its own label, and is skipped
+// here. Runs after apply_mods, so a hidden one never gets a handle.
+register_user_actions(c: *Config, shell: *session.Shell) {
+    for (i = 0; i < c.ncmds; i++) {
+        cm = c.cmds[i]
+        if string.equals(cm.kind, "builtin") == 1 { continue }
+        if cm.hidden == 1 { continue }
+        h = cmd_handle(c, i)
+        if h != null { continue }
+        // The loop's own `i`, not a copy of it: a closure captures a loop
+        // variable by value, one binding per iteration, where an ordinary
+        // local goes in by reference — and this closure outlives the call,
+        // so a local would arrive as whatever the last iteration left
+        // there. (The tab menu's `at = i` is the same caution, paid the
+        // same way.)
+        label = cm.label
+        accel = cm.accel
+        list.list_set(c.handles, i, ui.command(label, accel, || {
+            run_user_action(c, i, shell)
+        }))
+    }
+}
+
+// The Actions menu, refilled from what is selected now: every listed
+// command whose conditions hold, in the config's order. A menu with
+// nothing in it says so, rather than opening on nothing.
+actions_rebuild(c: *Config, shell: *session.Shell) {
+    m = shell.shared.actions_menu
+    if m == 0 { return }
+    a = session.shell_active(shell)
+    if a == null { return }
+    ui.menu_clear(m)
+    n = 0
+    for (i = 0; i < c.ncmds; i++) {
+        cm = c.cmds[i]
+        if cm.hidden == 1 { continue }
+        if actions_listed(cm) == 0 { continue }
+        if cmd_ok(a, cm) == 0 { continue }
+        h = cmd_handle(c, i)
+        if h == null { continue }
+        ui.menu_item_command(m, h)
+        n = n + 1
+    }
+    if n == 0 { ui.menu_item_disabled(m, "No actions match the selection") }
+    a.actions_dirty = 0
+}
+
+// The tick that keeps the Actions menu honest. The selection moves in a
+// dozen places — a click, select all, a tab, a pane, a folder coming in
+// — and a flag each of them sets is cheaper than a rebuild each of them
+// would pay; this reads the flag and refills when it is set. 150 ms,
+// the palette's own tick: well inside the time it takes a hand to reach
+// the menu bar.
+actions_tick(c: *Config, shell: *session.Shell) {
+    a = session.shell_active(shell)
+    if a == null { return }
+    if a.actions_dirty == 0 { return }
+    actions_rebuild(c, shell)
 }
 
 // ── The keymap ───────────────────────────────────────────────────────

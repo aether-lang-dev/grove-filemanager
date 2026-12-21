@@ -24,6 +24,10 @@ fi
 
 SOURCE="$ROOT/app/main.ae"
 for arg in "$@"; do SOURCE="$arg"; done
+if [ ! -f "$SOURCE" ]; then
+    echo "error: no such source file: $SOURCE" >&2
+    exit 1
+fi
 
 NAME="$(basename "$SOURCE" .ae)"
 [ "$NAME" = "main" ] && NAME="grove"
@@ -33,10 +37,22 @@ NAME="$(basename "$SOURCE" .ae)"
 # repo's app/ holds the explorer's own modules.
 export AETHER_LIB_DIR="$ROOT/app:$UI"
 
+# The toolkit's build.sh decides which contrib libraries to link by grepping
+# the source's OWN directory for their imports — and a source at the repo
+# root (a user's my-explorer.ae, say) has the whole tree under it, ext/
+# aether-ui's video_frame among them, so the link line asks for FFmpeg and
+# fails. Stage the entry in a directory of its own: the check sees the
+# entry and nothing else. Imports resolve from AETHER_LIB_DIR, so the copy
+# loses nothing.
+STAGE="$ROOT/build/.entry"
+mkdir -p "$STAGE"
+cp "$SOURCE" "$STAGE/$(basename "$SOURCE")"
+STAGED="$STAGE/$(basename "$SOURCE")"
+
 # The toolkit's build.sh writes to build/ relative to the CURRENT directory,
 # so run it from here and the binary lands in this repo's build/ already.
 mkdir -p "$ROOT/build"
-(cd "$ROOT" && "$UI/build.sh" "$SOURCE" "$NAME") > "$ROOT/build/.last_build.log" 2>&1 || {
+(cd "$ROOT" && "$UI/build.sh" "$STAGED" "$NAME") > "$ROOT/build/.last_build.log" 2>&1 || {
     cat "$ROOT/build/.last_build.log" >&2
     exit 1
 }

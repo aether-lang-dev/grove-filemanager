@@ -63,9 +63,32 @@ main() {
         // the app is open joins these in the app's own state file.
         tab_set("Home", "~\n~/Desktop\n~/Documents")
 
-        // An action of the user's own: run a program with the selection's
-        // folder as its working directory.
+        // Actions of the user's own, in the Actions menu — and a built-in
+        // brought under a condition of its own. The Actions menu lists
+        // them while the selection lets them, and refills itself whenever
+        // the selection moves. `my-explorer.ae` is a fuller sample.
+
+        // The terminal, in the folder under the cursor — shown only while
+        // exactly one thing is selected.
         action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",
                "terminal", "cd \${sel.dir}")
+        action_when("tools.terminal", "one", "", "")
+
+        // A program of the user's own: drop a marker file in the folder
+        // under the cursor. Shown only while exactly one FILE is selected.
+        action("tools.marker", "Drop a marker file", "", "program",
+               "touch \${sel.dir}/grove-marker")
+        action_when("tools.marker", "one", "file", "")
+
+        // One of the app's own, re-listed in the Actions menu under a
+        // condition: Duplicate, when exactly one file is selected. The
+        // modify layer works by stable id, on built-ins and on the
+        // user's own alike.
+        action_when("edit.duplicate", "one", "file", "")
+
+        // And another: Move to Trash, when several files are selected —
+        // the menu's way of saying "these are the files you can work on
+        // together".
+        action_when("file.trash", "many", "file", "")
     }
 }

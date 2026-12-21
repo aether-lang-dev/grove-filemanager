@@ -171,9 +171,12 @@ Smallest API: the popover on AppKit (an `NSMenu` at the pointer) and on
 Win32 (a `TrackPopupMenu`), as GTK4 has.
 
 Where it would be called: a right-click menu on a tab, which PROMPT.md
-§8 wants for every built-in. Until then the Tab menu and the × beside each
-tab carry the same actions, and the strip has no right-click menu on
-macOS.
+§8 wants for every built-in — and, more of it now, the Actions menu, which
+is §8's whole surface (the config's conditions over the built-ins) and
+which for now lives in the menu bar, because a menu the OS draws is a menu
+a right-click cannot stand in for. Until the popover exists the Tab menu
+and the × beside each tab carry the tab's actions, the Actions menu
+carries the selection's, and the strip has no right-click menu on macOS.
 
 ### A settings file the app writes is not a gap — but one is
 
@@ -277,3 +280,30 @@ grouping and a key running *down* a column of text, so "Name, descending"
 on a huge folder goes through the slower path — 379 ms against 121 ms for
 the same folder ascending. Both are on a worker, so neither blocks the
 window; the slower one is simply slower.
+### A user action waits on the UI thread
+
+An action of the user's own — `"terminal"` or `"program"` — runs where it
+is fired from: the menu's closure, on the UI thread, and waits. `std.os`
+has no fire-and-forget that reaps: `run_capture` and `os_run` block until
+the child exits (which is what keeps them zombie-free), and `os_spawn`
+hands back a pid the app would have to keep a reaper for. So a user action
+that takes a second takes the window with it for that second.
+
+Smallest API: nothing missing exactly — `os_spawn_raw` plus a reaper is
+the shape — but the reaper belongs to the job queue (step 12), which owns
+progress, pause and cancel for the app's own operations too.
+
+What the app does meanwhile: runs it and waits, and says so in the status
+bar. Short commands only until the queue exists; the actions DSL's shape
+does not change when it does — only the call inside `run_user_action`.
+
+### The terminal kind is macOS only
+
+`"terminal"` tells Terminal.app to run the line, through AppleScript.
+PROMPT.md builds for macOS first, and that is where it is; on Linux the
+same word would want `$TERMINAL -e` (or `xdg-terminal-exec`), on Windows
+a console of its own. Neither is here yet.
+
+What the app does meanwhile: nothing portable to fall back to, so on
+those platforms the kind fails with whatever the shell says and the status
+bar carries it. The kind's name stays; only its body is per-platform.

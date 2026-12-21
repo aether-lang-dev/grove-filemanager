@@ -396,6 +396,72 @@ A folder with no pictures says so rather than showing an empty pane.
 That is all of step 9: the flat view, tags as chips, tree-in-grid,
 per-folder saved layouts, the list and icon views, and the gallery.
 
+## Step 10 — context actions, as a DSL
+
+The first slice of PROMPT.md §8: the actions a person runs over a
+selection, written in the config language, filtered by what is selected,
+in a menu of its own.
+
+- **Conditions are data on the command.** A command carries three: the
+  selection's count (none, one, many), the kind every selected entry must
+  be (file, folder, alias), and a wildcard every selected name must match
+  (`*.md`). They AND; a command with none always holds. `action_when(id,
+  count, kind, find)` sets them by the command's stable id — on one of the
+  app's own or on the user's, alike.
+- **The modify layer works on built-ins now.** `hide_action`,
+  `rename_action`, `group_actions` and `action_when` record what they were
+  told, and `apply_mods` runs the records after the built-ins exist. They
+  used to scan the command list where they were called — which is before
+  any built-in is in it, because the builder runs a config's block before
+  its body — so hiding or renaming a built-in was a silent no-op. The
+  header comment of `app/explorer` shipped that example for weeks; the
+  spec that finally drove one through the menu is what caught it.
+- **The user's own actions run.** `action(id, label, accel, kind, arg)`
+  used to add a row to a list nothing read: no command handle, no key, no
+  menu entry, nothing to fire. Now each one becomes a command of its own
+  — the palette lists it, the keymap binds its key, the menus attach to
+  it — and firing it fills its argument's `${sel.path}`, `${sel.name}`,
+  `${sel.ext}` and `${sel.dir}` from the selection and runs it:
+  `"terminal"` tells Terminal (AppleScript), `"program"` is a command
+  line through the shell. It runs and waits on the UI thread, and says so
+  in the status bar; the job queue is where it stops waiting (GAPS.md).
+- **The Actions menu.** A menu bar menu between Edit and Tools: the
+  user's own actions and any built-in given conditions, in the config's
+  order, while their conditions hold — refilled whenever the selection
+  moves (a flag each selection change sets, a 150 ms tick that reads it;
+  select-all over a hundred thousand rows sets the flag a hundred
+  thousand times and costs one rebuild). A menu with nothing in it says
+  "No actions match the selection" in a disabled item rather than opening
+  on nothing. The right-click that would open it natively is still a stub
+  (GAPS.md), so for now it lives in the menu bar.
+- **`my-explorer.ae`** at the repo root is the sample a user owns: the
+  terminal under a one-thing rule, a TextEdit action under a
+  one-`*.md`-file rule, Move to Trash under a many-files rule, and the
+  modify layer commented beside them. `./build.sh my-explorer.ae` builds
+  it; the build now stages the entry in its own directory first, because
+  the toolkit's build links contrib libraries by what it finds importing
+  them under the source's directory — and a source at the repo root has
+  the whole tree under it, `ext/aether-ui`'s video_frame among them.
+
+What §8 asks for that this slice does not: submenus, items revealed only
+while a modifier is held, run-once-per-item, ask-first, confirm-first,
+icons and check marks. They are the next pass over the same data, not a
+second design.
+
+**Tests.** `spec_actions` unit (15 cases: the three conditions and their
+ANDs, the kind that no entry can be, what the menu lists, the modify
+layer by id including the unknown id and the unknown words, and the
+templates) and `spec_actions` UI (5 cases: the empty menu saying so, one
+file bringing its three, the action running and the marker on the disk,
+several files bringing the many-files rule and taking the one-file ones
+away, a folder bringing the folder's own). Both were checked by breaking
+the thing they test: `when_bit`'s "many" turned red one case, and the
+kind condition turned off turned red exactly the two kind cases.
+
+**Picture.** `shots/actions.png`, with one file selected — the state the
+menu refills on. The menu itself is drawn by the OS and no window picture
+carries it; what it holds in every state is the five driver cases.
+
 ## Tests
 
 ```
@@ -419,6 +485,9 @@ per-folder saved layouts, the list and icon views, and the gallery.
                        so
                        spec_appstate: what goes into the state file comes
                        back out, and a file that will not parse is ignored
+                       spec_actions: the three conditions and their ANDs,
+                       what the menu lists, the modify layer by id, and
+                       the templates — with no window in sight
 ./run_tests.sh ui      spec_window: the window, the listing, going somewhere
                        spec_search: the bar, a name search, a content
                        search, closing, a saved search from the menu
@@ -434,9 +503,11 @@ per-folder saved layouts, the list and icon views, and the gallery.
                        the toggle takes it away, the count follows, a tag
                        shows as a chip and survives a rename, and the tree
                        opens in place
+                       spec_actions: the menu in every state a person can
+                       put the selection in, and an action that runs
 ```
 
-Both green: 94 unit specs and 76 driver specs. The unit specs build their
+Both green: 109 unit specs and 81 driver specs. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —

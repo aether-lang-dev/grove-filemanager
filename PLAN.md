@@ -17,6 +17,7 @@ aether-ui is the submodule `ext/aether-ui`
 PROMPT.md        the target (the one prompt)
 PLAN.md          this
 LICENSE          MIT
+my-explorer.ae   the sample configuration a user owns (§9); build.sh builds it
 inputs/          what came before (read §2 first)
   EdenExplorer/          MIT, Rust + egui, Windows        (submodule)
   FileManagerNet/        MIT, ASP.NET + vanilla JS, web    (submodule)
@@ -196,15 +197,18 @@ Each step ends green (`./run_tests.sh`), with screenshots looked at, a
 `PROGRESS.md` entry and a commit.
 
 Everything before this list is **done** — see §11 for what exists and what
-it measured. Steps 6 (tabs), 7 (two panes), 8 (the command palette) and 9
+it measured. Steps 6 (tabs), 7 (two panes), 8 (the command palette), 9
 (the views: flat, tags as chips, tree-in-grid, saved layouts, list and
-icon views, the gallery) landed 2026-12-20 and 21. What is left, in the
-order to take it:
+icon views, the gallery) and 10 (the first slice of the context actions
+DSL) landed 2026-12-20 and 21. What is left, in the order to take it:
 
-10. **Context actions DSL** — the Nilesoft-shaped block language over the
-    built-ins (§5), with the `modify` layer by stable id; and a sample
-    `my-explorer.ae` a user can own. §11 carries the first slice that fits
-    in one pass, and why the whole of §8 of PROMPT.md does not.
+10. *(done — the first slice: conditions as data on the command, the
+    modify layer fixed and applied after the built-ins exist, the user's
+    own actions firing for real, the Actions menu refilled on every
+    selection change, and `my-explorer.ae`. The rest of §8 — submenus,
+    modifier-revealed items, per-item execution, ask and confirm, icons,
+    check marks — is the next pass over the same data, and §11 says what
+    the slice learned.)*
 11. **Power tools** — multi-rename with a live preview, synchronise two
     folders, compare two files, find duplicates, archives, checksums,
     stash, bookmarks.
@@ -270,16 +274,17 @@ over from the MIT inputs.
 ## 11. State of play — read this first when resuming
 
 Written 2026-12-19 after the first working sessions; brought up to date
-2026-12-21 after step 9 (the views). `PROGRESS.md` has the pictures and
-`GAPS.md` the toolkit's shortfalls; this is the part that is not in either
-and would otherwise be paid for twice.
+2026-12-21 after step 10 (the first slice of the actions DSL).
+`PROGRESS.md` has the pictures and `GAPS.md` the toolkit's shortfalls;
+this is the part that is not in either and would otherwise be paid for
+twice.
 
 ### What exists
 
 `app/` holds the explorer in nine modules, `./run_tests.sh` is green
-(94 unit specs over `model`, `fsops`, `search`, `tabs`, `appstate` and
-the layouts; 76 driver specs over the real window), and `./build.sh && ./run.sh` opens
-it.
+(109 unit specs over `model`, `fsops`, `search`, `tabs`, `appstate`, the
+layouts and the actions' conditions; 81 driver specs over the real
+window), and `./build.sh && ./run.sh` opens it.
 
 - `app/model` — listing, natural sort, several sort keys, grouping,
   filtering, colour rules. No window in it; the unit specs drive it with no
@@ -306,7 +311,8 @@ it.
 - `app/appstate` — the app's own state file: the tabs that were open, the
   closed stack, the named sets. JSON over `std.json`, forgiving on the way
   in: a file that will not parse is reported and ignored, never fatal.
-- `app/explorer` — the window, commands, keys, menus, breadcrumb, tab
+- `app/explorer` — the window, commands, keys, menus (including the
+  Actions menu, refilled from the selection on a tick), breadcrumb, tab
   strip, rename row, name row, clash sheet, search bar, command palette,
   all declared in one trailing block. A pane is built by `build_pane`,
   called twice, so the window is written once.
@@ -319,36 +325,45 @@ for free; and a search that is running is abandoned, not awaited, by
 anything that changes what is on screen — the slice chain checks the app's
 state on every delivery and walks away.
 
-What step 10 of the remaining work (the context actions DSL) inherits, so
-it is not re-derived:
+What step 10 landed, and what step 11 inherits from it:
 
-- **The config DSL already IS a modify layer over stable ids.**
-  `action(id, label, accel, kind, arg)`, `hide_action(id)`,
-  `rename_action(id, label)`, `group_actions(id, group)` — and
-  `app/main.ae` already declares one user action (`tools.terminal`). PROMPT
-  §8's block language is an extension of this, not a replacement. The first
-  slice that fits in one pass: conditions as data on the `Cmd` struct
-  (`when_one`, `when_many`, `kind`, `find`), the actions menu rebuilt when
-  the selection changes, and a sample `my-explorer.ae` that is the entry
-  point. The whole of PROMPT §8 — submenus, modifier-revealed items,
-  per-item execution, ask and confirm, icons, check marks — does not.
-- **Every built-in action is already a registered command** with an id, a
-  label and an accel (`declare_commands`): what the palette lists, what the
-  menus attach to, and what `modify` would rearrange.
-- **The selection's shape is already queryable**: `selected_count`,
-  `selected_paths`, `entry_at`, and `model.glob_match` for the name
-  patterns `find` would take.
-- **A menu is built once.** The one menu that depends on the selection —
-  the actions menu — has to be rebuilt when the selection changes; the
-  rest must not be, and the toolkit has no way to remove an item from a
-  built menu, so a rebuilt menu is a new one.
-- **Right-click menus are a no-op stub on AppKit and Win32** (GAPS.md). On
-  the platform this app is built for first, the whole surface has to arrive
-  through the menu bar and the keys before anyone sees it. Design for that,
-  and let the right-click come when the platform has it.
-- **The palette is the model for "any action by name"**: it lists every
-  command, filters by typing, and fires by handle. A context-actions menu
-  is the same list with conditions on it.
+- **Conditions live on the command as data.** `Cmd` carries `cond`
+  (0 any, 1 none, 2 one, 4 many), `cond_kind` ("" / file / folder /
+  alias / "?" for a kind nothing can be) and `cond_find` (a glob).
+  `action_when(id, count, kind, find)` sets them by stable id, on a
+  built-in or on the user's; `apply_mods` runs what the config recorded
+  after `declare_commands`; `cmd_ok` ANDs the three against the session's
+  `selected_count`, `selected_kind` and `all_selected_match`. Submenus,
+  modifier-revealed items, per-item execution, ask and confirm, icons and
+  check marks are the next pass over the same data — and the flat-DSL
+  constraint (a nested block cannot see the enclosing context) still
+  shapes how they are written.
+- **The modify layer was broken on built-ins and is fixed.** The builder
+  runs a config's block BEFORE its body, so `hide_action` and friends
+  scanning the command list at call time found no built-ins to change —
+  a silent no-op behind a documented example. They now record; `apply_mods`
+  applies after `declare_commands`, before `register_user_actions` (so a
+  hidden user action never gets a handle).
+- **User actions run for real.** `action(...)` used to add a row nothing
+  read; `register_user_actions` makes each one a command (palette, keymap,
+  menus), and `run_user_action` fills `${sel.path}`, `${sel.name}`,
+  `${sel.ext}`, `${sel.dir}` and runs the kind: "terminal" through
+  AppleScript (macOS only, GAPS.md), anything else through the shell. It
+  runs and WAITS on the UI thread — the job queue (step 12) is where that
+  stops being true, and `run_user_action` is the one place to change when
+  it does.
+- **The Actions menu is the one menu that is rebuilt.** `menu_clear` plus
+  a refill, on a 150 ms tick reading a dirty flag every selection change
+  sets (`App.actions_dirty`, set in `set_selected`, `clear_selection`,
+  `grow_selection`, `tab_install`, `shell_set_active`). The earlier note
+  here — "the toolkit has no way to remove an item from a built menu" —
+  was wrong: `menu_clear` exists and works on a menu bar menu. The other
+  menus stay built once; only the selection-shaped one refills.
+- **Right-click menus are still a no-op stub on AppKit and Win32**
+  (GAPS.md), so the whole §8 surface arrives through the menu bar. The
+  Actions menu sits between Edit and Tools for that reason.
+- **The palette is still the model for "any action by name"**, and it now
+  lists the user's own actions too, keys and all.
 
 Measured, not asserted: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, and builds its whole sorted view in 168 ms; the same folder is
@@ -466,17 +481,44 @@ re-learn them.
   list that narrows as you type narrows on a slow tick as well as on the
   field's own key — which is what makes it testable, and is commented as
   such where it is.
+- **The builder runs a config's trailing block BEFORE its body.** A word
+  that changes a built-in cannot scan the command list where it is called
+  — the built-ins are not in it yet. Record and apply later; that is what
+  `apply_mods` is, and what the broken `hide_action` was not.
+- **`GET /menus` lists a menu where its FIRST item was added, not by
+  handle order** — and a menu that is cleared and refilled (the Actions
+  menu, on every selection change) therefore comes LAST, always. A spec
+  that finds a dynamic menu by an item it shares with a static one gets
+  the static one; the last record is the rebuilt one.
+- **A grid cell found by its text alone is not a grid cell**: the
+  breadcrumb sits at the same x the grid starts at, and a hidden pane
+  keeps geometry. Filter by the grid's x AND y rectangle, and pick the
+  grid by area when more than one reports a width.
+- **`ae run` on a spec that calls `session.rebuild` links the UI backend
+  and fails** — rebuild reaches into the grid, and a window-less spec has
+  nothing to link it against. Build rows with `model.build_rows` and size
+  `sel` by hand; the conditions read the rows, not the widget.
+- **`std.os`'s `exec` and `run_capture` wait for the child**; there is no
+  fire-and-forget that reaps. A menu that runs a command blocks the window
+  until it exits — fine for `touch`, wrong for a copy, and the job queue's
+  to fix.
+- **The toolkit's `build.sh` links contrib libraries by what it finds
+  importing them under the SOURCE's directory** — a source at the repo
+  root drags in `ext/aether-ui`'s video_frame and the link line asks for
+  FFmpeg. `build.sh` here stages the entry under `build/.entry` first, so
+  the check sees the entry and nothing else; imports resolve from
+  `AETHER_LIB_DIR`, so the copy loses nothing.
 
 ### Where the tests live and how to run them
 
 `./run_tests.sh unit` runs every `tests/unit/spec_*.ae` — `spec_model`,
-`spec_fsops`, `spec_search`, `spec_tabs`, `spec_appstate`, `spec_layout`;
-`./run_tests.sh ui` builds the app when any source is newer than the
-binary, makes a fixture with `tests/fixtures.sh`, starts it headless on a
-free port with a fresh `GROVE_STATE` per spec and runs every
+`spec_fsops`, `spec_search`, `spec_tabs`, `spec_appstate`, `spec_layout`,
+`spec_actions`; `./run_tests.sh ui` builds the app when any source is
+newer than the binary, makes a fixture with `tests/fixtures.sh`, starts it
+headless on a free port with a fresh `GROVE_STATE` per spec and runs every
 `tests/ui/spec_*.ae` against it — `spec_window`, `spec_search`,
 `spec_tabs`, `spec_panes`, `spec_palette`, `spec_views`, `spec_viewmodes`,
-`spec_gallery`. `./run_tests.sh` runs both.
+`spec_gallery`, `spec_actions`. `./run_tests.sh` runs both.
 `tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into
 `shots/`; a picture that takes doing has a script at
 `tools/shots/<name>.sh` that the shot runs first, with the port as `$1`,

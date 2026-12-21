@@ -1,0 +1,79 @@
+// my-explorer.ae — a configuration a user owns (PROMPT.md §9).
+//
+// The explorer's defaults are written in this same language — app/main.ae
+// is that file with the shipped defaults in it — and this is what one
+// person's copy could look like: it imports the explorer, says what it
+// wants differently, and IS the program. There is no YAML, JSON or INI
+// file for any of it. What the app changes about itself (the window size,
+// the last tabs) goes to its own state file, which is not here.
+//
+// Build and run it:
+//
+//   ./build.sh my-explorer.ae    →  build/my-explorer
+//   ./build/my-explorer
+//
+// or drive it from the checkout's scripts:
+//
+//   EXPLORER_START=/tmp ./build/my-explorer
+
+import explorer (*)
+
+main() {
+    explorer("My Files") {
+        // Where it opens. The environment wins, so a test or a screenshot
+        // can start it anywhere without editing this file.
+        start_in("~/Projects")
+        window_size(1200, 780)
+
+        // A place in the sidebar, after the ones the app always shows.
+        place("Work", "~/work")
+
+        // A key the app does not bind itself.
+        key("Cmd+Shift+H", "view.toggle_hidden")
+
+        // What a row looks like. First match wins, so these sit above
+        // anything the app ships.
+        colour_rule("*.log", "color: #6b7280")
+
+        // ── The actions DSL ─────────────────────────────────────────
+        //
+        // An action of the user's own: an id to refer to it by, a label
+        // for the menu, the key it answers to, what it does ("terminal"
+        // opens a terminal with it, "program" runs it through the shell)
+        // and its argument — a template over the selection: ${sel.path},
+        // ${sel.name}, ${sel.ext}, ${sel.dir} (the folder under the
+        // cursor; the folder on the screen when nothing is selected).
+        //
+        // `action_when` puts conditions on it — or on one of the app's
+        // own, by the same stable id. The Actions menu lists an action
+        // only while its conditions hold for what is selected, and
+        // refills itself whenever the selection moves. The conditions
+        // AND: the count (none, one, many, any), the kind every selected
+        // entry must be (file, folder, alias), and a wildcard every
+        // selected name must match.
+
+        // The terminal, in the folder under the cursor — but only while
+        // exactly one thing is selected.
+        action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",
+               "terminal", "cd \${sel.dir}")
+        action_when("tools.terminal", "one", "", "")
+
+        // A program of the user's own: open the selection in TextEdit.
+        // Only for one file whose name ends .md or .txt — the wildcard
+        // reads over every selected name.
+        action("tools.edit_md", "Edit in TextEdit", "", "program",
+               "open -a TextEdit \${sel.path}")
+        action_when("tools.edit_md", "one", "file", "*.md")
+
+        // One of the app's own, re-listed in the Actions menu under a
+        // condition of the user's own: Move to Trash, when several files
+        // are selected. The built-in keeps its place in the File menu;
+        // this is the Actions menu's own rule for it.
+        action_when("file.trash", "many", "file", "")
+
+        // The modify layer, by the same ids: hide one of the app's own
+        // from every menu, or rename it.
+        // hide_action("view.gallery_size")
+        // rename_action("edit.rename", "Rename…")
+    }
+}

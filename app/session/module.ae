@@ -28,6 +28,7 @@ exports(
     apply_layout, layout_apply,
     set_folders_first, set_fold_case, set_fuzzy,
     row_at, entry_at, selected_count, selection_size,
+    selected_kind, all_selected_match,
     is_selected, set_selected, toggle_selected, clear_selection, select_all,
     select_matching, invert_selection, move_cursor, cursor_row,
     open_cursor, activate_row,
@@ -137,6 +138,8 @@ struct Shared {
                            // be offered there and not only next start
     search_menu: int       // the Search menu, for a search saved at run
                            // time to be offered there too
+    actions_menu: int      // the Actions menu, refilled from the selection
+                           // on every change (the explorer's actions_tick)
 
     // The row a name is typed into — renaming a tab, or naming a set of
     // them, or saving the search that is up. One row for all three,
@@ -221,6 +224,11 @@ struct App {
     nsel: int
     cursel: int
     anchor: int
+    actions_dirty: int     // 1 once the selection has moved since the
+                           // Actions menu was last refilled (the explorer's
+                           // tick reads this and rebuilds; every place the
+                           // selection changes sets it, and the rebuild
+                           // clears it)
 
     // history
     hist: string[]
@@ -311,6 +319,7 @@ shared_new() -> *Shared {
     s.title = 0
     s.tab_menu = 0
     s.search_menu = 0
+    s.actions_menu = 0
     s.name_bar = ui.NO_WIDGET
     s.name_field = ui.NO_WIDGET
     s.name_label = ui.NO_WIDGET
@@ -365,6 +374,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.nsel = 0
     a.cursel = -1
     a.anchor = -1
+    a.actions_dirty = 0
     a.hist = make([]string, 0)
     a.nhist = 0
     a.hpos = -1
@@ -487,6 +497,11 @@ shell_active_index(s: *Shell) -> int {
 shell_set_active(s: *Shell, i: int) {
     if s.n == 1 { return }
     if i == 0 || i == 1 { s.active = i }
+    // Whichever pane comes to the front, the Actions menu was last
+    // refilled for the one that was: both are dirty until it is refilled
+    // for the pane now on the screen.
+    s.left.actions_dirty = 1
+    s.right.actions_dirty = 1
 }
 
 // Split, or back to one. Returns how many panes there are now.
@@ -734,6 +749,10 @@ grow_selection(a: *App) {
     }
     if a.cursel >= n { a.cursel = -1 }
     if a.anchor >= n { a.anchor = -1 }
+    // The rows underneath changed — a folder came in, a tab was
+    // installed — so what the selection can be has changed with them,
+    // and the Actions menu is due for another look.
+    a.actions_dirty = 1
 }
 
 refresh(a: *App) {
@@ -1251,6 +1270,10 @@ set_selected(a: *App, r: int, on: int) {
     if a.sel[r] == on { return }
     if on == 1 { a.nsel = a.nsel + 1 } else { a.nsel = a.nsel - 1 }
     a.sel[r] = on
+    // The selection moved: the Actions menu is due for another look.
+    // Setting a flag is what this does — the rebuild waits for the tick,
+    // because select-all walks a hundred thousand rows through here.
+    a.actions_dirty = 1
 }
 
 toggle_selected(a: *App, r: int) {
@@ -1262,8 +1285,10 @@ toggle_selected(a: *App, r: int) {
 }
 
 clear_selection(a: *App) {
+    if a.nsel == 0 { return }
     for (i = 0; i < a.sel.len; i++) { a.sel[i] = 0 }
     a.nsel = 0
+    a.actions_dirty = 1
 }
 
 select_all(a: *App) {
@@ -1297,6 +1322,41 @@ invert_selection(a: *App) {
 }
 
 selected_count(a: *App) -> int { return a.nsel }
+
+// The kind every selected entry shares — KIND_FILE, KIND_DIR, KIND_SYMLINK
+// or KIND_OTHER — or -1 when the selection is empty or mixed. What an
+// action condition on kind reads: `folder` holds only while every selected
+// thing is a folder.
+selected_kind(a: *App) -> int {
+    k = -1
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        if is_selected(a, i) == 0 { continue }
+        e = entry_at(a, i)
+        if k < 0 {
+            k = e.kind
+        } else if k != e.kind {
+            return -1
+        }
+    }
+    return k
+}
+
+// 1 when every selected entry's name matches a wildcard; 0 when nothing
+// is selected or one of them does not match. What an action condition on
+// a name pattern reads.
+all_selected_match(a: *App, pattern: string) -> int {
+    n = 0
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        if is_selected(a, i) == 0 { continue }
+        e = entry_at(a, i)
+        if model.glob_match(pattern, e.name) == 0 { return 0 }
+        n = n + 1
+    }
+    if n > 0 { return 1 }
+    return 0
+}
 
 // The total size of what is selected, folders counted as zero until their
 // size is known.
@@ -1977,6 +2037,9 @@ tab_install(a: *App, i: int) {
     a.hpos = t.hpos
     a.search_id = t.search_id
     a.res_query = t.res_query
+    // A tab's selection replaced this pane's: the Actions menu owes it
+    // a look whatever the count happens to be.
+    a.actions_dirty = 1
     a.gen = t.gen
     a.loading = t.loading
     a.load_err = t.load_err

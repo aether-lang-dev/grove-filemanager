@@ -1,0 +1,237 @@
+// spec_actions — the context actions DSL, driven through the real app.
+//
+// The Actions menu is the config's surface over the built-ins: the
+// user's own actions and any built-in given conditions, filtered by what
+// is selected now, refilled whenever the selection moves. The specs read
+// the menu back over the driver's /menus, select things in the grid and
+// watch the menu change with them — and fire one of the user's own to
+// prove it runs.
+//
+// The app is the shipped defaults (app/main.ae), which declare three of
+// these: the terminal (one thing of any kind), a marker file (one file)
+// and the app's own Duplicate (one file), plus Move to Trash under a
+// many-files rule.
+//
+// Finding the menu is actions_handle — the last record in /menus, and
+// why it is: the user's own actions sit in the Tools menu too, and the
+// array is not in handle order, so an item cannot tell the two apart.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+// ── Reading the menus back ───────────────────────────────────────────
+
+menus_parsed() -> ptr {
+    v, _e = json.parse(uidriver.menus_body())
+    return v
+}
+
+// The items of one menu, as parsed JSON; the caller frees.
+items_of(v: ptr, h: int) -> ptr {
+    n = json.json_array_size(v)
+    for (i = 0; i < n; i++) {
+        m = json.json_array_get_raw(v, i)
+        if uidriver.field_int(m, "handle") != h { continue }
+        return json.json_object_get_raw(m, "items")
+    }
+    return null
+}
+
+items_hold(items: ptr, label: string) -> int {
+    if items == null { return 0 }
+    n = json.json_array_size(items)
+    for (i = 0; i < n; i++) {
+        s = json.json_get_string_raw(json.json_array_get_raw(items, i))
+        if s != null { if string.equals(s, label) == 1 { return 1 } }
+    }
+    return 0
+}
+
+// The Actions menu's handle — the LAST record in /menus, in every state
+// this spec drives it through.
+//
+// The side-store lists a menu where its FIRST item was added, and the
+// menus the app builds once keep their first records from build time —
+// but the Actions menu is cleared and refilled on every selection
+// change, so its records are always the newest there are, and the menu
+// is always last. Finding it by an item it carries does not work: the
+// user's own actions sit in the Tools menu too, and the array is not in
+// handle order (the app's own build order is not the store's).
+actions_handle() -> int {
+    v = menus_parsed()
+    if v == null { return 0 }
+    n = json.json_array_size(v)
+    h = 0
+    if n > 0 { h = uidriver.field_int(json.json_array_get_raw(v, n - 1), "handle") }
+    json.json_free(v)
+    return h
+}
+
+// ── The grid ─────────────────────────────────────────────────────────
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+// A cell IN THE GRID whose text is `t`: the sidebar, the strip and the
+// breadcrumb carry folder names too, and the breadcrumb sits at the same
+// x the grid starts at — so a spec that means a row says it is in the
+// grid, in x AND in y.
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
+            par = uidriver.field_int(w, "parent")
+            pw = 0
+            if par != 0 { pw = uidriver.widget_int_field_by_id(par, "w") }
+            if pw >= 100 { g = uidriver.field_int(w, "id") }
+        }
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gy = uidriver.widget_int_field_by_id(g, "y")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    gh = uidriver.widget_int_field_by_id(g, "h")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        y = uidriver.field_int(w, "y")
+        if x < gx || x > gx + gw { continue }
+        if y < gy || y > gy + gh { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+// Wait for the listing to be up: the grid showing a known cell, or the
+// tries running out.
+grid_up(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        id = grid_cell(t)
+        if id != 0 { return id }
+        sleep(100)
+    }
+    return 0
+}
+
+// The fixture folder the app was started in, and the marker the action
+// drops into it.
+marker_path() -> string {
+    dir = os_getenv("EXPLORER_START")
+    return "${dir}/grove-marker"
+}
+
+actions_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    // A marker left by a failed run would sit in the fixture the specs
+    // after this one share; take it away before and after.
+    mp = marker_path()
+    _s, _k, _m = fs.unlink(mp)
+
+    spec.describe(fw, "the actions menu") {
+        spec.it("it says so when nothing matches") callback {
+            // Nothing selected: every action in the shipped defaults has
+            // a condition, so the menu says so rather than opening on
+            // nothing — and it says it in a disabled item of its own.
+            h = actions_handle()
+            spec.assert_true(h != 0, "the menu is there")
+            v = menus_parsed()
+            items = items_of(v, h)
+            spec.assert_true(items_hold(items, "No actions match the selection"),
+                "and says so")
+            json.json_free(v)
+        }
+        spec.it("selecting one file brings its actions") callback {
+            id = grid_up("app.py")
+            spec.assert_true(id != 0, "the file is showing")
+            uidriver.click_widget(id)
+            sleep(400)
+            h = actions_handle()
+            spec.assert_true(h != 0, "the menu was found")
+            v = menus_parsed()
+            items = items_of(v, h)
+            spec.assert_true(items_hold(items, "Drop a marker file"),
+                "the user's own action, under its one-file rule")
+            spec.assert_true(items_hold(items, "Open in Terminal  Ctrl+Alt+T"),
+                "the terminal, for one thing of any kind")
+            spec.assert_true(items_hold(items, "Duplicate  Cmd+D"),
+                "the app's own Duplicate, re-listed under a condition")
+            json.json_free(v)
+        }
+        spec.it("the action runs, and the marker is on the disk") callback {
+            id = grid_up("app.py")
+            if id != 0 { uidriver.click_widget(id) }
+            sleep(400)
+            h = actions_handle()
+            spec.assert_true(h != 0, "the menu was found")
+            uidriver.menu_activate(h, "Drop a marker file")
+            sleep(400)
+            spec.assert_true(fs.exists(mp) == 1,
+                "touch ran in the folder under the cursor (${mp})")
+            // Away with it: the fixture is shared with the specs that
+            // run after this one.
+            _s, _k, _m = fs.unlink(mp)
+        }
+        spec.it("several files bring the many-files rule, and take the one-file ones away") callback {
+            a = grid_up("file1.txt")
+            b = grid_up("file2.txt")
+            spec.assert_true(a != 0 && b != 0, "both files are showing")
+            uidriver.click_widget(a)
+            sleep(300)
+            // Shift extends, and the app's own sort keeps them together:
+            // file1, file10, file2 — three files, nothing between them
+            // but each other (a symlink sorting in would make the
+            // selection mixed, and a kind condition wants one kind).
+            uidriver.click_widget_mods(b, 1)
+            sleep(400)
+            h = actions_handle()
+            spec.assert_true(h != 0, "the menu was found")
+            v = menus_parsed()
+            items = items_of(v, h)
+            spec.assert_true(items_hold(items, "Move to Trash  Cmd+Backspace"),
+                "the app's own Trash, under the user's many-files rule")
+            spec.assert_true(items_hold(items, "Drop a marker file") == 0,
+                "the marker's one-file rule took it away")
+            spec.assert_true(items_hold(items, "Open in Terminal  Ctrl+Alt+T") == 0,
+                "the terminal's one-thing rule took it away")
+            json.json_free(v)
+        }
+        spec.it("selecting a folder brings the folder's own") callback {
+            id = grid_up("Documents")
+            spec.assert_true(id != 0, "the folder is showing")
+            uidriver.click_widget(id)
+            sleep(400)
+            h = actions_handle()
+            spec.assert_true(h != 0, "the menu was found")
+            v = menus_parsed()
+            items = items_of(v, h)
+            spec.assert_true(items_hold(items, "Open in Terminal  Ctrl+Alt+T"),
+                "the terminal, for one thing of any kind")
+            spec.assert_true(items_hold(items, "Drop a marker file") == 0,
+                "a folder is not a file")
+            spec.assert_true(items_hold(items, "Duplicate  Cmd+D") == 0,
+                "and not a file for the app's own either")
+            json.json_free(v)
+        }
+    }
+
+    _s, _k, _m = fs.unlink(mp)
+    return spec.run_summary(fw)
+}
+
+main() {
+    return actions_specs()
+}

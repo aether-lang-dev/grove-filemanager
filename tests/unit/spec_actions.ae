@@ -1,0 +1,245 @@
+// spec_actions — the context actions DSL, with no window in sight.
+//
+// The rules these specs exist to hold: a command's conditions (the
+// selection's count, the kind every selected entry shares, a wildcard
+// every selected name matches) AND together and decide what the Actions
+// menu lists; the modify layer — hide, rename, regroup, condition — runs
+// by stable id after the built-ins exist; and a user action's argument
+// is a template over the selection that fills from what is picked.
+//
+// The selection is driven through the session directly: an app over a
+// fixture folder, rows rebuilt, rows flagged. No widget exists, and none
+// is needed — the menu is a read of this.
+
+import std.spec
+import std.string
+import std.fs
+import model
+import session
+import explorer
+
+// A folder with the kinds the conditions talk about: two text files, a
+// markdown file, a subfolder.
+action_fixture() -> string {
+    dir, err = fs.make_temp_dir("", "grove-actions")
+    if string.length(err) != 0 { return "" }
+    fs.write(model.join(dir, "a.txt"), "a")
+    fs.write(model.join(dir, "b.txt"), "b")
+    fs.write(model.join(dir, "c.md"), "c")
+    fs.create_dir(model.join(dir, "sub"))
+    return dir
+}
+
+// The app over the fixture, with its rows built. The rows are built here
+// rather than through session.rebuild: rebuild reaches into the grid, and
+// a spec that links the whole backend is a spec that is no longer window-
+// less — build_rows and the flag array are all the conditions read.
+app_over(dir: string, shared: *session.Shared) -> *session.App {
+    a = session.app_new(dir, shared)
+    a.folder = model.list_folder(dir)
+    a.rows = model.build_rows(a.folder.entries, a.folder.count, a.opts)
+    a.nrows = a.rows.len
+    a.sel = make([]int, a.nrows)
+    a.nsel = 0
+    a.cursel = -1
+    a.anchor = -1
+    return a
+}
+
+// The row whose entry is named `name`, or -1.
+row_named(a: *session.App, name: string) -> int {
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        e = session.entry_at(a, i)
+        if string.equals(e.name, name) == 1 { return i }
+    }
+    return -1
+}
+
+// A command to test with: built-in or not, whatever the case needs.
+cmd_with(cond: int, kind: string, cond_kind: string, find: string) -> explorer.Cmd {
+    return explorer.cmd_make_cond("t.x", "Test", "", kind, "", "Tools",
+        cond, cond_kind, find)
+}
+
+condition_specs() {
+    fw = spec.init()
+    dir = action_fixture()
+    if string.length(dir) == 0 { return 1 }
+    shared = session.shared_new()
+    shared.state_file = ""   // a save writes nowhere
+    a = app_over(dir, shared)
+
+    r_txt = row_named(a, "a.txt")
+    r_txt2 = row_named(a, "b.txt")
+    r_md = row_named(a, "c.md")
+    r_dir = row_named(a, "sub")
+
+    spec.describe(fw, "what the selection lets through") {
+        spec.it("a command with no conditions always holds") callback {
+            cm = cmd_with(0, "builtin", "", "")
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "nothing selected")
+            session.set_selected(a, r_txt, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "one selected")
+            session.clear_selection(a)
+        }
+        spec.it("none holds only over an empty selection") callback {
+            cm = cmd_with(1, "builtin", "", "")
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "nothing selected")
+            session.set_selected(a, r_txt, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "one selected")
+            session.clear_selection(a)
+        }
+        spec.it("one holds only over exactly one") callback {
+            cm = cmd_with(2, "builtin", "", "")
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "nothing selected")
+            session.set_selected(a, r_txt, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "one selected")
+            session.set_selected(a, r_txt2, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "two selected")
+            session.clear_selection(a)
+        }
+        spec.it("many holds over two and over more") callback {
+            cm = cmd_with(4, "builtin", "", "")
+            session.set_selected(a, r_txt, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "one selected")
+            session.set_selected(a, r_txt2, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "two selected")
+            session.set_selected(a, r_md, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "three selected")
+            session.clear_selection(a)
+        }
+        spec.it("a kind condition wants every selected entry to be of it") callback {
+            cm = cmd_with(0, "builtin", "file", "")
+            session.set_selected(a, r_txt, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "a file")
+            session.set_selected(a, r_dir, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "a folder with it")
+            session.clear_selection(a)
+            session.set_selected(a, r_dir, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "a folder alone")
+            session.clear_selection(a)
+            folder_cm = cmd_with(0, "builtin", "folder", "")
+            spec.assert_eq(explorer.cmd_ok(a, folder_cm), 0, "nothing selected")
+            session.set_selected(a, r_dir, 1)
+            spec.assert_eq(explorer.cmd_ok(a, folder_cm), 1, "a folder alone")
+            session.clear_selection(a)
+        }
+        spec.it("a wildcard wants every selected name to match") callback {
+            cm = cmd_with(0, "builtin", "", "*.txt")
+            session.set_selected(a, r_txt, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "one .txt")
+            session.set_selected(a, r_txt2, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "two .txt")
+            session.set_selected(a, r_md, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "a .md with them")
+            session.clear_selection(a)
+            session.set_selected(a, r_md, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "a .md alone")
+            session.clear_selection(a)
+        }
+        spec.it("the conditions AND") callback {
+            cm = cmd_with(2, "builtin", "file", "*.txt")
+            session.set_selected(a, r_txt, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "one .txt")
+            session.set_selected(a, r_dir, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "one folder: the kind fails")
+            session.clear_selection(a)
+            session.set_selected(a, r_txt, 1)
+            session.set_selected(a, r_txt2, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "two .txt: the count fails")
+            session.clear_selection(a)
+        }
+        spec.it("a kind no entry can be never shows") callback {
+            cm = cmd_with(0, "builtin", "?", "")
+            session.set_selected(a, r_txt, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "even over a file")
+            session.clear_selection(a)
+        }
+    }
+
+    spec.describe(fw, "what the Actions menu lists") {
+        spec.it("a built-in with no conditions stays out") callback {
+            cm = cmd_with(0, "builtin", "", "")
+            spec.assert_eq(explorer.actions_listed(cm), 0, "it has its own menus")
+        }
+        spec.it("a built-in under a condition joins") callback {
+            spec.assert_eq(explorer.actions_listed(cmd_with(2, "builtin", "", "")), 1, "a count")
+            spec.assert_eq(explorer.actions_listed(cmd_with(0, "builtin", "file", "")), 1, "a kind")
+            spec.assert_eq(explorer.actions_listed(cmd_with(0, "builtin", "", "*.md")), 1, "a wildcard")
+        }
+        spec.it("the user's own are always in") callback {
+            spec.assert_eq(explorer.actions_listed(cmd_with(0, "terminal", "", "")), 1, "unconditional")
+            spec.assert_eq(explorer.actions_listed(cmd_with(4, "program", "file", "*.txt")), 1, "conditioned")
+        }
+    }
+
+    spec.describe(fw, "the modify layer, by stable id") {
+        spec.it("hide, rename, regroup and condition land on the id") callback {
+            c = explorer.cfg_new("t", 100, 100)
+            c.cmds = make([]explorer.Cmd, 3)
+            c.ncmds = 3
+            c.cmds[0] = explorer.cmd_make_cond("edit.copy", "Copy", "Cmd+C", "builtin", "", "Edit", 0, "", "")
+            c.cmds[1] = explorer.cmd_make_cond("file.trash", "Move to Trash", "", "builtin", "", "File", 0, "", "")
+            c.cmds[2] = explorer.cmd_make_cond("tools.mine", "Mine", "", "terminal", "", "Tools", 0, "", "")
+            c.mods = make([]string, 5)
+            c.nmods = 5
+            c.mods[0] = "hide\tedit.copy"
+            c.mods[1] = "rename\tfile.trash\tTrash it"
+            c.mods[2] = "group\ttools.mine\tMy tools"
+            c.mods[3] = "when\tfile.trash\tmany\tfile\t"
+            c.mods[4] = "when\tnope.one\tone\tfile\t*.md"
+            explorer.apply_mods(c)
+            spec.assert_eq(c.cmds[0].hidden, 1, "hidden by id")
+            spec.assert_str_eq(c.cmds[1].label, "Trash it", "renamed by id")
+            spec.assert_str_eq(c.cmds[2].group, "My tools", "regrouped by id")
+            spec.assert_eq(c.cmds[1].cond, 4, "conditioned: many")
+            spec.assert_str_eq(c.cmds[1].cond_kind, "file", "and of a file")
+            spec.assert_str_eq(c.cmds[1].cond_find, "", "and no wildcard")
+            spec.assert_eq(c.cmds[2].cond, 0, "the one named nothing is untouched")
+            // The unknown id is a no-op, not a crash and not a change.
+            spec.assert_eq(c.cmds[0].cond, 0, "the unknown id changed nothing")
+        }
+        spec.it("an unknown count word means any, an unknown kind never shows") callback {
+            c = explorer.cfg_new("t", 100, 100)
+            c.cmds = make([]explorer.Cmd, 1)
+            c.ncmds = 1
+            c.cmds[0] = explorer.cmd_make_cond("x", "X", "", "builtin", "", "G", 0, "", "")
+            c.mods = make([]string, 1)
+            c.nmods = 1
+            c.mods[0] = "when\tx\tsometimes\tfoldr\t"
+            explorer.apply_mods(c)
+            spec.assert_eq(c.cmds[0].cond, 0, "an unknown count is no condition")
+            spec.assert_str_eq(c.cmds[0].cond_kind, "?", "an unknown kind is a kind nothing can be")
+        }
+    }
+
+    spec.describe(fw, "the templates a user action runs with") {
+        spec.it("every token fills from the selection") callback {
+            sp = explorer.SelParts {
+                path: "/home/pa/a.txt", name: "a.txt", ext: ".txt", dir: "/home/pa"
+            }
+            out = explorer.template_expand(
+                "cd \${sel.dir} && open \${sel.path} — \${sel.name}\${sel.ext}", sp)
+            spec.assert_str_eq(out,
+                "cd /home/pa && open /home/pa/a.txt — a.txt.txt",
+                "the whole line, filled")
+        }
+        spec.it("a token with nothing to fill it reads as empty") callback {
+            sp = explorer.SelParts { path: "", name: "", ext: "", dir: "/home/pa" }
+            out = explorer.template_expand("cd \${sel.dir}", sp)
+            spec.assert_str_eq(out, "cd /home/pa", "the folder on the screen")
+            out = explorer.template_expand("\${sel.name}", sp)
+            spec.assert_str_eq(out, "", "and the name is empty, not half-substituted")
+        }
+    }
+
+    session.app_free(a)
+    session.shared_free(shared)
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
+
+main() {
+    return condition_specs()
+}
