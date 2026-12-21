@@ -22,6 +22,8 @@ exports(
     set_sort, add_sort, clear_sort, set_group, toggle_hidden, set_filter,
     toggle_flat,
     toggle_tree, toggle_expand, tree_cycle_depth, tree_collapse,
+    save_layout, clear_layout, layout_record,
+    apply_layout, layout_apply,
     set_folders_first, set_fold_case, set_fuzzy,
     row_at, entry_at, selected_count, selection_size,
     is_selected, set_selected, toggle_selected, clear_selection, select_all,
@@ -164,6 +166,12 @@ struct Shared {
     s_newer: int
     s_older: int
 
+    // Per-folder saved layouts: the sort, the grouping, the hidden switch
+    // and the view mode, keyed by folder. A folder with no layout of its
+    // own takes the nearest ancestor's, which is what "inherited by its
+    // subfolders" means without anyone having to save it forty times.
+    layouts: ptr            // a std.map of path -> record
+
     // the searches saved while the app was open — the config's
     // `saved_search` entries at the front, in the same record form — and
     // the record of the search that ran last
@@ -265,6 +273,9 @@ struct App {
     // others are, put away. The chrome reads `tab_active` and follows.
     // Two panes each have their own strip and their own collection.
     flat: int              // 1 when the view shows every file below, flat
+    visited: int           // 1 once a folder has been loaded, so the
+                           // first visit applies the layout and a reload
+                           // of the same folder does not
     tree: int              // 1 when folders open in place in the grid
     tree_limit: int        // what the expand-to-depth key set; 0 is off
     tree_open: string[]    // the paths a person opened by hand
@@ -315,6 +326,7 @@ shared_new() -> *Shared {
     s.s_max = 0
     s.s_newer = 0
     s.s_older = 0
+    s.layouts = map.map_new()
     s.searches = list.list_new()
     s.last_search = ""
     s.palette_bar = ui.NO_WIDGET
@@ -381,6 +393,7 @@ app_new(path: string, shared: *Shared) -> *App {
     // The first tab takes the folder the app was made with, so there is
     // one listing and one owner of it from the first moment.
     a.flat = 0
+    a.visited = 0
     a.tree = 0
     a.tree_limit = 0
     a.tree_open = make([]string, 0)
@@ -594,6 +607,17 @@ load(a: *App, path: string) {
     // A search on screen cannot follow a navigation, whoever started it:
     // a click, a key, a double click, back, forward, or a drag.
     end_results(a)
+    // A folder's saved layout is applied when it is ARRIVED at, and a
+    // folder without one of its own takes the nearest ancestor's. Not on
+    // a reload of the folder already on the screen: a toggle inside a
+    // folder is a person changing that folder's view, and a layout that
+    // reverted it the moment it was changed would not be a layout, it
+    // would be a lock.
+    was = a.path
+    if a.visited == 0 || string.equals(was, path) == 0 {
+        apply_layout(a, path)
+    }
+    a.visited = 1
     a.gen = a.gen + 1
     mygen = a.gen
     a.loading = 1
@@ -863,6 +887,105 @@ set_group(a: *App, mode: int) {
     a.opts.group = mode
     a.opts.now = time.now_ms() / 1000
     rebuild(a)
+}
+
+// ── Saved layouts ────────────────────────────────────────────────────
+//
+// The sort, the grouping, the hidden switch and the view mode, kept per
+// folder in the app's own state. A record is "col:desc,col:desc|group|
+// hidden|tree|flat"; a folder with no record of its own takes the nearest
+// ancestor's, walked up from where it is, so a subfolder inherits the
+// folder above it without anyone saving anything twice.
+
+// A whole-string integer, 0 when it is not one. std.string has no
+// string-to-int, and a record that will not parse is a layout that does
+// not apply rather than a crash.
+parse_int(s: string) -> int {
+    n = 0
+    neg = 0
+    i = 0
+    if string.length(s) > 0 && string.char_at(s, 0) == 45 { neg = 1; i = 1 }
+    for (; i < string.length(s); i++) {
+        b = string.char_at(s, i)
+        if b < 48 || b > 57 { return 0 }
+        n = n * 10 + (b - 48)
+    }
+    if string.length(s) == 0 { return 0 }
+    if neg == 1 { return -n }
+    return n
+}
+
+// What the folder on the screen is set to, as a record.
+layout_record(a: *App) -> string {
+    keys = ""
+    for (i = 0; i < a.opts.nkeys; i++) {
+        if i > 0 { keys = "${keys}," }
+        keys = "${keys}${a.opts.keys[i].col}:${a.opts.keys[i].desc}"
+    }
+    return "${keys}|${a.opts.group}|${a.show_hidden}|${a.tree}|${a.flat}"
+}
+
+save_layout(a: *App) {
+    map.map_put(a.shared.layouts, a.path, layout_record(a))
+    a.shared.state_dirty = 1
+    tab_save(a)
+    set_message(a, "Saved the layout of ${a.path}")
+}
+
+clear_layout(a: *App) {
+    map.map_remove(a.shared.layouts, a.path)
+    a.shared.state_dirty = 1
+    tab_save(a)
+    set_message(a, "Cleared the layout of ${a.path}")
+}
+
+// Apply the nearest layout at or above `path`. Nothing to apply is the
+// common case and costs one lookup per level.
+apply_layout(a: *App, path: string) {
+    p = path
+    guard = 0
+    while guard < 64 {
+        guard = guard + 1
+        if map.map_has(a.shared.layouts, p) == 1 {
+            rec, _e = map.get_string(a.shared.layouts, p)
+            layout_apply(a, rec)
+            return
+        }
+        up = fs.path_dirname(p)
+        if string.length(up) == 0 || string.equals(up, p) == 1 { return }
+        p = up
+    }
+}
+
+layout_apply(a: *App, rec: string) {
+    bars = string.string_split(rec, "|")
+    nb = string.string_array_size(bars)
+    if nb < 5 { string.string_array_free(bars); return }
+    // The sort keys.
+    keys = string.string_split(string.string_array_get(bars, 0), ",")
+    nk = string.string_array_size(keys)
+    if nk > 0 && string.length(string.string_array_get(keys, 0)) > 0 {
+        ks = make([]model.SortKey, nk)
+        for (i = 0; i < nk; i++) {
+            piece = string.string_array_get(keys, i)
+            colon = string.index_of(piece, ":")
+            col = 0
+            desc = 0
+            if colon > 0 {
+                col = parse_int(string.substring(piece, 0, colon))
+                desc = parse_int(string.substring(piece, colon + 1, string.length(piece)))
+            }
+            ks[i] = model.SortKey { col: col, desc: desc }
+        }
+        a.opts.keys = ks
+        a.opts.nkeys = nk
+    }
+    a.opts.group = parse_int(string.string_array_get(bars, 1))
+    a.show_hidden = parse_int(string.string_array_get(bars, 2))
+    a.tree = parse_int(string.string_array_get(bars, 3))
+    a.flat = parse_int(string.string_array_get(bars, 4))
+    string.string_array_free(keys)
+    string.string_array_free(bars)
 }
 
 // ── The tree view ────────────────────────────────────────────────────
@@ -2192,6 +2315,16 @@ tab_save(a: *App) {
     s.active = tabs.tabs_active(ts)
     s.closed = make([]string, ts.closed.len)
     for (i = 0; i < ts.closed.len; i++) { s.closed[i] = ts.closed[i] }
+    nl = 0
+    if a.shared.layouts != null { nl = map.map_size(a.shared.layouts) }
+    lkeys, _lke = map.keys(a.shared.layouts)
+    s.layouts = make([]string, nl)
+    for (i = 0; i < nl && i < map.keys_size(lkeys); i++) {
+        kp = map.keys_get(lkeys, i)
+        rec, _re = map.get_string(a.shared.layouts, kp)
+        s.layouts[i] = "${kp}	${rec}"
+    }
+    map.map_keys_free(lkeys)
     nsearches = saved_search_count(a)
     s.searches = make([]string, nsearches)
     for (i = 0; i < nsearches; i++) { s.searches[i] = saved_search_at(a, i) }
@@ -2245,6 +2378,16 @@ tab_restore(a: *App) -> int {
         for (k = 0; k < sp.len; k++) { sn[k] = tabs.tab_default_name(sp[k]) }
         tabs.tabs_sets_add(ts, appstate.set_name(saved, i), sp, sn,
             appstate.set_active(saved, i))
+    }
+    // The layouts, and then the searches saved while the app was open —
+    // not the config's, which were defined before this ran.
+    for (i = 0; i < saved.layouts.len; i++) {
+        entry = saved.layouts[i]
+        tab = string.index_of(entry, "	")
+        if tab <= 0 { continue }
+        lp = string.substring(entry, 0, tab)
+        lrec = string.substring(entry, tab + 1, string.length(entry))
+        map.map_put(a.shared.layouts, lp, lrec)
     }
     // The searches saved while the app was open, not the config's — which
     // were defined before this ran and are already here.

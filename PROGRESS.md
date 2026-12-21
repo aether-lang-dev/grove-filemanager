@@ -351,8 +351,19 @@ knows a child row's index is into the folder listed for it and not into
 the one on the screen; reading the folder directly was the one real bug
 here, and the specs caught it.
 
-The rest of step 9 — list and icon views, the gallery at four sizes,
-per-folder saved layouts with inheritance — is still to come; see PLAN §7.
+**Per-folder saved layouts** also landed: View ▸ Save Layout for This
+Folder (Cmd+Shift+S) keeps the sort, the grouping, the hidden switch and
+the view mode against a folder in the app's state file, and a folder with
+no layout of its own takes the nearest ancestor's — so a subfolder
+inherits the folder above it without anyone saving it forty times. A
+layout is applied when a folder is ARRIVED at, not on a reload of the one
+already on the screen: a toggle inside a folder is a person changing that
+folder's view, and a layout that reverted it the moment it was changed
+would not be a layout, it would be a lock. The first version of this had
+exactly that bug, and the spec caught it.
+
+The rest of step 9 — list and icon views, the gallery at four sizes — is
+still to come; see PLAN §7.
 
 ## Tests
 
@@ -366,6 +377,9 @@ per-folder saved layouts with inheritance — is still to come; see PLAN §7.
                        spec_tabs: the collection with no window in it —
                        opening, closing, the two locks, the pin, dragging,
                        naming, the sets
+                       spec_layout: the record, the inheritance from the
+                       nearest ancestor, the nearer one winning, and a
+                       record that will not parse being ignored
                        spec_appstate: what goes into the state file comes
                        back out, and a file that will not parse is ignored
 ./run_tests.sh ui      spec_window: the window, the listing, going somewhere
@@ -385,7 +399,7 @@ per-folder saved layouts with inheritance — is still to come; see PLAN §7.
                        opens in place
 ```
 
-Both green: 90 unit specs and 67 driver specs. The unit specs build their
+Both green: 94 unit specs and 68 driver specs. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —

@@ -333,10 +333,50 @@ tree_specs() {
     return spec.run_summary(fw)
 }
 
+layout_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "saved layouts, applied on every visit") {
+        spec.it("a folder's layout is applied when it is visited again") callback {
+            // Flat on at the root, saved, then off. Going into a folder and
+            // back out applies it again — "applied whenever you visit",
+            // not "applied when it was saved".
+            uidriver.window_key("Cmd+Shift+F")
+            sleep(600)
+            spec.assert_true(grid_cell("letter.txt") != 0,
+                "flat: a file from below is showing at the root")
+            uidriver.window_key("Cmd+Shift+S")
+            sleep(500)
+            uidriver.window_key("Cmd+Shift+F")
+            sleep(600)
+            spec.assert_true(grid_cell("letter.txt") == 0, "flat off: it is gone")
+            id = grid_cell("Documents")
+            spec.assert_true(id != 0, "Documents is in the grid")
+            uidriver.post_ok("/widget/${id}/double_click", "POST double click")
+            sleep(700)
+            spec.assert_true(grid_cell("letter.txt") != 0, "in Documents")
+            back = by_text("grove-fixture")
+            spec.assert_true(back != 0, "the breadcrumb carries the way back")
+            uidriver.click_widget(back)
+            sleep(800)
+            spec.assert_true(grid_cell("letter.txt") != 0,
+                "and back at the root the saved layout is applied again")
+            // Put the fixture back the way the next spec finds it.
+            uidriver.window_key("Cmd+Shift+F")
+            sleep(500)
+            uidriver.menu_activate_item("Clear Layout for This Folder")
+            sleep(400)
+        }
+    }
+    return spec.run_summary(fw)
+}
+
 main() {
     rc = 0
     rc = rc + views_specs()
     rc = rc + tags_specs()
     rc = rc + tree_specs()
+    rc = rc + layout_specs()
     return rc
 }

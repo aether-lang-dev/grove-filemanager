@@ -1,0 +1,102 @@
+// spec_layout — per-folder saved layouts, with no window in sight.
+//
+// The rules these specs exist to hold: a folder's sort, grouping, hidden
+// switch and view mode are kept per folder; a folder with no layout of its
+// own takes the nearest ancestor's; and a layout that will not parse is
+// ignored rather than applied half-way.
+//
+// Nothing here touches the real state file: the app's state file is set to
+// "" so a save writes nowhere, and the inheritance is driven through the
+// map directly, which is what a visit reads.
+
+import std.spec
+import std.string
+import std.fs
+import std.map
+import session
+import model
+
+tree_fixture() -> string {
+    dir, err = fs.make_temp_dir("", "grove-layout")
+    if string.length(err) != 0 { return "" }
+    fs.write(model.join(dir, "top.txt"), "t")
+    fs.create_dir(model.join(dir, "a"))
+    fs.create_dir(model.join(dir, "a/b"))
+    fs.write(model.join(dir, "a/b/deep.txt"), "d")
+    fs.write(model.join(dir, "a/mid.txt"), "m")
+    return dir
+}
+
+layout_specs() {
+    fw = spec.init()
+    dir = tree_fixture()
+    if string.length(dir) == 0 { return 1 }
+    shared = session.shared_new()
+    shared.state_file = ""   // a save writes nowhere
+
+    spec.describe(fw, "saved layouts") {
+        spec.it("a record carries the sort, the grouping, the hidden switch and the view") callback {
+            a = session.app_new(dir, shared)
+            a.opts.group = model.GROUP_KIND
+            a.show_hidden = 1
+            a.tree = 1
+            rec = session.layout_record(a)
+            spec.assert_true(string.contains(rec, "|1|1|1|") == 1,
+                "group, hidden, tree and flat are in it (${rec})")
+            b = session.app_new(dir, shared)
+            session.layout_apply(b, rec)
+            spec.assert_eq(b.opts.group, model.GROUP_KIND, "the grouping came back")
+            spec.assert_eq(b.show_hidden, 1, "so did the hidden switch")
+            spec.assert_eq(b.tree, 1, "and the view")
+            session.app_free(a)
+            session.app_free(b)
+        }
+        spec.it("a folder with no layout takes the nearest ancestor's") callback {
+            a = session.app_new(dir, shared)
+            a.opts.group = model.GROUP_SIZE
+            a.show_hidden = 1
+            put_layout(shared, dir, session.layout_record(a))
+            // Two levels down: nothing at a or at a/b, so both inherit.
+            b = session.app_new(dir, shared)
+            session.apply_layout(b, model.join(dir, "a/b"))
+            spec.assert_eq(b.opts.group, model.GROUP_SIZE, "inherited from two above")
+            spec.assert_eq(b.show_hidden, 1, "and the hidden switch with it")
+            session.app_free(a)
+            session.app_free(b)
+        }
+        spec.it("a folder's own layout beats its ancestor's") callback {
+            a = session.app_new(dir, shared)
+            a.opts.group = model.GROUP_SIZE
+            put_layout(shared, dir, session.layout_record(a))
+            a.opts.group = model.GROUP_EXT
+            put_layout(shared, model.join(dir, "a"), session.layout_record(a))
+            b = session.app_new(dir, shared)
+            session.apply_layout(b, model.join(dir, "a/b"))
+            spec.assert_eq(b.opts.group, model.GROUP_EXT, "the nearer one wins")
+            session.app_free(a)
+            session.app_free(b)
+        }
+        spec.it("a record that will not parse is ignored") callback {
+            a = session.app_new(dir, shared)
+            a.opts.group = model.GROUP_DATE
+            put_layout(shared, dir, "not|a|record|at|all")
+            b = session.app_new(dir, shared)
+            session.apply_layout(b, dir)
+            spec.assert_eq(b.opts.group, 0, "no grouping applied")
+            session.app_free(a)
+            session.app_free(b)
+        }
+    }
+    fs.remove_tree(dir)
+    session.shared_free(shared)
+    return spec.run_summary(fw)
+}
+
+// Put a record in the shared layouts map.
+put_layout(shared: *session.Shared, path: string, rec: string) {
+    map.map_put(shared.layouts, path, rec)
+}
+
+main() {
+    return layout_specs()
+}

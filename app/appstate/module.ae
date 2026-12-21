@@ -54,6 +54,9 @@ struct Saved {
     // what was closed, most recent last
     closed: string[]
 
+    // per-folder saved layouts: "path<TAB>record", one per line
+    layouts: string[]
+
     // the searches saved while the app was open, in the same record the
     // config's `saved_search` writes: label, pattern, content, min bytes,
     // max bytes, newer days, older days — tab-separated
@@ -78,6 +81,7 @@ saved_new() -> *Saved {
     s.frozen = make([]int, 0)
     s.active = -1
     s.closed = make([]string, 0)
+    s.layouts = make([]string, 0)
     s.searches = make([]string, 0)
     s.set_names = make([]string, 0)
     s.set_active = make([]int, 0)
@@ -200,6 +204,15 @@ state_read(path: string) -> *Saved {
             s.closed = push_str(s.closed, vs)
         }
     }
+    lv, _lv = json.object_get(doc, "layouts")
+    if lv != null {
+        n = json.json_array_size(lv)
+        for (i = 0; i < n; i++) {
+            v, _e = json.array_get(lv, i)
+            vs, _ = json.get_string(v)
+            s.layouts = push_str(s.layouts, vs)
+        }
+    }
     sv, _v = json.object_get(doc, "searches")
     if sv != null {
         n = json.json_array_size(sv)
@@ -287,6 +300,11 @@ state_write(path: string, s: *Saved) -> string {
         _c = json.push(closed, json.str(s.closed[i]))
     }
     _cl = json.set(root, "closed", closed)
+    layouts = json.arr()
+    for (i = 0; i < s.layouts.len; i++) {
+        _lv = json.push(layouts, json.str(s.layouts[i]))
+    }
+    _lvs = json.set(root, "layouts", layouts)
     searches = json.arr()
     for (i = 0; i < s.searches.len; i++) {
         _sv = json.push(searches, json.str(s.searches[i]))
