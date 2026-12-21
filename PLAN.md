@@ -6,9 +6,9 @@ from it, which aether-ui widget or Aether module does each job, how to shape
 the code in the builder style, the order to build in, how to test, and what
 is known to be missing.
 
-Set up on 2026-12-19; search and tabs landed 2026-12-20. Aether 0.1002.0
-is installed (`ae version`; `ae upgrade` for anything newer). aether-ui is
-the submodule `ext/aether-ui`
+Set up on 2026-12-19; steps 6 through 9 landed 2026-12-20 and 21. Aether
+0.1002.0 is installed (`ae version`; `ae upgrade` for anything newer).
+aether-ui is the submodule `ext/aether-ui`
 (https://github.com/aether-lang-dev/aether-ui, pinned at c1537a4c).
 
 ## 1. The folder
@@ -196,15 +196,15 @@ Each step ends green (`./run_tests.sh`), with screenshots looked at, a
 `PROGRESS.md` entry and a commit.
 
 Everything before this list is **done** — see §11 for what exists and what
-it measured. Steps 6 (tabs), 7 (two panes) and 8 (the command palette)
-landed 2026-12-20. What is left, in the order to take it:
+it measured. Steps 6 (tabs), 7 (two panes), 8 (the command palette) and 9
+(the views: flat, tags as chips, tree-in-grid, saved layouts, list and
+icon views, the gallery) landed 2026-12-20 and 21. What is left, in the
+order to take it:
 
-9. **Views still missing** — list and icon views, the gallery at four
-    sizes, tree-in-grid with expand-to-depth, flat view, tags as chips,
-    per-folder saved layouts with inheritance.
 10. **Context actions DSL** — the Nilesoft-shaped block language over the
     built-ins (§5), with the `modify` layer by stable id; and a sample
-    `my-explorer.ae` a user can own.
+    `my-explorer.ae` a user can own. §11 carries the first slice that fits
+    in one pass, and why the whole of §8 of PROMPT.md does not.
 11. **Power tools** — multi-rename with a live preview, synchronise two
     folders, compare two files, find duplicates, archives, checksums,
     stash, bookmarks.
@@ -270,7 +270,7 @@ over from the MIT inputs.
 ## 11. State of play — read this first when resuming
 
 Written 2026-12-19 after the first working sessions; brought up to date
-2026-12-20 after step 6 (search). `PROGRESS.md` has the pictures and
+2026-12-21 after step 9 (the views). `PROGRESS.md` has the pictures and
 `GAPS.md` the toolkit's shortfalls; this is the part that is not in either
 and would otherwise be paid for twice.
 
@@ -284,9 +284,13 @@ it.
 - `app/model` — listing, natural sort, several sort keys, grouping,
   filtering, colour rules. No window in it; the unit specs drive it with no
   widget existing.
-- `app/session` — what the app holds and every way it changes. The listing
-  runs on a worker and paints twice: names first, then sizes and order.
-- `app/views` — the virtualised details grid and the preview pane.
+- `app/session` — what the app holds and every way it changes: two panes
+  over one `Shared`, the tabs of each, the view mode, the saved layouts,
+  the tags. The listing runs on a worker and paints twice: names first,
+  then sizes and order.
+- `app/views` — the virtualised details grid, in its three column shapes
+  (details, list, icons) and its tree rows; the gallery of thumbnails; the
+  preview pane. The grid is the one widget every view reads through.
 - `app/fsops` — the plan-then-write rule: nothing is written until the whole
   batch has been checked, and a clash asks once for the batch.
 - `app/search` — the search engine: criteria, the filters, and the slice
@@ -303,8 +307,9 @@ it.
   closed stack, the named sets. JSON over `std.json`, forgiving on the way
   in: a file that will not parse is reported and ignored, never fatal.
 - `app/explorer` — the window, commands, keys, menus, breadcrumb, tab
-  strip, rename row, name row, clash sheet, search bar, all declared in
-  one trailing block.
+  strip, rename row, name row, clash sheet, search bar, command palette,
+  all declared in one trailing block. A pane is built by `build_pane`,
+  called twice, so the window is written once.
 - `app/main.ae` — the shipped defaults, in the same language a user writes.
 
 Two decisions worth remembering: search results are the session's `folder`
@@ -314,28 +319,36 @@ for free; and a search that is running is abandoned, not awaited, by
 anything that changes what is on screen — the slice chain checks the app's
 state on every delivery and walks away.
 
-What step 9 of the remaining work (the views still missing) inherits, so
+What step 10 of the remaining work (the context actions DSL) inherits, so
 it is not re-derived:
 
-- A pane is a whole `session.App`, and two panes are two of them sharing
-  one `Shared`. Every command closes over the shell and acts on
-  `session.shell_active(shell)`, so a palette that fires "any command by
-  name" fires it on the pane being looked at and needs no new plumbing.
-- The commands are already a list with ids, labels and accels
-  (`declare_commands`), which is exactly what a palette lists and filters,
-  and `Cmd+Shift+P` is free.
-- The named tab sets and the state file are wired to the LEFT pane's
-  collection: a set saved while the right pane is the one being looked at
-  lands in the right pane's tabs and not in the menu, which reads the
-  left's. Moving the sets into `Shared` is the fix, and it belongs before
-  any feature that offers sets per pane.
-- The state file is `app/appstate` and is written whenever a tab changes;
-  the window size and the column widths belong in it too.
-- Search results are per-tab state (`in_results`, `search_folder`) under a
-  banner in the pane; a search left behind is stopped, not awaited.
-- The strip is `each`, not aether-ui's `tabs()` (GAPS.md), and a pane built
-  by `build_pane` in a plain function does attach — probed, against the
-  note in the old version of this file that said otherwise.
+- **The config DSL already IS a modify layer over stable ids.**
+  `action(id, label, accel, kind, arg)`, `hide_action(id)`,
+  `rename_action(id, label)`, `group_actions(id, group)` — and
+  `app/main.ae` already declares one user action (`tools.terminal`). PROMPT
+  §8's block language is an extension of this, not a replacement. The first
+  slice that fits in one pass: conditions as data on the `Cmd` struct
+  (`when_one`, `when_many`, `kind`, `find`), the actions menu rebuilt when
+  the selection changes, and a sample `my-explorer.ae` that is the entry
+  point. The whole of PROMPT §8 — submenus, modifier-revealed items,
+  per-item execution, ask and confirm, icons, check marks — does not.
+- **Every built-in action is already a registered command** with an id, a
+  label and an accel (`declare_commands`): what the palette lists, what the
+  menus attach to, and what `modify` would rearrange.
+- **The selection's shape is already queryable**: `selected_count`,
+  `selected_paths`, `entry_at`, and `model.glob_match` for the name
+  patterns `find` would take.
+- **A menu is built once.** The one menu that depends on the selection —
+  the actions menu — has to be rebuilt when the selection changes; the
+  rest must not be, and the toolkit has no way to remove an item from a
+  built menu, so a rebuilt menu is a new one.
+- **Right-click menus are a no-op stub on AppKit and Win32** (GAPS.md). On
+  the platform this app is built for first, the whole surface has to arrive
+  through the menu bar and the keys before anyone sees it. Design for that,
+  and let the right-click come when the platform has it.
+- **The palette is the model for "any action by name"**: it lists every
+  command, filters by typing, and fires by handle. A context-actions menu
+  is the same list with conditions on it.
 
 Measured, not asserted: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, and builds its whole sorted view in 168 ms; the same folder is
@@ -421,16 +434,49 @@ re-learn them.
   puts the release in the wrong gap and the drag moves nothing.
 - **`POST /widget/{id}/submit` is Return in a text field**, which is how a
   spec commits a bound field's `onsubmit`.
+- **A view is state.** A spec that shares one running app with the specs
+  that toggle the tree, the flat view and the layouts is testing whatever
+  they left behind — by the time such a spec's first assertion ran, the app
+  was in a state none of them had left on purpose. View specs live in their
+  own file, and so get their own app. This cost a red suite before it was
+  understood, and the fix was the file, not the app.
+- **A hidden pane keeps its geometry and reports `visible: true`.** "What
+  is on the screen" is a question about the parent chain, not the widget:
+  the specs walk it in `shown_raw`, and a spec that reads one widget's
+  `visible` reads a lie.
+- **The spec process needs the environment too.** `run_tests.sh` exports
+  `EXPLORER_START` and a fresh `GROVE_STATE` to the spec as well as to the
+  app: a spec that renames a fixture file is renaming it for the specs that
+  run after it, and a spec that reads the state file needs to know where it
+  is.
+- **A closure made inside a function captures its own parameters**, by
+  reference; one that must outlive the call — a timer, a tick — is made
+  where its captures live, in `run_explorer`, and not inside the function
+  that starts it.
+- **`ui.command_fire` on a handle that is not there is a segfault.** Check
+  the handle before firing a command by it; a palette that crashes the app
+  on Return is worse than one that does nothing.
+- **A bounds check that rejects the new mode is a silent no-op**: the
+  gallery's first failure was `set_view_mode` returning early on mode 3,
+  and every symptom downstream of that looked like the gallery's fault.
+- **`datagrid_hide_col(g, c, 0)` un-hides as well as hides**, and
+  `datagrid_widget(g)` is how a grid handle becomes a widget handle that
+  `set_hidden` will take.
+- **The driver cannot type a printable key into a field** (GAPS.md), so a
+  list that narrows as you type narrows on a slow tick as well as on the
+  field's own key — which is what makes it testable, and is commented as
+  such where it is.
 
 ### Where the tests live and how to run them
 
 `./run_tests.sh unit` runs every `tests/unit/spec_*.ae` — `spec_model`,
-`spec_fsops`, `spec_search`, `spec_tabs`, `spec_appstate`;
+`spec_fsops`, `spec_search`, `spec_tabs`, `spec_appstate`, `spec_layout`;
 `./run_tests.sh ui` builds the app when any source is newer than the
 binary, makes a fixture with `tests/fixtures.sh`, starts it headless on a
 free port with a fresh `GROVE_STATE` per spec and runs every
 `tests/ui/spec_*.ae` against it — `spec_window`, `spec_search`,
-`spec_tabs`. `./run_tests.sh` runs both.
+`spec_tabs`, `spec_panes`, `spec_palette`, `spec_views`, `spec_viewmodes`,
+`spec_gallery`. `./run_tests.sh` runs both.
 `tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into
 `shots/`; a picture that takes doing has a script at
 `tools/shots/<name>.sh` that the shot runs first, with the port as `$1`,
