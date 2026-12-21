@@ -1365,6 +1365,9 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
 
     viewm = ui.menu("View")
     add_item(viewm, c, "view.toggle_hidden")
+    add_item(viewm, c, "view.details")
+    add_item(viewm, c, "view.list")
+    add_item(viewm, c, "view.icons")
     add_item(viewm, c, "view.tree")
     add_item(viewm, c, "view.tree_depth")
     add_item(viewm, c, "view.tree_collapse")
@@ -1579,6 +1582,12 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Clear Layout for This Folder", "", || {
             session.clear_layout(session.shell_active(shell))
         }))
+    register(c, "view.details", "Details View", "", "View",
+        ui.command("Details View", "", || { session.set_view_mode(session.shell_active(shell), 0) }))
+    register(c, "view.list", "List View", "Cmd+Shift+L", "View",
+        ui.command("List View", "Cmd+Shift+L", || { session.set_view_mode(session.shell_active(shell), 1) }))
+    register(c, "view.icons", "Icon View", "Cmd+Shift+I", "View",
+        ui.command("Icon View", "Cmd+Shift+I", || { session.set_view_mode(session.shell_active(shell), 2) }))
     register(c, "view.flat", "Flat View", "Cmd+Shift+F", "View",
         ui.command("Flat View", "Cmd+Shift+F", || { session.toggle_flat(session.shell_active(shell)) }))
     register(c, "view.group_none", "No grouping", "Cmd+Shift+G", "View",

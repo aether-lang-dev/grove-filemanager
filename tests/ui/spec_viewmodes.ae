@@ -1,0 +1,109 @@
+// spec_viewmodes — details, list and icons: three views of one folder.
+//
+// Its own file, and so its own running app: the view is a piece of the
+// window's state, and a spec that shares an app with the specs that
+// toggle the tree, the flat view and the layouts is a spec testing
+// whatever they left behind. Here the app opens in the details view of
+// the fixture and nothing else has touched it.
+//
+// The icon view's mark is a glyph per kind rather than the OS icon: the
+// toolkit can hand over an icon widget but not its bytes, and a
+// virtualised grid recycles its cells (GAPS.md).
+
+import std.spec
+import std.string
+import std.json
+import uidriver
+
+// ── Reading the window back ──────────────────────────────────────────
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+by_text(t: string) -> int { return uidriver.widget_id_by_text(t) }
+
+// A cell IN THE GRID whose text is `t`: the sidebar and the strip carry
+// folder names too, so a spec that means a row says it is in the grid.
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 0 { continue }
+        par = uidriver.field_int(w, "parent")
+        if par == 0 { continue }
+        if uidriver.widget_int_field_by_id(par, "w") < 100 { continue }
+        g = uidriver.field_int(w, "id")
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        if x < gx || x > gx + gw { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+// Is any widget on the screen carrying `frag` in its text?
+any_text(frag: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.contains(uidriver.field_str(w, "text"), frag) == 1 { found = 1 }
+    }
+    json.json_free(v)
+    return found
+}
+
+// ── The specs ────────────────────────────────────────────────────────
+
+viewmode_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "details, list and icons") {
+        spec.it("the app opens in the details view, with every column") callback {
+            spec.assert_true(by_text("37.0 KB") != 0, "a size is showing")
+            spec.assert_true(grid_cell("README.md") != 0, "and a name with it")
+        }
+        spec.it("the list hides everything but the name") callback {
+            fired = uidriver.window_key("Cmd+Shift+L")
+            spec.assert_true(fired == 1, "the key was handled")
+            sleep(600)
+            spec.assert_true(by_text("37.0 KB") == 0, "the sizes are gone")
+            spec.assert_true(grid_cell("README.md") != 0, "and the names are not")
+        }
+        spec.it("the icon view puts a mark for the kind in front of the name") callback {
+            uidriver.window_key("Cmd+Shift+I")
+            sleep(600)
+            spec.assert_true(any_text("📁") == 1, "a folder carries its mark")
+            spec.assert_true(by_text("37.0 KB") == 0, "and the sizes are still gone")
+        }
+        spec.it("the details view brings the columns back") callback {
+            uidriver.menu_activate_item("Details View")
+            sleep(600)
+            spec.assert_true(by_text("37.0 KB") != 0, "the sizes are back")
+            spec.assert_true(grid_cell("README.md") != 0, "and the names with them")
+        }
+        // The view rides in a saved layout's record — the sixth field —
+        // and a folder inherits it the way it inherits any layout; that
+        // inheritance is spec_layout's, with no window in the way. What
+        // is tested here is the three views themselves.
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    return viewmode_specs()
+}

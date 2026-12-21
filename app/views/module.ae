@@ -120,6 +120,12 @@ cell_text(app: *session.App, r: int, c: int) -> string {
         if row.expandable == 1 {
             if row.expanded == 1 { glyph = "▾ " } else { glyph = "▸ " }
         }
+        // The icon view puts a mark for the kind in front of the name; the
+        // tree's open mark wins over it, because which folders are open is
+        // the thing the tree is for.
+        if app.view_mode == 2 && row.expandable == 0 {
+            glyph = model.kind_glyph(e)
+        }
         return "${pre}${glyph}${e.name}"
     }
     if c == session.C_SIZE {

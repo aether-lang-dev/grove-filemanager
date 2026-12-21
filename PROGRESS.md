@@ -362,8 +362,28 @@ folder's view, and a layout that reverted it the moment it was changed
 would not be a layout, it would be a lock. The first version of this had
 exactly that bug, and the spec caught it.
 
-The rest of step 9 — list and icon views, the gallery at four sizes — is
-still to come; see PLAN §7.
+**List and icon views** also landed: View ▸ Details / List / Icon View
+(Cmd+Shift+L and Cmd+Shift+I for the last two). The list hides every
+column but the name; the icons puts a mark for the kind in front of the
+name — 📁 🔗 🖼  🎵 🎬  — which is as close to an icon view as a
+virtualised grid can get until the toolkit can hand over an icon's bytes
+rather than a widget carrying one (GAPS.md). The columns are hidden and
+shown on the one grid rather than three grids built and thrown away, so
+the scroll survives the change and a hundred thousand rows cost the same
+to show either way.
+
+The first attempt at this shipped a spec that failed for a reason worth
+writing down: the view-mode cases shared one running app with the specs
+that toggle the tree, the flat view and the layouts, and by the time they
+ran the app's state was whatever those had left behind. Their own file —
+their own app — is what made them pass. The view also rides in a saved
+layout's record, as its sixth field; the inheritance is `spec_layout`'s,
+with no window in the way.
+
+The rest of step 9 — the gallery at four sizes — is still to come; see
+PLAN §7. It needs real image bytes in the fixture first: the fixture's
+`Pictures/holiday.png` is a zero-byte file, so a gallery would have
+nothing genuine to thumbnail.
 
 ## Tests
 
@@ -380,6 +400,9 @@ still to come; see PLAN §7.
                        spec_layout: the record, the inheritance from the
                        nearest ancestor, the nearer one winning, and a
                        record that will not parse being ignored
+                       spec_viewmodes: details, list and icons — its own
+                       running app, because the view is state and a spec
+                       that shares one is testing what came before
                        spec_appstate: what goes into the state file comes
                        back out, and a file that will not parse is ignored
 ./run_tests.sh ui      spec_window: the window, the listing, going somewhere
@@ -399,7 +422,7 @@ still to come; see PLAN §7.
                        opens in place
 ```
 
-Both green: 94 unit specs and 68 driver specs. The unit specs build their
+Both green: 94 unit specs and 72 driver specs. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —

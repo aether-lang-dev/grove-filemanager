@@ -32,7 +32,7 @@ exports(
     size_band, size_band_index, size_band_name, date_rank, group_of, kind_label,
     Row, row_new, ViewOpts, view_opts_new, passes_filter, build_rows,
     ColourRule, colour_rule_new, colour_for,
-    tag_colour, tag_first,
+    tag_colour, tag_first, kind_glyph,
     Kid, build_tree_rows,
     COL_NAME, COL_SIZE, COL_KIND, COL_MTIME, COL_EXT, COL_HIDDEN
 )
@@ -84,6 +84,26 @@ entry_ext(e: Entry) -> string {
     i = index_of_last(e.name, ".")
     if i <= 0 { return "" }
     return string.substring(e.name, i, string.length(e.name))
+}
+
+// The mark an icon view puts in front of a name. The toolkit can hand
+// over an icon WIDGET but not its bytes, and a virtualised grid recycles
+// its cells, so there is no way to put the OS's icon in a row (GAPS.md);
+// a glyph per kind is what a row can carry instead, and it reads at a
+// glance the way an icon does.
+kind_glyph(e: Entry) -> string {
+    if e.kind == KIND_DIR { return "📁 " }
+    if e.kind == KIND_SYMLINK { return "🔗 " }
+    ext = entry_ext(e)
+    if string.length(ext) == 0 { return "📄 " }
+    x = string.to_lower(string.substring(ext, 1, string.length(ext)))
+    if x == "png" || x == "jpg" || x == "jpeg" || x == "gif" || x == "webp" ||
+       x == "bmp" || x == "heic" || x == "tiff" { return "🖼 " }
+    if x == "mp3" || x == "wav" || x == "flac" || x == "ogg" || x == "m4a" { return "🎵 " }
+    if x == "mp4" || x == "mov" || x == "avi" || x == "mkv" || x == "webm" { return "🎬 " }
+    if x == "zip" || x == "tar" || x == "gz" || x == "bz2" || x == "xz" ||
+       x == "zst" || x == "7z" { return "📦 " }
+    return "📄 "
 }
 
 // The coarse kind, what "group by kind" groups by: Folder, Alias, File,

@@ -23,6 +23,7 @@ exports(
     toggle_flat,
     toggle_tree, toggle_expand, tree_cycle_depth, tree_collapse,
     save_layout, clear_layout, layout_record,
+    set_view_mode, cycle_view, view_mode_name, apply_view_columns,
     apply_layout, layout_apply,
     set_folders_first, set_fold_case, set_fuzzy,
     row_at, entry_at, selected_count, selection_size,
@@ -273,6 +274,7 @@ struct App {
     // others are, put away. The chrome reads `tab_active` and follows.
     // Two panes each have their own strip and their own collection.
     flat: int              // 1 when the view shows every file below, flat
+    view_mode: int         // 0 details, 1 list, 2 icons
     visited: int           // 1 once a folder has been loaded, so the
                            // first visit applies the layout and a reload
                            // of the same folder does not
@@ -393,6 +395,7 @@ app_new(path: string, shared: *Shared) -> *App {
     // The first tab takes the folder the app was made with, so there is
     // one listing and one owner of it from the first moment.
     a.flat = 0
+    a.view_mode = 0
     a.visited = 0
     a.tree = 0
     a.tree_limit = 0
@@ -839,6 +842,7 @@ rebuild(a: *App) {
     } else {
         a.rows = model.build_rows(a.folder.entries, a.folder.count, a.opts)
     }
+    apply_view_columns(a)
     a.nrows = a.rows.len
     count_visible(a)
     grow_selection(a)
@@ -889,6 +893,48 @@ set_group(a: *App, mode: int) {
     rebuild(a)
 }
 
+// ── The three views of one folder ────────────────────────────────────
+//
+// Details, list and icons are three ways of looking at the same rows. The
+// list hides everything but the name; the icons puts a mark for the kind
+// in front of the name and hides the rest, which is as close to an icon
+// view as a virtualised grid can get until the toolkit can hand over an
+// icon's bytes rather than a widget carrying one (GAPS.md).
+//
+// The columns are hidden and shown on the one grid rather than three grids
+// built and thrown away: a hundred thousand rows cost the same to show
+// either way, and rebuilding the grid would throw away the scroll.
+
+set_view_mode(a: *App, mode: int) {
+    if mode < 0 || mode > 2 { return }
+    a.view_mode = mode
+    apply_view_columns(a)
+    // A full refresh, not only a repaint: the columns came and went, and a
+    // grid that hid and showed columns needs its rows handed back to it.
+    refresh(a)
+    set_message(a, view_mode_name(a))
+}
+
+view_mode_name(a: *App) -> string {
+    if a.view_mode == 1 { return "List view" }
+    if a.view_mode == 2 { return "Icon view" }
+    return "Details view"
+}
+
+// What the grid shows for the current view: everything in details, the
+// name alone in list and icons.
+apply_view_columns(a: *App) {
+    if a.grid == null { return }
+    plain = a.view_mode != 0
+    for (c = 1; c < NCOLS; c++) {
+        ui.datagrid_hide_col(a.grid, c, plain)
+    }
+}
+
+cycle_view(a: *App) {
+    set_view_mode(a, (a.view_mode + 1) % 3)
+}
+
 // ── Saved layouts ────────────────────────────────────────────────────
 //
 // The sort, the grouping, the hidden switch and the view mode, kept per
@@ -922,7 +968,7 @@ layout_record(a: *App) -> string {
         if i > 0 { keys = "${keys}," }
         keys = "${keys}${a.opts.keys[i].col}:${a.opts.keys[i].desc}"
     }
-    return "${keys}|${a.opts.group}|${a.show_hidden}|${a.tree}|${a.flat}"
+    return "${keys}|${a.opts.group}|${a.show_hidden}|${a.tree}|${a.flat}|${a.view_mode}"
 }
 
 save_layout(a: *App) {
