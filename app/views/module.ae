@@ -13,7 +13,8 @@
 // cell_style, and the grid's rectangle is left to be the keyboard cursor.
 
 exports(details_grid, apply_selection_painting, selection_style, row_style,
-    preview_pane, refresh_preview, toggle_preview, looks_like_image, looks_like_text)
+    preview_pane, refresh_preview, toggle_preview, looks_like_image, looks_like_text,
+    build_gallery, fill_gallery)
 
 import std.string
 import std.fs
@@ -24,6 +25,52 @@ import ui
 import ui (vstack, width, min_width, weight, bg_color, font_bold)
 import model
 import session
+
+// ── The gallery ──────────────────────────────────────────────────────
+//
+// Thumbnails, not rows: the folder's pictures in a grid of them at one of
+// four sizes. It is not virtualised, and says so — a gallery of a
+// hundred thousand pictures is not a thing a person asks for, and the
+// cap below is where the honesty is: beyond it the gallery stops and the
+// rest are simply not drawn, which is better than a window that hangs.
+
+const GALLERY_CAP = 120
+const GALLERY_PER_ROW = 6
+
+// The pane the thumbnails go in, built where the grid is built: a widget
+// made inside a plain function called from a builder block does attach,
+// and this is that function.
+build_gallery(app: *session.App) -> Widget {
+    g = vstack(2) {
+        bg_color(0.97, 0.97, 0.98, 1.0)
+    }
+    app.gallery = g
+    ui.set_hidden(g, 1)
+    return g
+}
+
+// The folder's pictures, six to a row, at the chosen size.
+fill_gallery(app: *session.App) {
+    box = app.gallery
+    if box == ui.NO_WIDGET { return }
+    ui.clear_children(box)
+    px = session.gallery_px(app.gallery_size)
+    row = ui.NO_WIDGET
+    n = 0
+    for (i = 0; i < app.nrows && n < GALLERY_CAP; i++) {
+        if app.rows[i].kind != model.ROW_ENTRY { continue }
+        e = session.entry_at(app, i)
+        if looks_like_image(e.path) == 0 { continue }
+        if row == ui.NO_WIDGET { row = ui.hstack(box as int, 8) }
+        im = ui.image(row as int, e.path)
+        ui.image_size(im, px, px)
+        n = n + 1
+        if n % GALLERY_PER_ROW == 0 { row = ui.NO_WIDGET }
+    }
+    if n == 0 {
+        _t = ui.text(box as int, "No pictures in this folder")
+    }
+}
 
 // ── Painting ─────────────────────────────────────────────────────────
 //

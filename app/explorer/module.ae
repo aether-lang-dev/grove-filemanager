@@ -48,6 +48,7 @@ import search
 // sizes nothing, and the bar quietly balloons to half the window. The bare
 // form is the one the toolkit's own examples use, and the one that works.
 import ui (Widget, window, vstack, hstack, text, text_wrapped, btn, spacer, divider,
+    image, image_size,
     height, width, weight, min_width, min_height, bg_color, text_color,
     font_size, font_bold, content_inset, textfield, textfield_bound,
     text_bound, textfield_bound, onsubmit, onkey, splitview,
@@ -565,6 +566,9 @@ run_explorer(c: *Config) {
         app2.after_navigate = |x: ptr| { rebuild_crumb(x as *session.App) }
         app.on_tabs = |x: ptr| { rebuild_tabs(x as *session.App) }
         app2.on_tabs = |x: ptr| { rebuild_tabs(x as *session.App) }
+        // The gallery is the views' to fill; the session says when.
+        app.after_rebuild = |x: ptr| { views.fill_gallery(x as *session.App) }
+        app2.after_rebuild = |x: ptr| { views.fill_gallery(x as *session.App) }
         app.shared.on_clash = |x: ptr| { clash_sheet(x as *session.App) }
         app.on_pane_click = |x: ptr| { session.shell_set_active(shell, 0) }
         app2.on_pane_click = |x: ptr| { session.shell_set_active(shell, 1) }
@@ -733,6 +737,7 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
 
         g = views.details_grid(app)
         app.grid = g
+        gl = views.build_gallery(app)
     }
     app.pane = p
     on_layout(p) callback |w: int, h: int| {
@@ -1368,6 +1373,8 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.details")
     add_item(viewm, c, "view.list")
     add_item(viewm, c, "view.icons")
+    add_item(viewm, c, "view.gallery")
+    add_item(viewm, c, "view.gallery_size")
     add_item(viewm, c, "view.tree")
     add_item(viewm, c, "view.tree_depth")
     add_item(viewm, c, "view.tree_collapse")
@@ -1588,6 +1595,19 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("List View", "Cmd+Shift+L", || { session.set_view_mode(session.shell_active(shell), 1) }))
     register(c, "view.icons", "Icon View", "Cmd+Shift+I", "View",
         ui.command("Icon View", "Cmd+Shift+I", || { session.set_view_mode(session.shell_active(shell), 2) }))
+    register(c, "view.gallery", "Gallery", "Cmd+Shift+K", "View",
+        ui.command("Gallery", "Cmd+Shift+K", || {
+            a = session.shell_active(shell)
+            if a.view_mode == 3 {
+                session.set_view_mode(a, 0)
+            } else {
+                session.set_view_mode(a, 3)
+            }
+        }))
+    register(c, "view.gallery_size", "Gallery: next size", "", "View",
+        ui.command("Gallery: next size", "", || {
+            session.cycle_gallery_size(session.shell_active(shell))
+        }))
     register(c, "view.flat", "Flat View", "Cmd+Shift+F", "View",
         ui.command("Flat View", "Cmd+Shift+F", || { session.toggle_flat(session.shell_active(shell)) }))
     register(c, "view.group_none", "No grouping", "Cmd+Shift+G", "View",

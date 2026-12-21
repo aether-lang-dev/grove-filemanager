@@ -380,10 +380,21 @@ their own app — is what made them pass. The view also rides in a saved
 layout's record, as its sixth field; the inheritance is `spec_layout`'s,
 with no window in the way.
 
-The rest of step 9 — the gallery at four sizes — is still to come; see
-PLAN §7. It needs real image bytes in the fixture first: the fixture's
-`Pictures/holiday.png` is a zero-byte file, so a gallery would have
-nothing genuine to thumbnail.
+**The gallery** closes step 9: View ▸ Gallery (Cmd+Shift+K) shows the
+folder's pictures as thumbnails, six to a row, at one of four sizes (96,
+160, 256, 384 px) — "Gallery: next size" cycles them. The fixture's
+pictures are real PNGs now, written by hand in `tests/fixtures.sh` (no
+imaging library on a build box), one solid colour each, so there is
+something genuine to thumbnail; before this, `Pictures/holiday.png` was a
+zero-byte file and a gallery would have had nothing to show.
+
+The gallery is not virtualised and caps at a hundred and twenty pictures,
+which is the honest bound: a gallery of a hundred thousand pictures is not
+a thing a person asks for, and stopping is better than a window that hangs.
+A folder with no pictures says so rather than showing an empty pane.
+
+That is all of step 9: the flat view, tags as chips, tree-in-grid,
+per-folder saved layouts, the list and icon views, and the gallery.
 
 ## Tests
 
@@ -403,6 +414,9 @@ nothing genuine to thumbnail.
                        spec_viewmodes: details, list and icons — its own
                        running app, because the view is state and a spec
                        that shares one is testing what came before
+                       spec_gallery: the thumbnails at two sizes, the grid
+                       coming back, and a folder with no pictures saying
+                       so
                        spec_appstate: what goes into the state file comes
                        back out, and a file that will not parse is ignored
 ./run_tests.sh ui      spec_window: the window, the listing, going somewhere
@@ -422,7 +436,7 @@ nothing genuine to thumbnail.
                        opens in place
 ```
 
-Both green: 94 unit specs and 72 driver specs. The unit specs build their
+Both green: 94 unit specs and 76 driver specs. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —

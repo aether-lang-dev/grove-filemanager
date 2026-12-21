@@ -62,7 +62,25 @@ w("café ☕.txt")
 
 # Subfolders with content of their own.
 w(os.path.join("Documents", "letter.txt"), "dear")
-w(os.path.join("Pictures", "holiday.png"), "")
+
+# Real pictures, so the gallery has something genuine to thumbnail. A
+# minimal PNG written by hand — no imaging library on a build box — one
+# solid colour each, so two of them are tellable apart at a glance.
+def png(path, w, h, rgb):
+    import struct, zlib
+    raw = b""
+    for y in range(h):
+        raw += b"\x00" + bytes(rgb) * w
+    def chunk(t, d):
+        return (struct.pack(">I", len(d)) + t + d +
+                struct.pack(">I", zlib.crc32(t + d) & 0xffffffff))
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    with open(os.path.join(d, path), "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) +
+                chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+png("photo.png", 64, 64, (200, 60, 60))
+png(os.path.join("Pictures", "holiday.png"), 64, 64, (60, 90, 200))
 PY
 
 if [ "${1:-}" = "big" ]; then

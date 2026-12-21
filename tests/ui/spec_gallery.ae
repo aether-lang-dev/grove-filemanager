@@ -1,0 +1,114 @@
+// spec_gallery — the gallery: the folder's pictures as thumbnails.
+//
+// Its own file, and so its own running app, for the reason spec_viewmodes
+// carries: the view is state, and a spec that shares an app with the ones
+// that toggle the tree and the layouts is testing whatever they left
+// behind.
+//
+// The fixture's pictures are real PNGs — tests/fixtures.sh writes them by
+// hand, one solid colour each — so there is something genuine to
+// thumbnail. The gallery is not virtualised and caps at a hundred and
+// twenty pictures; beyond that it stops, which is the honest bound.
+
+import std.spec
+import std.string
+import std.json
+import uidriver
+
+// ── Reading the window back ──────────────────────────────────────────
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+by_text(t: string) -> int { return uidriver.widget_id_by_text(t) }
+
+// Is there a widget exactly `side` pixels square? The thumbnails are the
+// only things on the screen that size.
+has_square(side: int) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "w") == side && uidriver.field_int(w, "h") == side {
+            found = 1
+        }
+    }
+    json.json_free(v)
+    return found
+}
+
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 0 { continue }
+        par = uidriver.field_int(w, "parent")
+        if par == 0 { continue }
+        if uidriver.widget_int_field_by_id(par, "w") < 100 { continue }
+        g = uidriver.field_int(w, "id")
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        if x < gx || x > gx + gw { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+// ── The specs ────────────────────────────────────────────────────────
+
+gallery_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "the gallery") {
+        spec.it("the gallery shows the folder's pictures as thumbnails") callback {
+            spec.assert_true(grid_cell("photo.png") != 0,
+                "the fixture has a picture to begin with")
+            fired = uidriver.window_key("Cmd+Shift+K")
+            spec.assert_true(fired == 1, "the key was handled")
+            sleep(800)
+            spec.assert_true(has_square(96) == 1, "a thumbnail at the first size")
+        }
+        spec.it("the size changes the thumbnail") callback {
+            uidriver.menu_activate_item("Gallery: next size")
+            sleep(800)
+            spec.assert_true(has_square(160) == 1, "a thumbnail at the next size")
+            spec.assert_true(has_square(96) == 0, "and none at the old one")
+        }
+        spec.it("the gallery steps aside for the grid again") callback {
+            uidriver.window_key("Cmd+Shift+K")
+            sleep(700)
+            spec.assert_true(by_text("37.0 KB") != 0, "the grid is back, with its sizes")
+        }
+        spec.it("a folder with no pictures says so rather than showing nothing") callback {
+            id = grid_cell("Documents")
+            spec.assert_true(id != 0, "Documents is in the grid")
+            uidriver.post_ok("/widget/${id}/double_click", "POST double click")
+            sleep(700)
+            uidriver.window_key("Cmd+Shift+K")
+            sleep(700)
+            spec.assert_true(by_text("No pictures in this folder") != 0,
+                "the gallery says there are none")
+            uidriver.window_key("Cmd+Shift+K")
+            sleep(500)
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    return gallery_specs()
+}
