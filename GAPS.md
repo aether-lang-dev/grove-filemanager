@@ -178,6 +178,31 @@ a right-click cannot stand in for. Until the popover exists the Tab menu
 and the × beside each tab carry the tab's actions, the Actions menu
 carries the selection's, and the strip has no right-click menu on macOS.
 
+### A menu cannot hold a menu
+
+PROMPT.md §8's language wants submenus — `menu("Open in") { item(...) }`,
+the shape every file manager's right-click menu has. The toolkit's menu
+surface has no way to put a menu inside a menu: `menu(label)` creates a
+top-level menu, `menu_bar_add` attaches it to the bar, and `menu_item` /
+`menu_item_command` take a label and a closure — never a menu. The word
+"submenu" in the toolkit's own comments means "a menu attached to the
+bar", not a nested one. The platforms have the native shape for it
+(AppKit's `NSMenuItem.submenu`, GTK4's submenu on a menu item), so what is
+missing is the API and its wiring, not the platform; Win32's
+`TrackPopupMenu` has no nesting, where the flyout or a second popup at the
+pointer would stand in.
+
+Smallest API: `menu_item_menu(parent, child)` — attach a menu handle as a
+menu item's child — or the in-block form `submenu(label) { … }` inside a
+menu's trailing block. On the driver, the child would list under its own
+handle in `GET /menus`, so a spec reaches it the way it reaches any menu.
+
+Where it would be called: the actions DSL, on the next pass over §8's
+data. Until then the Actions menu is flat — every action in one list, the
+conditions deciding what shows — and a user's own actions sit among the
+app's menus by `group_actions`, which moves a command's group rather than
+nesting a menu.
+
 ### A settings file the app writes is not a gap — but one is
 
 `std.json` writes and reads, so the app's own state (window size, column

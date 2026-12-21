@@ -337,7 +337,8 @@ What step 10 landed, and what step 11 inherits from it:
   modifier-revealed items, per-item execution, ask and confirm, icons and
   check marks are the next pass over the same data — and the flat-DSL
   constraint (a nested block cannot see the enclosing context) still
-  shapes how they are written.
+  shapes how they are written. Submenus also wait on the toolkit: a menu
+  cannot hold a menu (GAPS.md), so `menu_item_menu` is part of that pass.
 - **The modify layer was broken on built-ins and is fixed.** The builder
   runs a config's block BEFORE its body, so `hide_action` and friends
   scanning the command list at call time found no built-ins to change —

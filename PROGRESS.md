@@ -446,7 +446,8 @@ in a menu of its own.
 What §8 asks for that this slice does not: submenus, items revealed only
 while a modifier is held, run-once-per-item, ask-first, confirm-first,
 icons and check marks. They are the next pass over the same data, not a
-second design.
+second design. Submenus also wait on the toolkit — a menu cannot hold a
+menu (GAPS.md) — so that pass starts with `menu_item_menu`.
 
 **Tests.** `spec_actions` unit (15 cases: the three conditions and their
 ANDs, the kind that no entry can be, what the menu lists, the modify
