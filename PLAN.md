@@ -32,6 +32,7 @@ ext/aether-ui/   the toolkit (submodule)
 app/             the explorer (yours to create)
 GAPS.md          what Aether or aether-ui lacks (yours to keep)
 PROGRESS.md      what works, with screenshots (yours to keep)
+STATUS.md        the wrap-up: where the plan stands, what came from where
 ```
 
 ## 2. Licence rules (read before opening an input)

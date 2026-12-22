@@ -1,0 +1,221 @@
+# STATUS.md — Grove at wrap-up
+
+Written 2026-12-22. `PLAN.md` §11 remains the resume document; this is the
+wrap-up: where the plan stands, what was actually pulled from each MIT
+input (and where Grove diverged from what the plan said to pull), and what
+is left. `PROGRESS.md` has the pictures step by step, `NOTICE` is the
+provenance record in licence-shape, `GAPS.md` plus its two-way exchange
+with aether-ui (`GAPS_response1.md`, `GAPS_reply1.md`) is the toolkit
+dialogue.
+
+## 1. Where the plan stands
+
+Steps 1–10 of PLAN.md §7 are done; each ended green, with screenshots
+looked at, a `PROGRESS.md` entry and a commit:
+
+1. The skeleton: one folder, one details view, the model behind it.
+2. The changes to the disk: create, rename, copy, move, delete, trash
+   (`fsops`: the plan-then-write rule — nothing is written until the whole
+   batch has been checked, and a clash asks once for the batch), with the
+   undo-shaped records the job queue will later stack.
+3. The preview pane.
+4–5. Search and the rest of the chrome as planned.
+6. Tabs: browser-grade, two lock levels, pin, drag, sets, the state file.
+7. Two panes on demand: source and target, copy/move over, swap, send
+   across.
+8. The command palette: every command by name, keys rebindable at runtime.
+9. The views package: flat view, tags as chips, tree-in-grid with
+   expand-to-depth, saved layouts per folder with inheritance, list and
+   icon views, the gallery.
+10. Context actions, first slice: conditions as data on the command, the
+    modify layer fixed and applied after the built-ins exist, the user's
+    own actions firing for real, the Actions menu refilled on every
+    selection change, `my-explorer.ae`.
+
+What is left, in the plan's order:
+
+- **The §8 second pass** over the actions data: submenus,
+  modifier-revealed items, run-once-per-item, ask-and-confirm, icons,
+  check marks. Submenus are blocked on the toolkit — a menu cannot hold a
+  menu today, and `GAPS_reply1.md` names `menu_item_menu(parent, child)`
+  as the smallest API that would do it.
+- **Step 11 — power tools**: multi-rename with a live preview, synchronise
+  two folders, compare two files, find duplicates, archives, checksums,
+  stash, bookmarks.
+- **Step 12 — the job queue and operations panel**: progress, speed, time
+  left; pause, resume, cancel, reorder, numbered queues; undo as an
+  app-wide stack; drag and drop in; folder watching. User actions currently
+  run and wait on the UI thread; this step is where that stops being true.
+- **Step 13 — look and polish**: dark/light, the theme editor, the
+  animations that explain something, the last 10%.
+
+Suite at wrap-up: **109 unit specs and 81 driver specs** (80 green, one
+skipped on purpose — "the grid fills the pane and follows it down", parked
+on an open question to aether-ui; closing it is a one-word edit).
+`./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
+`tools/shot.sh <name>` screenshots the real window, light and dark, into
+`shots/`.
+
+Toolkit state: aether-ui pinned at `6c5d9bbe` (moved from `c1537a4c` to
+take its reply to GAPS.md); `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
+because the toolkit's build now leaves the driver out unless asked for it.
+Measured along the way: a folder of 102,000 files lists in 6 ms, stats in
+141 ms, builds its sorted view in 168 ms; the same folder searches end to
+end in 65 ms.
+
+Open threads with aether-ui, all in `GAPS_reply1.md`:
+
+1. Which widget their "grid 656" reads, and which states they ran — until
+   that is settled the grid's root stays at its rows' height here (the
+   skipped spec above).
+2. The Edit-menu merge rule for a bar that already has a menu titled
+   "Edit" — until then the text fields have no platform Command-C/-V/-X/-A.
+
+And two facts the reply settled, recorded so they are not re-litigated:
+`context_menu_item` is real on macOS (and real-but-unrun on Win32), so
+right-click menus are next-pass work rather than blocked work; and the
+grid's two `datagrid_fit_height` calls were Grove's own bug, now gone.
+
+## 2. What was pulled from each MIT input
+
+`NOTICE` is the record in licence shape: nothing below is code taken from
+an input — every line of Grove is written here in Aether, against
+aether-ui. What follows is the same list as behaviour, with what actually
+landed and where Grove diverged from PLAN.md §3's "best ideas to take".
+
+### EdenExplorer (MIT, Rust + egui, Windows)
+
+Plan said: multi-key sort; tags and folder colours as chips; a
+folder-size column filled in the background; breadcrumb segments as drop
+targets; an inline-editable breadcrumb with pseudo-paths; a listing
+streamed off the UI thread; plugins out of process over JSON lines.
+
+Landed: **multi-key sort** (several sort keys built up by Shift-clicking a
+header; `session.add_sort`); **tags and colour rules shown as chips**;
+**the listing streamed off the UI thread** — Grove's shape is a two-pass
+paint over `ui.background` (names first, then sizes and order), not
+EdenExplorer's worker protocol, which is the divergence worth naming: the
+plan's "streamed async listing" became the session's two-pass listing,
+and the search slices chain the same way.
+
+Not landed: the background **folder-size column** (per-folder totals);
+**breadcrumb drop targets**; **pseudo-paths** (the typed-path edit landed
+in simpler form — a path state the breadcrumb and the location bar share);
+**out-of-process plugins** — never taken; Grove has no plugin surface.
+
+### FileManagerNet (MIT, ASP.NET + vanilla JS, web)
+
+Plan said: a text preview that guesses an encoding and remembers a manual
+choice; image-viewer keys; a safe Markdown preview; a clash check over the
+whole batch before anything is written, with one prompt for it; "…"
+breadcrumb overflow; seven layouts; one disk scan shared by simultaneous
+listings; its 87 end-to-end tests as a feature checklist.
+
+Landed: **the clash pre-check** — plan-then-write over the whole batch,
+one prompt for the batch, the single strongest idea in the input; **the
+long-path breadcrumb** — a path too long for the bar folds its middle and
+opens on a click (`crumb_full`); and the **87-test list as a checklist**:
+Grove's specs are written per feature against fixture folders rather than
+ported, but the list is what PLAN.md §8 pointed at and what the spec files
+followed.
+
+Not landed: **encoding detection** with a remembered manual choice (the
+preview shows text plainly); the **Markdown preview** (safe rendering
+needs a decoder Grove does not have); **image-viewer keys** (the gallery
+cycles sizes; no zoom/rotate/pan keys yet); **seven layouts** (Grove has
+three column shapes — details, list, icons — plus the gallery); and the
+**shared disk scan** — Grove's two-pass listing stats once per folder per
+visit, but there is no cache shared across simultaneous listings.
+
+### FileExplorer (MIT, but built on DevExpress)
+
+Plan said: tree in the grid with expand-to-depth; saved layouts per folder
+with inheritance; tags that survive moves; one expression language shared
+by computed columns, batch rename and menu items; user-defined menu items
+with filters. Its best features (the combined tree-grid, the spreadsheet
+filters, the conditional formatting) are DevExpress's grid, so there was
+never code to carry over.
+
+Landed: **tree in the grid with expand-to-depth** (Cmd+Shift+O, and
+Cmd+Shift+] to a depth); **saved layouts per folder with inheritance**
+(a folder with no layout takes the nearest ancestor's); **tags keyed by
+path, surviving a rename inside the app** (the map key moves with the
+file); and **user-defined menu items with conditions** — reborn as step
+10's actions DSL, where the "filters" became conditions-as-data on the
+command.
+
+Not landed: **the one expression language** shared by computed columns and
+batch rename. Batch rename is step 11; when it lands, Grove may need a
+smaller version of the idea (a pattern language for rename) rather than
+the whole expression evaluator.
+
+### Shell / Nilesoft (MIT, C++, Windows context menus)
+
+Plan said (§3 and the §5 sketch): conditions as properties on each item
+rather than a DSL of its own; a modify layer that hides, moves or renames
+a built-in by id; items revealed only while a modifier key is held;
+command kinds (a program with arguments built from the selection, a
+command in a terminal, once per item or once for all); icons; multi-column
+menus; conditional imports.
+
+Landed: **conditions as data on the command** — the selection's count
+(none/one/many), the kind every selected entry must be (file/folder/
+alias), and a glob every selected name must match, AND-ed; **the modify
+layer by stable id** — hide, rename, regroup and condition a built-in
+without rewriting it, recorded in the config and applied after the
+built-ins exist; **command kinds** "terminal" (AppleScript on macOS) and
+"program" (a command line through the shell), with `${sel.path}`,
+`${sel.name}`, `${sel.ext}` and `${sel.dir}` filled from the selection;
+user actions in the palette, the keymap and the menus like any built-in.
+
+Not landed: **modifier-revealed items**; **run-once-per-item vs once for
+all**; **ask-first and confirm-first**; **icons**; **multi-column menus**;
+**conditional imports**.
+
+Where Grove diverged from the plan's §5 sketch, and why: the sketch wrote
+the language as nested trailing blocks — `actions { menu("Copy path") {
+item(…) { when_many(); run { … } } } }`. That shape is not buildable in
+Aether as sketched: a nested config block cannot see the enclosing
+context (a `builder … with` factory is zero-arg), so the language shipped
+**flat** — `action`, `action_when`, `hide_action`, `rename_action` and
+`group_actions` as record-then-apply words inside the one config block.
+Nilesoft's `modify … move_to` became `group_actions` (a command's group
+is its menu). Submenus wait on the toolkit on top of that: a menu cannot
+hold a menu today, so the flatness is not only a language constraint.
+
+### Double Commander and Explorer++ (GPL-2.0 / GPL-3.0)
+
+Pictures and feature notes only — their source is not in this folder and
+was not read or fetched, and nothing from it is in Grove as code,
+algorithm, structure, identifier or string. The behaviours below were
+designed here from the descriptions in `inputs/gpl-pictures/`:
+
+Landed: two panes with a source and a target (Double Commander); the flat
+view; the quick filter that narrows as you type; tab locks at two levels
+and browser-grade tabs (Explorer++, Grove); F2 cycling between name,
+extension and whole name; colour rules; grouping independent of sorting.
+
+Not landed (steps 11–12): queued pausable transfers; the
+synchronise-directories grid; multi-rename with a live preview; the
+stash. The display strip is partial: the preview pane and the status bar
+carry what a strip would, but there is no separate strip widget.
+
+## 3. Licence compliance
+
+Grove is MIT (`LICENSE`). The four MIT inputs were read and their ideas
+taken, with `NOTICE` naming each; the GPL inputs were looked at as
+pictures and notes only; aether-ui's two copyleft islands
+(`apps/grand_perspective`, GPL-2.0; `apps/falling_blocks`, GPL-3.0) were
+never copied from; the inputs' screenshots are reference for this folder
+and are never shipped in the app.
+
+## 4. What "done means" still needs
+
+PLAN.md §10: all of `PROMPT.md`, on macOS first (done), then Linux
+(GTK4), then Windows if a machine is available; every feature with a spec
+(the suite is close, minus the step 11–13 features); `./run_tests.sh`
+green (it is); `PROGRESS.md` with screenshots of every view in light and
+dark (light shots exist for most views; dark is step 13's work);
+`GAPS.md` with every gap and its smallest fix (it is, and the two-way
+exchange with aether-ui is filed beside it); `NOTICE` crediting what was
+carried over (it is, and §2 above mirrors it with the divergences).
