@@ -62,8 +62,12 @@ run_ui() {
         # from the next.
         state="/tmp/grove-state-${name}-$$.json"
         rm -f "$state"
+        # And a trash of the spec's own: trashing a file must never reach
+        # the real one.
+        trash="/tmp/grove-trash-${name}-$$"
+        rm -rf "$trash"
         AETHER_UI_TEST_PORT=$port AETHER_UI_HEADLESS=1 \
-            EXPLORER_START="$GROVE_FIXTURE" GROVE_STATE="$state" \
+            EXPLORER_START="$GROVE_FIXTURE" GROVE_STATE="$state" GROVE_TRASH="$trash" \
             "$ROOT/build/grove" > "$ROOT/build/.spec_$name.log" 2>&1 &
         app=$!
         # Wait for the driver to say it is listening, and no longer.
@@ -81,7 +85,7 @@ run_ui() {
             fails=$((fails + 1))
             continue
         fi
-        if ! (cd "$ROOT/tests/ui" && AETHER_UI_TEST_PORT=$port GROVE_STATE="$state" \
+        if ! (cd "$ROOT/tests/ui" && AETHER_UI_TEST_PORT=$port GROVE_STATE="$state" GROVE_TRASH="$trash" \
                 EXPLORER_START="$GROVE_FIXTURE" ae run "$spec"); then
             fails=$((fails + 1))
             printf '   FAILED %s\n' "$name"

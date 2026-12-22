@@ -36,7 +36,7 @@ exports(
     history_label,
     selected_paths, copy_selected, cut_selected, paste, rename_at,
     tag_selection,
-    new_folder, new_file, duplicate_selected, trash_selected, delete_selected,
+    new_folder, new_file, duplicate_selected, trash_selected, put_back, delete_paths,
     begin_batch, resolve_and_apply, reload,
     start_search, stop_search, close_results,
     // tabs
@@ -46,7 +46,7 @@ exports(
     tab_goto, tab_next, tab_prev, tab_reopen, tab_move,
     tab_label_at, tab_path_at, tab_name_at, tab_count,
     tab_can_close_at, tab_is_frozen_at, tab_is_pinned_at, tab_is_locked_at,
-    tab_save, tab_restore, tab_of_search, tabs_install_list,
+    tab_save, tab_restore, memory_restore, tab_of_search, tabs_install_list,
     tab_sets_save, tab_sets_use, tab_sets_count, tab_sets_name, tab_sets_define,
     saved_search_count, saved_search_at, saved_search_add, saved_search_has,
     saved_search_label, saved_search_save
@@ -116,7 +116,8 @@ struct Shared {
     // the trash — one clipboard for both panes
     clipboard: ptr         // a list of paths
     cut: int               // 1 when they were cut, not copied
-    trashed: ptr           // a map: the trashed name -> where it came from
+    trashed: ptr           // a map: where it landed -> where it came from
+    last_trashed: ptr      // a list: where the last batch landed
     pending: ptr           // a fsops.Plan waiting on the clash prompt
     on_clash: fn           // the chrome's hook: ask, once, for the batch
 
@@ -308,6 +309,7 @@ shared_new() -> *Shared {
     s.clipboard = list.list_new()
     s.cut = 0
     s.trashed = map.map_new()
+    s.last_trashed = list.list_new()
     s.pending = null
     s.on_clash = null
     s.tags = map.map_new()
@@ -1518,6 +1520,7 @@ tag_selection(a: *App, name: string) {
             map.map_put(a.shared.tags, p, "${cur},${name}")
         }
     }
+    tab_save(a)
     set_message(a, "Tagged ${n} item${plural(n)}")
     refresh(a)
     set_status(a, status_text(a))
@@ -1537,6 +1540,7 @@ rename_at(a: *App, r: int, newname: string) {
     if string.length(t) > 0 {
         map.map_put(a.shared.tags, dst, t)
         map.map_remove(a.shared.tags, e.path)
+        tab_save(a)
     }
     set_message(a, "Renamed to ${newname}")
     reload(a)
@@ -1573,22 +1577,69 @@ trash_selected(a: *App) {
     paths = selected_paths(a)
     n = list.list_size(paths)
     if n == 0 { return }
-    w, err = fsops.do_trash(paths, a.shared.trashed)
+    list.list_clear(a.shared.last_trashed)
+    w, err = fsops.do_trash(paths, a.shared.trashed, a.shared.last_trashed)
+    // Even after an error: what did go needs its way back written down,
+    // and the listing is no longer what is on the disk.
+    if w > 0 {
+        tab_save(a)
+        clear_selection(a)
+        reload(a)
+    }
     if string.length(err) != 0 { set_message(a, err); return }
     set_message(a, "Moved ${w} item${plural(w)} to the trash")
-    clear_selection(a)
-    reload(a)
 }
 
-delete_selected(a: *App) {
-    paths = selected_paths(a)
+// Put back what is picked, when what is picked is in the trash and Grove
+// put it there; anywhere else, put back the last batch that was trashed.
+put_back(a: *App) {
+    picked = list.list_new()
+    if string.equals(a.path, fsops.trash_dir()) == 1 {
+        sel = selected_paths(a)
+        for (i = 0; i < list.list_size(sel); i++) {
+            p, _e = list.get_string(sel, i)
+            list.list_add(picked, p)
+        }
+    } else {
+        for (i = 0; i < list.list_size(a.shared.last_trashed); i++) {
+            p, _e = list.get_string(a.shared.last_trashed, i)
+            list.list_add(picked, p)
+        }
+    }
+    n = list.list_size(picked)
+    if n == 0 { set_message(a, "Nothing to put back"); return }
+    back = 0
+    why = ""
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(picked, i)
+        _at, err = fsops.put_back(p, a.shared.trashed)
+        if string.length(err) == 0 { back = back + 1 }
+        else if string.length(why) == 0 { why = string.concat(err, "") }
+    }
+    if back > 0 {
+        list.list_clear(a.shared.last_trashed)
+        tab_save(a)
+        clear_selection(a)
+        reload(a)
+    }
+    if string.length(why) != 0 {
+        set_message(a, "Put back ${back} of ${n}: ${why}")
+        return
+    }
+    set_message(a, "Put back ${back} item${plural(back)}")
+}
+
+// Delete these for good. Whoever calls this has asked first.
+delete_paths(a: *App, paths: ptr) {
     n = list.list_size(paths)
     if n == 0 { return }
-    _w, err = fsops.do_delete_permanent(paths)
-    if string.length(err) != 0 { set_message(a, err); return }
-    set_message(a, "Deleted ${n} item${plural(n)}")
-    clear_selection(a)
-    reload(a)
+    w, err = fsops.do_delete_permanent(paths)
+    if w > 0 {
+        clear_selection(a)
+        reload(a)
+    }
+    if string.length(err) != 0 { set_message(a, "Deleted ${w} of ${n}: ${err}"); return }
+    set_message(a, "Deleted ${w} item${plural(w)}")
 }
 
 // A batch that met a clash: plan it, and hand it to whoever asks.
@@ -1612,7 +1663,6 @@ resolve_and_apply(a: *App, resolution: int) {
     fsops.plan_resolve(p, resolution)
     _w, err = fsops.apply(p, null)
     a.shared.pending = null
-    a.shared.on_clash = null
     if string.length(err) != 0 { set_message(a, err); return }
     set_message(a, "Done")
     reload(a)
@@ -2467,6 +2517,8 @@ tab_save(a: *App) {
         s.layouts[i] = "${kp}	${rec}"
     }
     map.map_keys_free(lkeys)
+    s.tags = pairs_of(a.shared.tags)
+    s.trashed = pairs_of(a.shared.trashed)
     nsearches = saved_search_count(a)
     s.searches = make([]string, nsearches)
     for (i = 0; i < nsearches; i++) { s.searches[i] = saved_search_at(a, i) }
@@ -2481,32 +2533,43 @@ tab_save(a: *App) {
     if string.length(err) != 0 { set_message(a, "Could not save the tabs: ${err}") }
 }
 
-// Bring back the tabs that were open when the app was last closed.
-// Returns 1 when there were any, so the caller knows whether to open its
-// start folder at all.
-//
-// An explicit EXPLORER_START wins over restoring: a test, a screenshot
-// and `./run.sh /some/folder` all set it, and none of them wants last
-// week's tabs in the way.
-tab_restore(a: *App) -> int {
+// A map of strings as flat pairs — key, value, key, value — and back.
+pairs_of(m: ptr) -> string[] {
+    if m == null { return make([]string, 0) }
+    n = map.map_size(m)
+    keys, _ke = map.keys(m)
+    out = make([]string, n * 2)
+    for (i = 0; i < n && i < map.keys_size(keys); i++) {
+        k = map.keys_get(keys, i)
+        v, _ve = map.get_string(m, k)
+        out[i * 2] = k
+        out[i * 2 + 1] = v
+    }
+    map.map_keys_free(keys)
+    return out
+}
+
+pairs_into(m: ptr, pairs: string[]) {
+    for (i = 0; i + 1 < pairs.len; i = i + 2) {
+        if string.length(pairs[i]) == 0 { continue }
+        map.map_put(m, pairs[i], pairs[i + 1])
+    }
+}
+
+// Bring back everything the state file holds but the tabs: the tags, the
+// ways back from the trash, the sets, the layouts and the saved searches.
+// Before `tab_restore`, and however the app was started — a folder named on
+// the command line says which tabs to open, not what to forget.
+memory_restore(a: *App) {
     saved = appstate.state_read(a.shared.state_file)
-    if saved == null { return 0 }
+    if saved == null { return }
     if saved.ok == 0 {
-        if string.length(saved.error) > 0 {
-            set_message(a, "The state file could not be read: ${saved.error}")
-        }
         appstate.saved_free(saved)
-        return 0
+        return
     }
-    n = saved.paths.len
-    if n == 0 {
-        appstate.saved_free(saved)
-        return 0
-    }
-    tabs_install_list(a, saved.paths, saved.names, saved.pinned,
-        saved.locked, saved.frozen, saved.active)
     ts = a.tabs as *tabs.Tabs
-    for (i = 0; i < saved.closed.len; i++) { tabs.tabs_closed_push(ts, saved.closed[i]) }
+    pairs_into(a.shared.tags, saved.tags)
+    pairs_into(a.shared.trashed, saved.trashed)
     // The sets come back with their own names and their paths. The names
     // their tabs wore are not kept — a set is a name and a list of
     // folders, and a tab in one is named by its folder again.
@@ -2538,6 +2601,35 @@ tab_restore(a: *App) -> int {
         if saved_search_has(a, saved_search_label(entry)) == 1 { continue }
         saved_search_add(a, entry)
     }
+    appstate.saved_free(saved)
+}
+
+// Bring back the tabs that were open when the app was last closed.
+// Returns 1 when there were any, so the caller knows whether to open its
+// start folder at all.
+//
+// An explicit EXPLORER_START wins over restoring: a test, a screenshot
+// and `./run.sh /some/folder` all set it, and none of them wants last
+// week's tabs in the way.
+tab_restore(a: *App) -> int {
+    saved = appstate.state_read(a.shared.state_file)
+    if saved == null { return 0 }
+    if saved.ok == 0 {
+        if string.length(saved.error) > 0 {
+            set_message(a, "The state file could not be read: ${saved.error}")
+        }
+        appstate.saved_free(saved)
+        return 0
+    }
+    n = saved.paths.len
+    if n == 0 {
+        appstate.saved_free(saved)
+        return 0
+    }
+    tabs_install_list(a, saved.paths, saved.names, saved.pinned,
+        saved.locked, saved.frozen, saved.active)
+    ts = a.tabs as *tabs.Tabs
+    for (i = 0; i < saved.closed.len; i++) { tabs.tabs_closed_push(ts, saved.closed[i]) }
     appstate.saved_free(saved)
     a.shared.state_dirty = 1
     tab_save(a)

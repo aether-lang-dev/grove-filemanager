@@ -12,6 +12,7 @@ import std.string
 import std.fs
 import std.list
 import std.map
+import std.os (setenv)
 import fsops
 import model
 
@@ -132,7 +133,9 @@ applying() {
             paths = list.list_new()
             list.list_add(paths, model.join(dir, "alpha.txt"))
             list.list_add(paths, model.join(dir, "gamma.txt"))
-            _w, err = fsops.do_copy(paths, dest, fsops.CLASH_NONE)
+            // alpha.txt is there from the first case, so this batch has to
+            // say Replace: a clash nobody answered is not a yes.
+            _w, err = fsops.do_copy(paths, dest, fsops.CLASH_REPLACE)
             spec.assert_eq(string.length(err), 0, "no error (${err})")
             spec.assert_true(fs.exists(model.join(dest, "alpha.txt")) == 1, "alpha copied")
             spec.assert_true(fs.exists(model.join(dest, "gamma.txt")) == 1, "gamma copied")
@@ -158,9 +161,157 @@ applying() {
     return spec.run_summary(fw)
 }
 
+// ── What must never be lost ──────────────────────────────────────────
+//
+// Each of these was a way to lose a file, and each case was watched
+// failing on the code that lost it.
+
+body_of(path: string) -> string {
+    b, _e = fs.read(path)
+    return b
+}
+
+keeping() {
+    fw = spec.init()
+    dir = fixture()
+    if string.length(dir) == 0 { return 1 }
+    dest, _derr = fs.make_temp_dir("", "grove-fsops-keep")
+    a = model.join(dir, "alpha.txt")
+    b = model.join(dir, "beta.txt")
+    there = model.join(dest, "alpha.txt")
+
+    spec.describe(fw, "never losing a file") {
+        spec.it("Skip leaves the destination alone, and writes the rest") callback {
+            fs.write(there, "already here")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, a, there, fsops.CLASH_NONE)
+            fsops.plan_add(p, fsops.OP_COPY, b, model.join(dest, "beta.txt"), fsops.CLASH_NONE)
+            fsops.plan_resolve(p, fsops.CLASH_SKIP)
+            w, err = fsops.apply(p, null)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_eq(w, 1, "only the one that did not clash")
+            spec.assert_str_eq(body_of(there), "already here", "untouched")
+            spec.assert_str_eq(body_of(model.join(dest, "beta.txt")), "two", "the rest went")
+        }
+        spec.it("Replace does replace") callback {
+            fs.write(there, "already here")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, a, there, fsops.CLASH_NONE)
+            fsops.plan_resolve(p, fsops.CLASH_REPLACE)
+            _w, _err = fsops.apply(p, null)
+            spec.assert_str_eq(body_of(there), "one", "the new contents")
+        }
+        spec.it("a clash nobody answered is not overwritten") callback {
+            fs.write(there, "already here")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, a, there, fsops.CLASH_NONE)
+            w, err = fsops.apply(p, null)
+            spec.assert_eq(w, 0, "nothing written")
+            spec.assert_true(string.length(err) > 0, "and it says why")
+            spec.assert_str_eq(body_of(there), "already here", "untouched")
+        }
+        spec.it("a file that arrived after the plan is not overwritten") callback {
+            late = model.join(dest, "late.txt")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, a, late, fsops.CLASH_NONE)
+            fs.write(late, "got here first")
+            w, _err = fsops.apply(p, null)
+            spec.assert_eq(w, 0, "nothing written")
+            spec.assert_str_eq(body_of(late), "got here first", "untouched")
+        }
+        spec.it("two files of one name in a batch clash with each other") callback {
+            x = model.join(dir, "x")
+            y = model.join(dir, "y")
+            _m1 = fs.mkdir_p(x)
+            _m2 = fs.mkdir_p(y)
+            fs.write(model.join(x, "same.txt"), "X")
+            fs.write(model.join(y, "same.txt"), "Y")
+            p = fsops.plan_new()
+            to = model.join(dest, "same.txt")
+            fsops.plan_add(p, fsops.OP_MOVE, model.join(x, "same.txt"), to, fsops.CLASH_NONE)
+            fsops.plan_add(p, fsops.OP_MOVE, model.join(y, "same.txt"), to, fsops.CLASH_NONE)
+            spec.assert_eq(fsops.plan_clashes(p), 1, "the second clashes with the first")
+            fsops.plan_resolve(p, fsops.CLASH_KEEP)
+            w, _err = fsops.apply(p, null)
+            spec.assert_eq(w, 2, "both moved")
+            spec.assert_str_eq(body_of(to), "X", "the first")
+            spec.assert_str_eq(body_of(model.join(dest, "same (1).txt")), "Y", "and the second")
+        }
+        spec.it("a folder is not copied into itself") callback {
+            sub = model.join(dir, "sub")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, sub, model.join(sub, "sub"), fsops.CLASH_NONE)
+            w, err = fsops.apply(p, null)
+            spec.assert_eq(w, 0, "refused")
+            spec.assert_true(string.length(err) > 0, "and it says why")
+            spec.assert_true(fs.exists(model.join(sub, "sub")) == 0, "nothing was made")
+        }
+        spec.it("a rename onto another file is refused, and both survive") callback {
+            _dst, err = fsops.do_rename(a, "beta.txt")
+            spec.assert_true(string.length(err) > 0, "it says why")
+            spec.assert_str_eq(body_of(a), "one", "alpha is alpha")
+            spec.assert_str_eq(body_of(b), "two", "beta is beta")
+        }
+        spec.it("a rename that only changes case still works") callback {
+            // On a case-folding disk the new name is "there" already: it
+            // is the same file.
+            dst, err = fsops.do_rename(a, "ALPHA.txt")
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_str_eq(body_of(dst), "one", "the same file")
+            _back, err2 = fsops.do_rename(dst, "alpha.txt")
+            spec.assert_str_eq(err2, "", "and back")
+        }
+    }
+
+    spec.describe(fw, "the trash, and the way back") {
+        spec.it("the way back is recorded, and put back uses it") callback {
+            // A trash of the spec's own: never the real one.
+            bin = model.join(dest, "bin")
+            _se = setenv("GROVE_TRASH", bin)
+            spec.assert_str_eq(fsops.trash_dir(), bin, "a trash of its own")
+            if string.equals(fsops.trash_dir(), bin) == 0 { return }
+            // Two of one name, so the second lands under another.
+            other = model.join(model.join(dir, "sub"), "alpha.txt")
+            fs.write(other, "the other alpha")
+            paths = list.list_new()
+            list.list_add(paths, a)
+            list.list_add(paths, other)
+            trashed = map.map_new()
+            landed = list.list_new()
+            w, err = fsops.do_trash(paths, trashed, landed)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_eq(w, 2, "both went")
+            spec.assert_eq(map.map_size(trashed), 2, "both ways back are recorded")
+            spec.assert_eq(list.list_size(landed), 2, "and where they landed")
+            spec.assert_true(fs.exists(a) == 0, "the first is gone")
+            for (i = 0; i < list.list_size(landed); i++) {
+                at, _e = list.get_string(landed, i)
+                back, perr = fsops.put_back(at, trashed)
+                spec.assert_str_eq(perr, "", "put back")
+                spec.assert_true(fs.exists(back) == 1, "where it says")
+            }
+            spec.assert_str_eq(body_of(a), "one", "the first is itself")
+            spec.assert_str_eq(body_of(other), "the other alpha", "and so is the second")
+            spec.assert_eq(map.map_size(trashed), 0, "and the record is spent")
+        }
+        spec.it("a permanent delete that failed says so, whatever came after") callback {
+            paths = list.list_new()
+            list.list_add(paths, model.join(dir, "never-was.txt"))
+            list.list_add(paths, b)
+            w, err = fsops.do_delete_permanent(paths)
+            spec.assert_eq(w, 1, "one went")
+            spec.assert_true(string.length(err) > 0, "and the other is not kept quiet")
+        }
+    }
+    fs.remove_tree(dir)
+    fs.remove_tree(dest)
+    return spec.run_summary(fw)
+}
+
 main() {
     rc = 0
     rc = rc + plans()
     rc = rc + applying()
+    rc = rc + keeping()
     return rc
 }

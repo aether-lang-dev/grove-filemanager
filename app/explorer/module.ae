@@ -707,6 +707,10 @@ run_explorer(c: *Config) {
         // that exists.
         define_configured_sets(c, app)
         define_configured_searches(c, app)
+        // What the app remembers about files, sets and searches comes back
+        // however it was started: the first save writes the whole file,
+        // and would otherwise write it without them.
+        session.memory_restore(app)
         env_start = os_getenv("EXPLORER_START")
         restored = 0
         if string.length(env_start) == 0 { restored = session.tab_restore(app) }
@@ -973,6 +977,8 @@ commit_name(app: *session.App, typed: string) {
     } else if app.shared.name_action == 3 {
         session.saved_search_save(app, typed)
         add_search_item(app, typed, session.saved_search_count(app) - 1)
+    } else if app.shared.name_action == 4 {
+        session.tag_selection(app, typed)
     }
     ui.set_hidden(app.shared.name_bar, 1)
     app.shared.name_action = 0
@@ -1251,7 +1257,9 @@ clash_sheet(app: *session.App) {
     p = app.shared.pending
     if p == null { return }
     n = fsops.plan_clashes(p)
-    sh = 0
+    // Made before its body: a button's closure takes the handle as it is
+    // when the button is made, and a 0 taken early dismisses nothing.
+    sh = ui.sheet_create("Already there", 420, 220)
     body = vstack(10) {
         text("${n} name${plural_of(n)} already in that folder.")
         text("Replace overwrites them. Skip leaves these alone. Keep both writes them beside, as \"name (1)\".")
@@ -1272,7 +1280,34 @@ clash_sheet(app: *session.App) {
             ui.sheet_dismiss(sh)
         }
     }
-    sh = ui.sheet_create("Already there", 420, 220)
+    ui.sheet_set_body(sh, body)
+    ui.sheet_present(sh)
+}
+
+// Deleting for good is the one change with no way back, so it asks, and
+// says what it is about to do. The paths are the ones picked when it asked:
+// a listing that moves under the sheet does not change what goes.
+ask_delete(app: *session.App) {
+    paths = session.selected_paths(app)
+    n = list.list_size(paths)
+    if n == 0 { return }
+    what = "${n} items"
+    if n == 1 {
+        only, _e = list.get_string(paths, 0)
+        what = fs.path_basename(only)
+    }
+    // Made before its body: a button's closure takes the handle as it is
+    // when the button is made, and a 0 taken early dismisses nothing.
+    sh = ui.sheet_create("Delete permanently", 420, 180)
+    body = vstack(10) {
+        text("Delete ${what} permanently?")
+        text("This does not go to the trash and cannot be undone.")
+        btn("Cancel") callback { ui.sheet_dismiss(sh) }
+        btn("Delete for good") callback {
+            session.delete_paths(app, paths)
+            ui.sheet_dismiss(sh)
+        }
+    }
     ui.sheet_set_body(sh, body)
     ui.sheet_present(sh)
 }
@@ -1567,6 +1602,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "edit.duplicate")
     ui.menu_separator(filem)
     add_item(filem, c, "file.trash")
+    add_item(filem, c, "file.put_back")
     add_item(filem, c, "file.delete")
     ui.menu_bar_add(bar, filem)
 
@@ -1781,8 +1817,10 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Move to Trash", "Cmd+Backspace", || { session.trash_selected(session.shell_active(shell)) }))
     register(c, "file.delete", "Delete permanently", "Cmd+Option+Backspace", "File",
         ui.command("Delete permanently", "Cmd+Option+Backspace", || {
-            session.delete_selected(session.shell_active(shell))
+            ask_delete(session.shell_active(shell))
         }))
+    register(c, "file.put_back", "Put Back", "", "File",
+        ui.command("Put Back", "", || { session.put_back(session.shell_active(shell)) }))
     // The palette takes Cmd+Shift+P, as PROMPT.md asks, and Preview moves
     // off it: a key can only mean one thing, and the palette is the more
     // general of the two.
@@ -1944,15 +1982,58 @@ sel_parts(a: *session.App) -> SelParts {
 // argument, for one selection. A template with nothing to fill it with
 // reads as empty, so an action conditioned on a selection never runs
 // half-substituted.
+//
+// Each value goes in as ONE WORD to the shell, quoted: a file's name is
+// whatever somebody called it, and "x; rm -rf ~" is a name. So a template
+// writes the token bare — `open ${sel.path}`, never `open "${sel.path}"` —
+// and one that runs into other text still joins up: `${sel.dir}/marker`.
+//
+// One pass, left to right, so a name that spells a token stays a name.
 template_expand(tmpl: string, sp: SelParts) -> string {
-    // The tokens are written escaped: inside a string literal `${…}` is
-    // interpolation, and these are the literal words a config's argument
-    // carries, not values from here.
-    out = string.string_replace_all(tmpl, "\${sel.path}", sp.path)
-    out = string.string_replace_all(out, "\${sel.name}", sp.name)
-    out = string.string_replace_all(out, "\${sel.ext}", sp.ext)
-    out = string.string_replace_all(out, "\${sel.dir}", sp.dir)
+    out = ""
+    i = 0
+    n = string.length(tmpl)
+    while i < n {
+        rest = string.substring(tmpl, i, n)
+        // The tokens are written escaped: inside a string literal `${…}`
+        // is interpolation, and these are the words a config carries.
+        if string.starts_with(rest, "\${sel.path}") == 1 {
+            out = "${out}${shell_quote(sp.path)}"
+            i = i + 11
+        } else if string.starts_with(rest, "\${sel.name}") == 1 {
+            out = "${out}${shell_quote(sp.name)}"
+            i = i + 11
+        } else if string.starts_with(rest, "\${sel.ext}") == 1 {
+            out = "${out}${shell_quote(sp.ext)}"
+            i = i + 10
+        } else if string.starts_with(rest, "\${sel.dir}") == 1 {
+            out = "${out}${shell_quote(sp.dir)}"
+            i = i + 10
+        } else {
+            out = "${out}${string.substring(tmpl, i, i + 1)}"
+            i = i + 1
+        }
+    }
     return out
+}
+
+// One word to a POSIX shell, whatever is in it: single quotes, inside
+// which nothing is special but a single quote itself.
+shell_quote(v: string) -> string {
+    esc = string.string_replace_all(v, "'", "'\\''")
+    return "'${esc}'"
+}
+
+// A control character in a command line. Quotes stop a shell from reading
+// one, but not a terminal: a Ctrl-C typed into Terminal ends the line it
+// was quoted in, and what follows it runs.
+has_control(v: string) -> int {
+    for (i = 0; i < string.length(v); i++) {
+        b = string.char_at(v, i)
+        if b >= 0 && b < 32 { return 1 }
+        if b == 127 { return 1 }
+    }
+    return 0
 }
 
 // The terminal, with a command line in it. macOS first (PROMPT.md §10):
@@ -1960,6 +2041,9 @@ template_expand(tmpl: string, sp: SelParts) -> string {
 // goes into the script as a quoted string, so its backslashes and quotes
 // are escaped on the way in.
 run_in_terminal(cmdline: string) -> string {
+    if has_control(cmdline) == 1 {
+        return "the name holds a control character, which Terminal would act on"
+    }
     esc = string.string_replace_all(cmdline, "\\", "\\\\")
     esc = string.string_replace_all(esc, "\"", "\\\"")
     script = "tell application \"Terminal\" to do script \"${esc}\""

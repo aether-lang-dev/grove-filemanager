@@ -150,6 +150,29 @@ reading() {
             appstate.saved_free(back)
             _d = fs.delete(path)
         }
+        spec.it("the tags and the ways back from the trash come back") callback {
+            src = filled()
+            src.tags = make([]string, 2)
+            src.tags[0] = "/tmp/a\tb \"c\".txt"
+            src.tags[1] = "Red,Work"
+            src.trashed = make([]string, 2)
+            src.trashed[0] = "/bin/a.txt"
+            src.trashed[1] = "/home/a.txt"
+            _w = appstate.state_write(path, src)
+            back = appstate.state_read(path)
+            spec.assert_eq(back.tags.len, 2, "a path and its tags")
+            if back.tags.len == 2 {
+                spec.assert_str_eq(back.tags[0], "/tmp/a\tb \"c\".txt", "the path, tab and all")
+                spec.assert_str_eq(back.tags[1], "Red,Work", "the tags")
+            }
+            spec.assert_eq(back.trashed.len, 2, "a name and its origin")
+            if back.trashed.len == 2 {
+                spec.assert_str_eq(back.trashed[1], "/home/a.txt", "the origin")
+            }
+            appstate.saved_free(back)
+            appstate.saved_free(src)
+            _d = fs.delete(path)
+        }
         spec.it("the written file is the JSON it claims to be") callback {
             src = filled()
             _w = appstate.state_write(path, src)

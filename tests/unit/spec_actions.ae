@@ -222,15 +222,31 @@ condition_specs() {
             out = explorer.template_expand(
                 "cd \${sel.dir} && open \${sel.path} — \${sel.name}\${sel.ext}", sp)
             spec.assert_str_eq(out,
-                "cd /home/pa && open /home/pa/a.txt — a.txt.txt",
-                "the whole line, filled")
+                "cd '/home/pa' && open '/home/pa/a.txt' — 'a.txt''.txt'",
+                "the whole line, filled, each value one word to the shell")
+        }
+        spec.it("a file's name is never a command") callback {
+            sp = explorer.SelParts {
+                path: "/t/it's; echo $(id).txt", name: "", ext: "", dir: "/t/with spaces"
+            }
+            spec.assert_str_eq(explorer.template_expand("open \${sel.path}", sp),
+                "open '/t/it'\\''s; echo $(id).txt'", "quoted, its own quote too")
+            spec.assert_str_eq(explorer.template_expand("touch \${sel.dir}/m", sp),
+                "touch '/t/with spaces'/m", "and a space is only a space")
+        }
+        spec.it("a name that spells a token is not filled again") callback {
+            sp = explorer.SelParts {
+                path: "/t/\${sel.name}", name: "x' ; id '", ext: "", dir: "/t"
+            }
+            spec.assert_str_eq(explorer.template_expand("open \${sel.path}", sp),
+                "open '/t/\${sel.name}'", "the value is a value")
         }
         spec.it("a token with nothing to fill it reads as empty") callback {
             sp = explorer.SelParts { path: "", name: "", ext: "", dir: "/home/pa" }
             out = explorer.template_expand("cd \${sel.dir}", sp)
-            spec.assert_str_eq(out, "cd /home/pa", "the folder on the screen")
+            spec.assert_str_eq(out, "cd '/home/pa'", "the folder on the screen")
             out = explorer.template_expand("\${sel.name}", sp)
-            spec.assert_str_eq(out, "", "and the name is empty, not half-substituted")
+            spec.assert_str_eq(out, "''", "and the name is an empty word, not half-substituted")
         }
     }
 

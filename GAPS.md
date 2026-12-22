@@ -24,8 +24,10 @@ Smallest API: `std.fs.trash(path) -> (int, string)` and
 
 Where it would be called: `fsops` — "Move to trash" is the default delete,
 and PROMPT.md §11 makes it the safety net every other operation leans on.
-Until then the app's delete is a permanent delete behind a confirm, and
-`GAPS.md` says so in the status bar when it runs.
+Until then the app moves a file to `~/.Trash` itself, records where it came
+from in its own state file, and puts it back with File > Put Back. Finder's
+own Put Back does not know about it, and a file on another volume cannot go
+(it is a rename). Delete permanently is a separate command, and asks.
 
 ### The OS's icon for a file, as image bytes
 
@@ -63,8 +65,9 @@ clipboard for Finder to paste.
 
 No `std.fs` call reads or writes xattr, so tags cannot live on the disk
 where Finder's tags do. They live in the app's own state file, keyed by
-path, and are rewritten by the app's own moves and renames — which means a
-tag survives a rename *inside* the app and not outside it.
+path, and the key follows a rename made in the app — which means a tag
+survives a rename *inside* the app and not outside it, and does not yet
+follow a move to another folder or a rename of a folder above it.
 
 Smallest API: `std.fs.getxattr(path, name) -> (string, string)` and
 `std.fs.setxattr(path, name, value) -> (int, string)`.

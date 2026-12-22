@@ -332,10 +332,9 @@ looks_like_image(path: string) -> int {
 // Is this a document rather than a blob? One NUL byte in the first eight
 // thousand is the answer; text does not hold one.
 looks_like_text(path: string) -> int {
-    data, err = fs.read(path)
+    data, err = model.read_prefix(path, 8000)
     if string.length(err) != 0 { return 0 }
     n = string.length(data)
-    if n > 8000 { n = 8000 }
     for (i = 0; i < n; i++) {
         if string.char_at(data, i) == 0 { return 0 }
     }
@@ -406,7 +405,8 @@ add_text(box: ui.Widget, label: string) {
 
 // The text of a document, in a read-only editor with its lines numbered.
 show_text_preview(app: *session.App, box: ui.Widget, path: string) {
-    data, err = fs.read(path)
+    // One byte more than is shown, which is how it knows there was more.
+    data, err = model.read_prefix(path, PREVIEW_BYTES + 1)
     if string.length(err) != 0 {
         add_text(box, err)
         return
@@ -427,13 +427,12 @@ show_text_preview(app: *session.App, box: ui.Widget, path: string) {
 // form a person reading a hex dump expects: sixteen to a line, an offset
 // at the left, and the bytes that are printable shown as themselves.
 show_hex(app: *session.App, box: ui.Widget, path: string) {
-    data, err = fs.read(path)
+    data, err = model.read_prefix(path, 4096)
     if string.length(err) != 0 {
         add_text(box, err)
         return
     }
     n = string.length(data)
-    if n > 4096 { n = 4096 }
     out = ""
     for (row = 0; row * 16 < n; row++) {
         out = "${out}${hex_offset(row * 16)}  "

@@ -43,6 +43,8 @@ main() {
         // and its argument — a template over the selection: ${sel.path},
         // ${sel.name}, ${sel.ext}, ${sel.dir} (the folder under the
         // cursor; the folder on the screen when nothing is selected).
+        // Each goes in already quoted for the shell, so write them bare,
+        // with no quotes of your own around them.
         //
         // `action_when` puts conditions on it — or on one of the app's
         // own, by the same stable id. The Actions menu lists an action

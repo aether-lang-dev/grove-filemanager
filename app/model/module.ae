@@ -22,7 +22,7 @@ exports(
     Entry, entry_blank, entry_is_dir, entry_ext, kind_name,
     format_size, format_date, hhmm, ymd, pad2,
     Folder, folder_new, folder_find, folder_index_of_path,
-    list_folder, list_into, stat_folder, folder_size, join,
+    list_folder, list_into, stat_folder, folder_size, join, read_prefix,
     flatten_into, FLAT_MAX_DEPTH,
     natural_cmp, nat_key, is_digit, fold_case_char, index_of_last, upper_first,
     SortKey, sort_key_new, cmp_entries, cmp_by, sort_indices, sort_by_keys,
@@ -542,6 +542,17 @@ join(dir: string, name: string) -> string {
     if string.length(dir) == 0 { return name }
     if string.ends_with(dir, "/") == 1 { return "${dir}${name}" }
     return "${dir}/${name}"
+}
+
+// The first `limit` bytes of a file and no more, however big it is.
+// Returns (bytes, "") — fewer when the file is shorter — or ("", why).
+read_prefix(path: string, limit: int) -> (string, string) {
+    h, oerr = fs.open(path, "rb")
+    if h == null { return "", oerr }
+    data, _n, err = fs.pread(h, limit, 0)
+    _ce = fs.close(h)
+    if string.length(err) != 0 { return "", err }
+    return data, ""
 }
 
 // ── Natural order ────────────────────────────────────────────────────

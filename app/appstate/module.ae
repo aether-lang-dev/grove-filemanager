@@ -57,6 +57,13 @@ struct Saved {
     // per-folder saved layouts: "path<TAB>record", one per line
     layouts: string[]
 
+    // what the app knows about files that the disk does not: their tags, and
+    // where the trashed ones came from. Flat pairs — path, tags, path, tags;
+    // where it landed, where it was — because a path can hold any character
+    // a separator could be.
+    tags: string[]
+    trashed: string[]
+
     // the searches saved while the app was open, in the same record the
     // config's `saved_search` writes: label, pattern, content, min bytes,
     // max bytes, newer days, older days — tab-separated
@@ -82,6 +89,8 @@ saved_new() -> *Saved {
     s.active = -1
     s.closed = make([]string, 0)
     s.layouts = make([]string, 0)
+    s.tags = make([]string, 0)
+    s.trashed = make([]string, 0)
     s.searches = make([]string, 0)
     s.set_names = make([]string, 0)
     s.set_active = make([]int, 0)
@@ -213,6 +222,8 @@ state_read(path: string) -> *Saved {
             s.layouts = push_str(s.layouts, vs)
         }
     }
+    s.tags = read_strings(doc, "tags")
+    s.trashed = read_strings(doc, "trashed")
     sv, _v = json.object_get(doc, "searches")
     if sv != null {
         n = json.json_array_size(sv)
@@ -259,6 +270,21 @@ read_flag(t: ptr, key: string) -> int {
     return json.json_get_int(v)
 }
 
+// An array of strings by its key, empty when it is not there. Sized once:
+// a person can tag a great many files.
+read_strings(doc: ptr, key: string) -> string[] {
+    v, _e = json.object_get(doc, key)
+    if v == null { return make([]string, 0) }
+    n = json.json_array_size(v)
+    out = make([]string, n)
+    for (i = 0; i < n; i++) {
+        one, _oe = json.array_get(v, i)
+        str, _se = json.get_string(one)
+        out[i] = str
+    }
+    return out
+}
+
 push_str(arr: string[], v: string) -> string[] {
     wider = make([]string, arr.len + 1)
     for (i = 0; i < arr.len; i++) { wider[i] = arr[i] }
@@ -275,7 +301,7 @@ push_int(arr: int[], v: int) -> int[] {
 
 // ── Writing ──────────────────────────────────────────────────────────
 //
-// The whole file, every time: it is a few hundred bytes, and a state file
+// The whole file, every time, and put in place in one step: a state file
 // half-written is worse than none.
 
 state_write(path: string, s: *Saved) -> string {
@@ -305,6 +331,12 @@ state_write(path: string, s: *Saved) -> string {
         _lv = json.push(layouts, json.str(s.layouts[i]))
     }
     _lvs = json.set(root, "layouts", layouts)
+    tags = json.arr()
+    for (i = 0; i < s.tags.len; i++) { _tg = json.push(tags, json.str(s.tags[i])) }
+    _tgs = json.set(root, "tags", tags)
+    trashed = json.arr()
+    for (i = 0; i < s.trashed.len; i++) { _tr = json.push(trashed, json.str(s.trashed[i])) }
+    _trs = json.set(root, "trashed", trashed)
     searches = json.arr()
     for (i = 0; i < s.searches.len; i++) {
         _sv = json.push(searches, json.str(s.searches[i]))
@@ -328,7 +360,7 @@ state_write(path: string, s: *Saved) -> string {
     if string.length(enc_err) != 0 { return enc_err }
     dir = fs.path_dirname(path)
     if string.length(dir) > 0 { _m = fs.mkdir_p(dir) }
-    return fs.write(path, text)
+    return fs.write_atomic(path, string.bytes(text))
 }
 
 // An element, or "" when the arrays disagree — a state file half-written

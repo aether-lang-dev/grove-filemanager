@@ -558,7 +558,7 @@ skipped over the grid question.
                        put the selection in, and an action that runs
 ```
 
-Both green: 109 unit specs and 81 driver specs. The unit specs build their
+Both green: 125 unit specs and 89 driver specs, one skipped. The unit specs build their
 own folders under a temporary directory; the UI specs drive the real app
 over its HTTP test server against a fixture `tests/fixtures.sh` makes, and
 read back what a person would see — a cell's text, a region's height —

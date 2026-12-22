@@ -162,7 +162,7 @@ tags_specs() {
             spec.assert_true(f != 0, "the name row has a field")
             commit(f, "urgent")
             sleep(500)
-            spec.assert_true(by_text("urgent") != 0, "the chip says the tag")
+            spec.assert_true(grid_cell("urgent") != 0, "the chip says the tag")
         }
         spec.it("a tag survives a rename inside the app") callback {
             // The tag is keyed by path and the path just changed, so the
@@ -180,7 +180,7 @@ tags_specs() {
             sleep(700)
             spec.assert_true(by_text("renamed-by-spec.md") != 0,
                 "the file has its new name")
-            spec.assert_true(by_text("urgent") != 0, "and the tag came with it")
+            spec.assert_true(grid_cell("urgent") != 0, "and the tag came with it")
             // Put the name back: the fixture is shared with the specs that
             // run after this one, and a file renamed here is a file
             // missing from there.

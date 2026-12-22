@@ -16,8 +16,9 @@ looked at, a `PROGRESS.md` entry and a commit:
 1. The skeleton: one folder, one details view, the model behind it.
 2. The changes to the disk: create, rename, copy, move, delete, trash
    (`fsops`: the plan-then-write rule — nothing is written until the whole
-   batch has been checked, and a clash asks once for the batch), with the
-   undo-shaped records the job queue will later stack.
+   batch has been checked, and a clash asks once for the batch). There are
+   no undo records yet; step 12 brings them. Seven ways this step could
+   lose a file were fixed on 2026-12-22 (`ASSESSMENT.md` §4).
 3. The preview pane.
 4–5. Search and the rest of the chrome as planned.
 6. Tabs: browser-grade, two lock levels, pin, drag, sets, the state file.
@@ -49,7 +50,7 @@ What is left, in the plan's order:
 - **Step 13 — look and polish**: dark/light, the theme editor, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **109 unit specs and 81 driver specs** (80 green, one
+Suite at wrap-up: **125 unit specs and 89 driver specs** (88 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.

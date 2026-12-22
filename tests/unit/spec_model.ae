@@ -394,11 +394,46 @@ flat_specs() {
     return spec.run_summary(fw)
 }
 
+// The first bytes of a file, for the preview: a picture of a disk must
+// not be read whole to show a page of it.
+prefix_specs() {
+    fw = spec.init()
+    dir, err = fs.make_temp_dir("", "grove-prefix")
+    if string.length(err) != 0 { return 1 }
+
+    spec.describe(fw, "reading only the start of a file") {
+        spec.it("stops at the number of bytes asked for") callback {
+            p = join(dir, "long.txt")
+            fs.write(p, "0123456789")
+            got, e = model.read_prefix(p, 4)
+            spec.assert_str_eq(e, "", "no error")
+            spec.assert_str_eq(got, "0123", "the first four")
+        }
+        spec.it("a shorter file comes back whole, and an empty one empty") callback {
+            p = join(dir, "short.txt")
+            fs.write(p, "ab")
+            got, _e = model.read_prefix(p, 100)
+            spec.assert_str_eq(got, "ab", "all of it")
+            fs.write(p, "")
+            got2, e2 = model.read_prefix(p, 100)
+            spec.assert_str_eq(got2, "", "nothing")
+            spec.assert_str_eq(e2, "", "and that is not an error")
+        }
+        spec.it("a file that is not there is an error") callback {
+            _got, e = model.read_prefix(join(dir, "nowhere"), 4)
+            spec.assert_true(string.length(e) > 0, "it says so")
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
+
 main() {
     rc = 0
     rc = rc + natural_order()
     rc = rc + listing()
     rc = rc + views()
     rc = rc + flat_specs()
+    rc = rc + prefix_specs()
     return rc
 }
