@@ -5,13 +5,14 @@
 #   . ./toolchain.sh        (what build.sh and run_tests.sh do) use it
 #
 # Grove is ahead of the releases for now: it wants fs.setxattr,
-# encoding.text_decode and os.spawn_detached, which are in
-# https://github.com/aether-lang-dev/aether/pull/4171 and in no release yet.
-# So the pull request's commit is built here, privately: nothing under
+# encoding.text_decode and os.spawn_detached, which came with
+# https://github.com/aether-lang-dev/aether/pull/4171. That is merged, and
+# this is the commit of 0.1020.0, which was not yet released when it was
+# pinned (2026-12-23). So it is built here, privately: nothing under
 # ~/.aether, no shell file and no other repo is touched.
 #
-# When a release has them, delete this file and its two uses.
-AETHER_COMMIT=2b8e2d75aabb304f938412598a749f1ea2bce973
+# When 0.1020.0 or later is released, delete this file and its two uses.
+AETHER_COMMIT=bdd2d7c7b23cd1fdf890f03182cafd4457f12967
 
 _tc_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build/toolchain"
 

@@ -86,12 +86,12 @@ on an open question to aether-ui; closing it is a one-word edit).
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
 
-Aether: built from the commit of
-[aether#4171](https://github.com/aether-lang-dev/aether/pull/4171), which
-no release has yet. `./toolchain.sh` builds it privately under
-`build/toolchain` (once, under a minute) and `build.sh` and `run_tests.sh`
-use it; the installed `ae` is not touched. Delete that script and its two
-uses when a release has the change.
+Aether: built from the commit of 0.1020.0 (`bdd2d7c7`), pinned on 2026-12-23
+before its release; it has [aether#4171](https://github.com/aether-lang-dev/aether/pull/4171),
+now merged. `./toolchain.sh` builds it privately under `build/toolchain`
+(once, under a minute) and `build.sh` and `run_tests.sh` use it; the installed
+`ae` is not touched. Delete that script and its two uses when 0.1020.0 or
+later is released.
 
 Toolkit state: aether-ui pinned at `6c5d9bbe` (moved from `c1537a4c` to
 take its reply to GAPS.md); `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
