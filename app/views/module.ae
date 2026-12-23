@@ -14,7 +14,7 @@
 
 exports(columns_apply, columns_toggle, columns_reset,
     details_grid, apply_selection_painting,
-    preview_pane, refresh_preview, toggle_preview, looks_like_image, looks_like_text,
+    preview_pane, refresh_preview, preview_follow, toggle_preview, looks_like_image, looks_like_text,
     build_gallery, fill_gallery)
 
 import std.string
@@ -24,12 +24,14 @@ import std.map
 import ui
 // The in-block words, bare: a dotted `ui.width(320)` inside a block
 // compiles and sizes nothing.
-import ui (vstack, width, min_width, weight, font_bold)
+import ui (vstack, hstack, btn, width, min_width, weight, font_bold)
 import model
 import looks
 import session
 import columns
 import inside
+import mdview
+import typed
 
 // ── The gallery ──────────────────────────────────────────────────────
 //
@@ -382,8 +384,25 @@ toggle_preview(app: *session.App) {
         sh.left.show_preview = app.show_preview
         sh.right.show_preview = app.show_preview
     }
+    s = app.shared
+    // As wide as it was left, which is a person's to change.
+    if app.show_preview == 0 {
+        _x, _y, was, _t = ui.widget_rect(app.preview)
+        if was >= 200 { s.preview_wide = was }
+    }
     ui.set_hidden(app.preview, 1 - app.show_preview)
-    if app.show_preview == 1 { refresh_preview(app) }
+    if app.show_preview == 0 { return }
+    if s.preview_split != ui.NO_WIDGET {
+        _x2, _y2, all, _t2 = ui.widget_rect(s.preview_split)
+        to = all - s.preview_wide
+        if to > 0 {
+            ui.split_set_position(s.preview_split, to)
+            // GTK gives a pane that was hidden its room a moment later, and
+            // puts the divider where it likes in doing it.
+            _t = ui.timer_once(60, || { if app.show_preview == 1 { ui.split_set_position(s.preview_split, to) } })
+        }
+    }
+    refresh_preview(app)
 }
 
 // Is this the kind of file a picture viewer would open? The extension says
@@ -413,12 +432,38 @@ looks_like_text(path: string) -> int {
     return 1
 }
 
+// What the pane is about: how many are picked, and the first of them.
+preview_key(app: *session.App) -> string {
+    n = 0
+    first = ""
+    for (i = 0; i < app.nrows && app.nsel > 0; i++) {
+        if session.is_selected(app, i) == 0 || app.rows[i].kind != model.ROW_ENTRY { continue }
+        if n == 0 { first = session.entry_at(app, i).path }
+        n = n + 1
+    }
+    return "${n} ${first}"
+}
+
+// Selections are made in many places, and not all of them are clicks. Asked
+// when one has moved: draws it again only if it is now about something else.
+preview_follow(app: *session.App) {
+    if app.show_preview == 0 { return }
+    if string.equals(preview_key(app), app.shared.previewed) == 0 { refresh_preview(app) }
+}
+
+// What a page was drawn from goes with it.
+wipe(app: *session.App, box: ui.Widget) {
+    if app.shared.md_view != null { mdview.view_drop(app.shared.md_view as *mdview.View) }
+    ui.clear_children(box)
+}
+
 // Refill the pane for what is picked now.
 refresh_preview(app: *session.App) {
     box = app.preview
     if box == ui.NO_WIDGET { return }
     app.shared.peek_id = app.shared.peek_id + 1
-    ui.clear_children(box)
+    app.shared.previewed = preview_key(app)
+    wipe(app, box)
 
     picked = 0
     first = -1
@@ -451,10 +496,14 @@ refresh_preview(app: *session.App) {
         return
     }
     if inside.is_inside(e.path) == 1 { peek(app, box, e); return }
-    draw_file(app, box, e.path)
+    draw_file(app, box, e.path, fs.path_dirname(e.path))
 }
 
-draw_file(app: *session.App, box: ui.Widget, path: string) {
+// `from` is the folder it was in, or "" when this is a copy made to look at.
+draw_file(app: *session.App, box: ui.Widget, path: string, from: string) {
+    if looks_like_markdown(path) == 1 && looks_like_text(path) == 1 {
+        if show_markdown(app, box, path, from) == 1 { return }
+    }
     if looks_like_image(path) == 1 {
         _im = ui.image(box as int, path)
         ui.image_fill(_im, "contain")
@@ -493,10 +542,10 @@ peek(app: *session.App, box: ui.Widget, e: model.Entry) {
     }) callback |_r: ptr| {
         app.shared.peeking = 0
         if app.shared.peek_id == mine {
-            ui.clear_children(box)
+            wipe(app, box)
             add_text(box, name) { ui.font_bold() }
             if string.length(halt.err) > 0 { add_text(box, halt.err) }
-            else { draw_file(app, box, at) }
+            else { draw_file(app, box, at, "") }
         }
         _rm = fs.remove_tree(dir)
         heap.free(halt)
@@ -517,6 +566,82 @@ struct Peek { err: string }
 // attach to.
 add_text(box: ui.Widget, label: string) {
     return ui.text(box as int, label)
+}
+
+// ── Markdown ─────────────────────────────────────────────────────────
+
+const PAGE_BYTES = 65536   // more than this is drawn as far as this
+
+looks_like_markdown(path: string) -> int {
+    name = string.to_lower(fs.path_basename(path))
+    if string.ends_with(name, ".md") == 1 || string.ends_with(name, ".markdown") == 1 { return 1 }
+    if string.ends_with(name, ".mdown") == 1 || string.ends_with(name, ".mkd") == 1 { return 1 }
+    return 0
+}
+
+// As it is meant to be read, with a way to its source. 0 when it is the
+// source that is wanted, once the way back is there.
+show_markdown(app: *session.App, box: ui.Widget, path: string, from: string) -> int {
+    s = app.shared
+    row = hstack(box as int, 6) { }
+    label = "Show source"
+    if s.md_source == 1 { label = "Show as a page" }
+    _b = btn(row as int, label) callback {
+        s.md_source = 1 - s.md_source
+        refresh_preview(session.shell_active(s.shell as *session.Shell))
+    }
+    if s.md_source == 1 { return 0 }
+    data, err = model.read_prefix(path, PAGE_BYTES + 1)
+    if string.length(err) != 0 { add_text(box, err); return 1 }
+    if string.length(data) > PAGE_BYTES {
+        // To the end of a line.
+        data = string.substring(data, 0, PAGE_BYTES)
+        k = PAGE_BYTES - 1
+        while k > 0 && string.char_at(data, k) != 10 { k = k - 1 }
+        if k > 0 { data = string.substring(data, 0, k) }
+        add_text(box, "the first ${PAGE_BYTES / 1024} KB")
+    }
+    shown, enc = encoding.text_to_utf8(string.bytes(data))
+    if string.equals(enc, "binary") == 0 { data = shown }
+    if s.md_view == null { s.md_view = mdview.view_new() as ptr }
+    inks = mdview.Inks {
+        faint: looks.page_ink(s.look, "faint"), link: looks.page_ink(s.look, "link"),
+        code: looks.page_ink(s.look, "code"), head: looks.page_ink(s.look, "head"),
+        line: looks.page_ink(s.look, "line")
+    }
+    beside = string.concat(from, "")
+    mdview.view_show(s.md_view as *mdview.View, box, data, beside, inks, |to: string| {
+        follow(session.shell_active(s.shell as *session.Shell), beside, to)
+    })
+    return 1
+}
+
+// A link that was pressed: a web page in the browser, a file beside it in
+// Grove. Any other kind is for a program to act on, and none is asked to.
+follow(app: *session.App, beside: string, to: string) {
+    low = string.to_lower(to)
+    if string.starts_with(low, "http://") == 1 || string.starts_with(low, "https://") == 1 ||
+        string.starts_with(low, "mailto:") == 1 {
+        ui.open_url(to)
+        return
+    }
+    if string.contains(to, ":") == 1 || string.starts_with(to, "//") == 1 {
+        session.set_message(app, "Grove does not open ${to}")
+        return
+    }
+    if string.length(beside) == 0 {
+        session.set_message(app, "Copy it out of the archive to follow its links")
+        return
+    }
+    cut = string.index_of(to, "#")
+    if cut >= 0 { to = string.substring(to, 0, cut) }
+    path = typed.tidy(model.join(beside, to))
+    if string.starts_with(to, "/") == 1 { path = typed.tidy(to) }
+    if fs.exists(path) == 0 { path = typed.from_address("file://${path}") }
+    st, k, _e = fs.stat(path, 1)
+    if k != fs.KIND_OK { session.set_message(app, "${path} is not there"); return }
+    if st.kind == model.KIND_DIR { session.navigate(app, path); return }
+    session.reveal(app, path)
 }
 
 // The text of a document, in a read-only editor with its lines numbered.

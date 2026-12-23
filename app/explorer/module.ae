@@ -648,7 +648,6 @@ run_explorer(c: *Config) {
                 // how much of each is gone. It goes wherever the pane being
                 // looked at is.
                 sidebox = vstack(3) {
-                    width(220)
                     min_width(150)
                     // It scrolls: a sidebar as tall as its bookmarks would
                     // make the window that tall too.
@@ -714,7 +713,6 @@ run_explorer(c: *Config) {
                     // The preview, one for both panes: it draws what the
                     // pane being looked at has picked.
                     pv = vstack(4) {
-                        width(320)
                         min_width(200)
                     }
                     looks.dress(pv, "panel")
@@ -723,6 +721,7 @@ run_explorer(c: *Config) {
                     views.refresh_preview(app)
                     ui.set_hidden(pv, 1)
                 }
+                app.shared.preview_split = content
             }
             split_set_position(body, 220)
 
@@ -2584,6 +2583,7 @@ actions_tick(c: *Config, shell: *session.Shell) {
     a = session.shell_active(shell)
     if a == null { return }
     if a.actions_dirty == 0 { return }
+    views.preview_follow(a)
     actions_rebuild(c, shell)
 }
 
@@ -2700,6 +2700,9 @@ redraw_all(shell: *session.Shell) {
     }
     if shell.left.grid != null { _l = ui.datagrid_refresh(shell.left.grid) }
     if shell.right.grid != null { _r = ui.datagrid_refresh(shell.right.grid) }
+    // A page has its colours put on as it is drawn.
+    a = session.shell_active(shell)
+    if a.show_preview == 1 { views.refresh_preview(a) }
 }
 
 column_item(c: *Config, shell: *session.Shell, m: int, label: string, id: int) {

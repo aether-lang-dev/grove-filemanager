@@ -168,8 +168,11 @@ followed.
 content search read UTF-16, UTF-32 and Windows-1252, and the preview says
 which it was.
 
-Not landed: a **remembered manual choice** of encoding; the **Markdown preview** (safe rendering
-needs a decoder Grove does not have); **image-viewer keys** (the gallery
+The **Markdown preview** landed on 2026-12-23: a page by default, its source
+at a press. HTML is dropped and its words kept, nothing is fetched, and a link
+opens a web page or a file beside it and nothing else.
+
+Not landed: a **remembered manual choice** of encoding; **image-viewer keys** (the gallery
 cycles sizes; no zoom/rotate/pan keys yet); **seven layouts** (Grove has
 three column shapes — details, list, icons — plus the gallery); and the
 **shared disk scan** — Grove's two-pass listing stats once per folder per

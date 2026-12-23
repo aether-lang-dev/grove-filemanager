@@ -714,6 +714,24 @@ pictures with AeVG, one path each, so there are no files to ship and they are
 coloured with everything else. Back, Forward, Up and Search moved there from
 the pane's own bar, which keeps the path and the filter.
 
+### Markdown (2026-12-23)
+
+`mdtext` reads it and `mdview` draws it. Neither knows anything of Grove, so
+that both can be lifted into aether-ui as they are; GAPS.md has the case.
+`views` adds the button to the source, the colours, and what a link does.
+
+- The toolkit has no label with two kinds of word in it. A block all of a kind
+  is one label that wraps; any other has its lines broken by measuring words.
+- It draws 120 rows, then more when asked. Adding to a long page has the
+  toolkit work out all of it again: 43 KB at once held the window for a second.
+- Looking for an end that is not there (a `*` with no other) is bounded by the
+  document, so 64 KB of nothing but `*a ` is read promptly.
+- The preview follows the selection however it was made, and not only a click
+  in the grid. It and the sidebar can be made wider: both had been pinned.
+
+Not there: footnotes, going to a heading further down the same page, colours
+in code, and selecting the words (the source can be selected).
+
 ### Typing a path (2026-12-23)
 
 `typed` works out what was meant and `pathbar` is the field. What is on the

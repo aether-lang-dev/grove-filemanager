@@ -477,3 +477,19 @@ Nothing is missing upstream: taking on that package is Grove's to decide.
 - **A field of one line cannot be asked for its keys.** `onkey` is for text
   areas and does nothing, without a word, on a `textfield`. `window_on_key`
   and the focus do instead (`listen`, in `explorer`).
+
+### Markdown belongs in aether-ui (2026-12-23)
+
+aether-ui's `docs/design/toolkit-envy.md` lists "rich text display" as missing
+and says to extract a text tier when a second program needs one. Its Markdown
+editor, `apps/maerkdown`, was the first; Grove is the second.
+
+Smallest API: `markdown(src) { ... }`, from Grove's `app/mdtext` and
+`app/mdview`, which import only `std` and `ui`. Below that, the piece that is
+really missing is a label made of runs (`text_runs`): bold, italic, code and
+links in one wrapped, selectable label. `mdview` breaks its own lines for want
+of it, one label for each run, and that is most of its code.
+
+`maerkdown`'s own reader is not a substitute. It is an editor's: a line is a
+block, and it has no links, tables, quotes or numbered lists. It is also why
+this should not replace it.

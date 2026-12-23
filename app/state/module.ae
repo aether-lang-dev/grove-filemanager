@@ -221,6 +221,11 @@ struct Shared {
     gens: int              // how many listings there have been, in all
 
     // The preview is one for both panes.
+    preview_split: ui.Widget // the split it is the right-hand side of
+    preview_wide: int      // how wide it is to be when it is next shown
+    previewed: string      // what it was last drawn for: see preview_key
+    md_view: ptr           // the *mdview.View it shows Markdown in, once it has
+    md_source: int         // 1 to be shown the source instead
     peek_id: int           // bumped by every preview; a late one is dropped
     peeking: int           // 1 while one is being read out of an archive
 }
@@ -376,6 +381,11 @@ shared_new() -> *Shared {
     s.sheet = 0
     s.compare = null
     s.undos = list.list_new()
+    s.previewed = ""
+    s.preview_split = ui.NO_WIDGET
+    s.preview_wide = 320
+    s.md_view = null
+    s.md_source = 0
     s.redos = list.list_new()
     s.shell = null
     s.on_clash = null

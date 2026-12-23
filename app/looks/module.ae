@@ -15,7 +15,7 @@ exports(
     ACCENTS, accent_name, accent_rgb, mix, hex,
     cell_plain, cell_group, cell_selected, cell_drop, cell_chip,
     cell_bad, cell_good, cell_band, cell_faint, cell_changed, cell_gone,
-    cell_added, cell_blank
+    cell_added, cell_blank, page_ink
 )
 
 import std.string
@@ -136,6 +136,20 @@ ink(k: *Look) -> int {
 tool_ink(k: *Look) -> string {
     if k.dark == 1 { return "#c9ced3" }
     return "#3d454d"
+}
+
+// What a page of Markdown is drawn with, besides the ink there is anyway.
+page_ink(k: *Look, what: string) -> int {
+    if string.equals(what, "link") == 1 {
+        // Light enough to read on the dark, and the accent either way.
+        if k.dark == 1 { return mix(accent_rgb(k.accent), 0xffffff, 55) }
+        return accent_rgb(k.accent)
+    }
+    if string.equals(what, "faint") == 1 { if k.dark == 1 { return 0x9aa1a9 } return 0x5f666d }
+    if string.equals(what, "code") == 1 { if k.dark == 1 { return 0x2e3237 } return 0xe9ecf0 }
+    if string.equals(what, "head") == 1 { if k.dark == 1 { return 0x2f3439 } return 0xe6e8ed }
+    if k.dark == 1 { return 0x4a4f56 }
+    return 0xccd1db
 }
 
 // ── The sheet ────────────────────────────────────────────────────────
