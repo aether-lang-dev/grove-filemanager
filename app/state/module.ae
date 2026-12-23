@@ -14,7 +14,7 @@ exports(
     set_message, plural, set_status, status_text, count_visible, plural_l,
     active_tab, tab_count, tab_active, tab_path_at, tab_name_at,
     tab_label_at, tab_can_close_at, tab_is_pinned_at, tab_is_locked_at,
-    tab_is_frozen_at, tab_of_search
+    tab_is_frozen_at, tab_of_search, stash_up
 )
 
 import std.string
@@ -27,6 +27,7 @@ import model
 import search
 import tabs
 import appstate
+import keeping
 
 // ── The columns ──────────────────────────────────────────────────────
 //
@@ -161,6 +162,12 @@ struct Shared {
     // subfolders" means without anyone having to save it forty times.
     layouts: ptr            // a std.map of path -> record
     renames: ptr            // a list: the multi-rename's presets
+
+    bookmarks: *keeping.Shelf
+    stash: *keeping.Shelf
+    on_shelves: fn         // the chrome's hook: one of them changed
+    marks_strip: ptr       // the `each` the bookmarks are drawn by
+    stash_btn: ui.Widget
 
     // the searches saved while the app was open — the config's
     // `saved_search` entries at the front, in the same record form — and
@@ -348,6 +355,11 @@ shared_new() -> *Shared {
     s.s_older = 0
     s.layouts = map.map_new()
     s.renames = list.list_new()
+    s.bookmarks = keeping.shelf_new()
+    s.stash = keeping.shelf_new()
+    s.on_shelves = null
+    s.marks_strip = null
+    s.stash_btn = ui.NO_WIDGET
     s.searches = list.list_new()
     s.last_search = ""
     s.palette_bar = ui.NO_WIDGET
@@ -557,6 +569,13 @@ set_status(a: *App, text: string) {
     _s = ui.ui_set_s(a.shared.status, text)
 }
 
+// Is the stash what this pane is showing? It is shown as results are, in a
+// folder of its own that is no folder on the disk.
+stash_up(a: *App) -> int {
+    if a.in_results == 0 { return 0 }
+    return string.equals(a.folder.path, "stash")
+}
+
 status_text(a: *App) -> string {
     // The search speaks for itself while it is on screen.
     if a.in_results == 1 {
@@ -564,6 +583,11 @@ status_text(a: *App) -> string {
             s = a.search
             x = s as *search.Search
             return "Searching… ${a.folder.count} match${plural_l(x.matches)} · ${x.files_seen} files scanned"
+        }
+        if stash_up(a) == 1 {
+            held = "The stash · ${a.folder.count} item${plural(a.folder.count)}"
+            if string.length(a.notice) > 0 { return "${a.notice} · ${held}" }
+            return held
         }
         return "Search results · ${a.folder.count} items · ${a.res_query}"
     }

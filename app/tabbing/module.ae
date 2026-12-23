@@ -12,7 +12,7 @@ exports(
     tab_sets_define, tab_sets_save, tab_sets_use, saved_search_count,
     saved_search_at, saved_search_add, saved_search_has,
     saved_search_label, saved_search_save, tab_save, memory_restore,
-    tab_restore
+    tab_restore, show_banner
 )
 
 import std.string
@@ -24,8 +24,10 @@ import model
 import search
 import tabs
 import appstate
+import keeping
 import state (
-    App, set_message, set_status, status_text, tab_path_at
+    Shell,
+    App, set_message, set_status, status_text, tab_path_at, stash_up
 )
 import listing (
     load, refresh, rebuild, layout_record
@@ -175,7 +177,8 @@ show_banner(a: *App) {
     if a.in_results == 1 {
         ui.set_hidden(a.res_bar, 0)
         if a.res_label != ui.NO_WIDGET {
-            ui.set_text(a.res_label, "Search results · ${a.res_query}")
+            if stash_up(a) == 1 { ui.set_text(a.res_label, "The stash") }
+            else { ui.set_text(a.res_label, "Search results · ${a.res_query}") }
         }
     } else {
         ui.set_hidden(a.res_bar, 1)
@@ -508,6 +511,15 @@ saved_search_save(a: *App, name: string) {
 
 tab_save(a: *App) {
     if string.length(a.shared.state_file) == 0 { return }
+    // The tabs that come back next time are the left pane's, whichever pane
+    // asked for the save. Writing the asker's put the right pane's tabs in
+    // their place, and lost every set, which the right one has none of.
+    other = null as *App
+    sh = a.shared.shell as *Shell
+    if sh != null {
+        a = sh.left
+        other = sh.right
+    }
     tab_put_away(a)
     // A bare `ptr` has no fields, so the collection is seen as the struct
     // it points at before anything is read off it.
@@ -546,6 +558,8 @@ tab_save(a: *App) {
         s.layouts[i] = "${kp}	${rec}"
     }
     map.map_keys_free(lkeys)
+    s.bookmarks = keeping.shelf_flat(a.shared.bookmarks)
+    s.stash = keeping.shelf_flat(a.shared.stash)
     s.tags = pairs_of(a.shared.tags)
     s.trashed = pairs_of(a.shared.trashed)
     nsearches = saved_search_count(a)
@@ -555,6 +569,16 @@ tab_save(a: *App) {
     for (i = 0; i < m; i++) {
         appstate.saved_add_set(s, tabs.tabs_sets_name(ts, i),
             tabs.tabs_sets_paths(ts, i), tabs.tabs_sets_active(ts, i))
+    }
+    // And a set saved in the right pane, or one that went there when the
+    // panes were swapped.
+    if other != null {
+        os = other.tabs as *tabs.Tabs
+        for (i = 0; i < tabs.tabs_sets_count(os); i++) {
+            if tabs.tabs_sets_has(ts, tabs.tabs_sets_name(os, i)) == 1 { continue }
+            appstate.saved_add_set(s, tabs.tabs_sets_name(os, i),
+                tabs.tabs_sets_paths(os, i), tabs.tabs_sets_active(os, i))
+        }
     }
     err = appstate.state_write(a.shared.state_file, s)
     appstate.saved_free(s)
@@ -597,6 +621,8 @@ memory_restore(a: *App) {
         return
     }
     ts = a.tabs as *tabs.Tabs
+    keeping.shelf_from(a.shared.bookmarks, saved.bookmarks)
+    keeping.shelf_from(a.shared.stash, saved.stash)
     pairs_into(a.shared.tags, saved.tags)
     pairs_into(a.shared.trashed, saved.trashed)
     // The sets come back with their own names and their paths. The names

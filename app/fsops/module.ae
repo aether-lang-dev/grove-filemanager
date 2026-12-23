@@ -113,6 +113,7 @@ struct Plan {
     stop: int              // 1 to end after the change in hand
     lost: int              // on an inverse: how many cannot be taken back
     title: string          // what it did, in words, when a step count would mislead
+    unstash: int           // 1 when what it moves is to leave the stash
 }
 
 plan_new() -> *Plan {
@@ -130,6 +131,7 @@ plan_new() -> *Plan {
     p.stop = 0
     p.lost = 0
     p.title = ""
+    p.unstash = 0
     return p
 }
 

@@ -581,6 +581,21 @@ app, so Cmd+Backspace in a sheet's field, or in the filter, trashed what was
 selected in the pane, and Cmd+V pasted files. A key now belongs to the sheet
 while one is up, and to a field when it edits text.
 
+## Step 11, two more — bookmarks and the stash
+
+Both are a `keeping.Shelf`, an ordered list of paths that follows a file
+Grove moves or renames; `shelving` is what the app does with them.
+
+- The stash is shown as a search's results are, so every tool that works on
+  files works on it. A folder and something inside it are never both in it.
+  What is moved out of it leaves it, what is copied stays.
+- Bookmarks are drawn by an `each`, so a drag reorders them as it does tabs.
+- `place` and `favourite` in a config had never reached the sidebar. They do.
+- The sidebar scrolls: 60 bookmarks had made the window 2,052 px tall.
+- A save asked for by the right pane wrote that pane's tabs over the left's
+  and lost every saved set of tabs. The left pane's are what is written now,
+  with the sets of both.
+
 ## Tests
 
 ```

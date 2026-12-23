@@ -14,10 +14,10 @@ import search
 import tabs
 import state (
     App, clear_selection, set_status, status_text, plural_l, active_tab,
-    tab_of_search
+    tab_of_search, stash_up
 )
 import listing (
-    rebuild, end_results
+    rebuild, end_results, reload
 )
 
 // ── The search ───────────────────────────────────────────────────────
@@ -193,10 +193,13 @@ stop_search(a: *App) {
 // was.
 close_results(a: *App) {
     if a.in_results == 0 { return }
+    stash = stash_up(a)
     end_results(a)
     clear_selection(a)
     a.cursel = -1
     a.anchor = -1
     rebuild(a)
     set_status(a, status_text(a))
+    // Something may have been copied in while the stash was up.
+    if stash == 1 { reload(a) }
 }

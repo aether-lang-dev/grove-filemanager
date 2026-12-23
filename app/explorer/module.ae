@@ -47,6 +47,7 @@ import std.time
 import std.os (os_getenv, spawn_detached)
 import ui
 import fsops
+import keeping
 import search
 // The in-block words and the builders, called bare. A dotted `ui.height(40)`
 // inside a block does NOT get the ambient receiver injected — it compiles,
@@ -629,23 +630,46 @@ run_explorer(c: *Config) {
                     width(220)
                     min_width(150)
                     bg_color(0.92, 0.93, 0.95, 1.0)
-                    text("Places") { font_bold() }
-                    btn("Home") callback {
-                        session.navigate(session.shell_active(shell), expand("~"))
+                    // It scrolls: a sidebar as tall as its bookmarks would
+                    // make the window that tall too.
+                    scrollview() {
+                        weight(1)
+                        vstack(3) {
+                            text("Places") { font_bold() }
+                            btn("Home") callback {
+                                session.navigate(session.shell_active(shell), expand("~"))
+                            }
+                            btn("Desktop") callback {
+                                session.navigate(session.shell_active(shell), expand("~/Desktop"))
+                            }
+                            btn("Documents") callback {
+                                session.navigate(session.shell_active(shell), expand("~/Documents"))
+                            }
+                            btn("Downloads") callback {
+                                session.navigate(session.shell_active(shell), expand("~/Downloads"))
+                            }
+                            declared_places(c.places, c.nplaces, shell)
+                            divider()
+                            text("Bookmarks") { font_bold() }
+                            declared_places(c.favs, c.nfavs, shell)
+                            marks = each("v", 1) callback |item: ptr, i: int, parent: Widget| {
+                                render_bookmark(shell, item, i, parent)
+                            }
+                            app.shared.marks_strip = marks
+                            reorderable(each_parent(marks)) callback |from: int, to: int| {
+                                session.bookmark_move(session.shell_active(shell), from, to)
+                            }
+                            divider()
+                            stb = btn("Stash: empty") callback {
+                                session.stash_show(session.shell_active(shell))
+                            }
+                            app.shared.stash_btn = stb
+                            divider()
+                            text("This computer") { font_bold() }
+                            drives_section(shell)
+                            spacer()
+                        }
                     }
-                    btn("Desktop") callback {
-                        session.navigate(session.shell_active(shell), expand("~/Desktop"))
-                    }
-                    btn("Documents") callback {
-                        session.navigate(session.shell_active(shell), expand("~/Documents"))
-                    }
-                    btn("Downloads") callback {
-                        session.navigate(session.shell_active(shell), expand("~/Downloads"))
-                    }
-                    divider()
-                    text("This computer") { font_bold() }
-                    drives_section(shell)
-                    spacer()
                 }
                 content = splitview("h") {
                     weight(1)
@@ -718,6 +742,7 @@ run_explorer(c: *Config) {
         app.after_rebuild = |x: ptr| { views.fill_gallery(x as *session.App) }
         app2.after_rebuild = |x: ptr| { views.fill_gallery(x as *session.App) }
         app.shared.on_clash = |x: ptr| { clash_sheet(x as *session.App) }
+        app.shared.on_shelves = |x: ptr| { refresh_shelves(shell) }
         app.on_pane_click = |x: ptr| { session.shell_set_active(shell, 0) }
         app2.on_pane_click = |x: ptr| { session.shell_set_active(shell, 1) }
 
@@ -731,6 +756,7 @@ run_explorer(c: *Config) {
         // however it was started: the first save writes the whole file,
         // and would otherwise write it without them.
         session.memory_restore(app)
+        refresh_shelves(shell)
         env_start = os_getenv("EXPLORER_START")
         restored = 0
         if string.length(env_start) == 0 { restored = session.tab_restore(app) }
@@ -978,6 +1004,7 @@ begin_tag_name(app: *session.App) {
 
 begin_search_name(app: *session.App) {
     if app.shared.name_bar == ui.NO_WIDGET { return }
+    if session.stash_up(app) == 1 { session.set_message(app, "The stash is kept without saving"); return }
     app.shared.name_action = 3
     app.shared.name_row = -1
     if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Save this search as") }
@@ -1001,6 +1028,8 @@ commit_name(app: *session.App, typed: string) {
         add_search_item(app, typed, session.saved_search_count(app) - 1)
     } else if app.shared.name_action == 4 {
         session.tag_selection(app, typed)
+    } else if app.shared.name_action == 5 {
+        session.bookmark_rename(app, app.shared.name_row, typed)
     }
     ui.set_hidden(app.shared.name_bar, 1)
     app.shared.name_action = 0
@@ -1168,6 +1197,67 @@ palette_run_first(c: *Config, app: *session.App) {
     h = cmd_handle(c, matches[0])
     if h != null { ui.command_fire(h) }
     close_palette(s)
+}
+
+// ── The sidebar's places, bookmarks and stash ────────────────────────
+
+// The config's own: places after the ones the app always shows, and
+// favourites before the bookmarks made in the app. They are the config's to
+// change, so there is nothing here to remove them with.
+declared_places(entries: string[], n: int, shell: *session.Shell) {
+    for (i = 0; i < n; i++) {
+        entry = entries[i]
+        at = string.index_of(entry, "\t")
+        label = string.substring(entry, 0, at)
+        path = expand(string.substring(entry, at + 1, string.length(entry)))
+        btn(label) callback { session.navigate(session.shell_active(shell), path) }
+    }
+}
+
+// A name that fits the sidebar; the whole path is in the tooltip.
+short_name(label: string) -> string {
+    if string.length(label) <= 22 { return label }
+    to = 20
+    // Never through the middle of a character.
+    while to > 0 && (string.char_at(label, to) & 192) == 128 { to = to - 1 }
+    return "${string.substring(label, 0, to)}…"
+}
+
+render_bookmark(shell: *session.Shell, item: ptr, i: int, parent: Widget) {
+    m = item as *keeping.Mark
+    hstack(parent as int, 0) {
+        b = btn(short_name(m.label)) callback { session.bookmark_go(session.shell_active(shell), i) }
+        ui.weight(b as int, 1)
+        tooltip(b as int, m.path)
+        _n = btn("✎") callback { begin_bookmark_name(session.shell_active(shell), i) }
+        _x = btn("×") callback { session.bookmark_remove(session.shell_active(shell), i) }
+    }
+}
+
+// Either has changed: the sidebar, and any pane that is showing the stash.
+refresh_shelves(shell: *session.Shell) {
+    s = shell.shared
+    session.stash_fill(shell.left)
+    session.stash_fill(shell.right)
+    if s.marks_strip != null { each_update(s.marks_strip, keeping.shelf_items(s.bookmarks)) }
+    if s.stash_btn != ui.NO_WIDGET {
+        n = keeping.shelf_count(s.stash)
+        label = "Stash: ${n}"
+        if n == 0 { label = "Stash: empty" }
+        ui.set_button_label(s.stash_btn, label)
+    }
+}
+
+begin_bookmark_name(app: *session.App, i: int) {
+    if app.shared.name_bar == ui.NO_WIDGET { return }
+    label = keeping.shelf_label(app.shared.bookmarks, i)
+    app.shared.name_action = 5
+    app.shared.name_row = i
+    if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Rename bookmark") }
+    _s = ui.ui_set_s(app.shared.name_state, label)
+    ui.set_text(app.shared.name_field, label)
+    ui.set_hidden(app.shared.name_bar, 0)
+    ui.focus(app.shared.name_field)
 }
 
 // ── The sidebar's volumes ────────────────────────────────────────────
@@ -1553,6 +1643,8 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(gonav, c, "nav.up")
     ui.menu_separator(gonav)
     add_item(gonav, c, "nav.reload")
+    ui.menu_separator(gonav)
+    add_item(gonav, c, "nav.bookmark")
     ui.menu_bar_add(bar, gonav)
 
     viewm = ui.menu("View")
@@ -1640,6 +1732,13 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(editm, c, "edit.invert")
     add_item(editm, c, "edit.clear_selection")
     add_item(editm, c, "edit.tag")
+    ui.menu_separator(editm)
+    add_item(editm, c, "stash.add")
+    add_item(editm, c, "stash.show")
+    add_item(editm, c, "stash.take")
+    add_item(editm, c, "stash.copy")
+    add_item(editm, c, "stash.move")
+    add_item(editm, c, "stash.clear")
     ui.menu_bar_add(bar, editm)
 
     // Actions, the config's surface: the user's own actions and any
@@ -1872,6 +1971,20 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Next Difference", "Alt+Down", || { sheets.compare_step(shell, 1) }))
     register(c, "compare.previous", "Previous Difference", "Alt+Up", "Compare",
         ui.command("Previous Difference", "Alt+Up", || { sheets.compare_step(shell, -1) }))
+    register(c, "nav.bookmark", "Bookmark This Folder", "Cmd+B", "Go",
+        ui.command("Bookmark This Folder", "Cmd+B", || { session.bookmark_add(session.shell_active(shell)) }))
+    register(c, "stash.add", "Add to the Stash", "Cmd+E", "Selection",
+        ui.command("Add to the Stash", "Cmd+E", || { session.stash_add(session.shell_active(shell)) }))
+    register(c, "stash.show", "Show or Hide the Stash", "Cmd+Shift+E", "Selection",
+        ui.command("Show or Hide the Stash", "Cmd+Shift+E", || { session.stash_show(session.shell_active(shell)) }))
+    register(c, "stash.take", "Take out of the Stash", "", "Selection",
+        ui.command("Take out of the Stash", "", || { session.stash_take(session.shell_active(shell)) }))
+    register(c, "stash.copy", "Copy the Stash Here", "", "Selection",
+        ui.command("Copy the Stash Here", "", || { session.stash_bring(session.shell_active(shell), fsops.OP_COPY) }))
+    register(c, "stash.move", "Move the Stash Here", "", "Selection",
+        ui.command("Move the Stash Here", "", || { session.stash_bring(session.shell_active(shell), fsops.OP_MOVE) }))
+    register(c, "stash.clear", "Empty the Stash", "", "Selection",
+        ui.command("Empty the Stash", "", || { session.stash_clear(session.shell_active(shell)) }))
     register(c, "edit.undo", "Undo", "Cmd+Z", "Edit",
         ui.command("Undo", "Cmd+Z", || { session.undo_last(session.shell_active(shell)) }))
     register(c, "file.job_pause", "Pause or resume the job", "", "File",

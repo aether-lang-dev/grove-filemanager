@@ -72,6 +72,10 @@ struct Saved {
     // the multi-rename's presets, each a recipe as one line
     renames: string[]
 
+    // the bookmarks and the stash: label, path, label, path
+    bookmarks: string[]
+    stash: string[]
+
     // the named sets: one name and one active index per set, and every
     // set's paths end to end in `set_paths`
     set_names: string[]
@@ -96,6 +100,8 @@ saved_new() -> *Saved {
     s.trashed = make([]string, 0)
     s.searches = make([]string, 0)
     s.renames = make([]string, 0)
+    s.bookmarks = make([]string, 0)
+    s.stash = make([]string, 0)
     s.set_names = make([]string, 0)
     s.set_active = make([]int, 0)
     s.set_counts = make([]int, 0)
@@ -229,6 +235,8 @@ state_read(path: string) -> *Saved {
     s.tags = read_strings(doc, "tags")
     s.trashed = read_strings(doc, "trashed")
     s.renames = read_strings(doc, "renames")
+    s.bookmarks = read_strings(doc, "bookmarks")
+    s.stash = read_strings(doc, "stash")
     sv, _v = json.object_get(doc, "searches")
     if sv != null {
         n = json.json_array_size(sv)
@@ -352,6 +360,12 @@ state_write(path: string, s: *Saved) -> string {
         _rn = json.push(renames, json.str(s.renames[i]))
     }
     _rns = json.set(root, "renames", renames)
+    marks = json.arr()
+    for (i = 0; i < s.bookmarks.len; i++) { _bm = json.push(marks, json.str(s.bookmarks[i])) }
+    _bms = json.set(root, "bookmarks", marks)
+    stash = json.arr()
+    for (i = 0; i < s.stash.len; i++) { _sh = json.push(stash, json.str(s.stash[i])) }
+    _shs = json.set(root, "stash", stash)
     sets = json.arr()
     for (i = 0; i < s.set_names.len; i++) {
         st = json.obj()

@@ -9,7 +9,7 @@ exports(
     rename_at, new_folder, new_file, duplicate_selected, trash_selected,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, job_stop, undo_last,
-    queue_plan, save_text
+    queue_plan, save_text, shelves_changed
 )
 
 import std.string
@@ -20,6 +20,7 @@ import std.map
 import ui
 import model
 import fsops
+import keeping
 import state (
     Shared, App, Shell, clear_selection, selected_paths, set_message,
     plural, set_status, status_text
@@ -153,6 +154,21 @@ tags_for(a: *App, path: string) -> string {
 
 // A file has moved: the tags kept by path go with it, and so do those of
 // everything inside it when it is a folder. Returns 1 if there were any.
+//
+// The bookmarks and the stash follow as well.
+moved_to(s: *Shared, src: string, dst: string) -> int {
+    n = retag(s, src, dst)
+    n = n + keeping.shelf_follow(s.bookmarks, src, dst)
+    n = n + keeping.shelf_follow(s.stash, src, dst)
+    if n > 0 { return 1 }
+    return 0
+}
+
+// The chrome draws the bookmarks and the stash again.
+shelves_changed(a: *App) {
+    if a.shared.on_shelves != null { call(a.shared.on_shelves, a) }
+}
+
 retag(s: *Shared, src: string, dst: string) -> int {
     n = map.map_size(s.tags)
     if n == 0 { return 0 }
@@ -185,7 +201,7 @@ rename_at(a: *App, r: int, newname: string) {
     if string.equals(e.name, newname) == 1 { return }
     dst, err = fsops.do_rename(e.path, newname)
     if string.length(err) != 0 { set_message(a, err); return }
-    if retag(a.shared, e.path, dst) == 1 { tab_save(a) }
+    if moved_to(a.shared, e.path, dst) == 1 { tab_save(a); shelves_changed(a) }
     note_undo(a, fsops.OP_RENAME, dst, e.path)
     set_message(a, "Renamed to ${newname}")
     reload(a)
@@ -394,9 +410,13 @@ job_done(s: *Shared, j: *Job) {
         if c.op == fsops.OP_TRASH {
             map.map_put(s.trashed, c.dst, c.src)
             if j.undoing == 0 { list.list_add(s.last_trashed, c.dst) }
+            _d2 = keeping.shelf_drop(s.stash, c.src)
             save = 1
+        } else if c.op == fsops.OP_DELETE {
+            if keeping.shelf_drop(s.stash, c.src) > 0 { save = 1 }
         } else if c.op == fsops.OP_MOVE || c.op == fsops.OP_RENAME {
-            if retag(s, c.src, c.dst) == 1 { save = 1 }
+            if p.unstash == 1 { _d = keeping.shelf_drop(s.stash, c.src); save = 1 }
+            if moved_to(s, c.src, c.dst) == 1 { save = 1 }
             // Out of the trash again: its way back is spent.
             if map.map_has(s.trashed, c.src) == 1 {
                 map.map_remove(s.trashed, c.src)
@@ -404,7 +424,7 @@ job_done(s: *Shared, j: *Job) {
             }
         }
     }
-    if save == 1 { tab_save(a) }
+    if save == 1 { tab_save(a); shelves_changed(a) }
 
     if j.undoing == 0 {
         q = fsops.inverse(p)

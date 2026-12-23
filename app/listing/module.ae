@@ -33,7 +33,7 @@ import tabs
 import state (
     NCOLS, App, entry_at, is_selected, set_selected, clear_selection,
     set_message, set_status, status_text, count_visible, active_tab,
-    tab_label_at
+    tab_label_at, stash_up
 )
 
 // ── Loading ──────────────────────────────────────────────────────────
@@ -762,6 +762,11 @@ open_cursor(a: *App) {
 // other — and there is no new history entry either, because the folder did
 // not change and there is nowhere new to come back from.
 reload(a: *App) {
+    // The stash is its own to fill, and stays up while it is worked on.
+    if stash_up(a) == 1 {
+        if a.shared.on_shelves != null { call(a.shared.on_shelves, a) }
+        return
+    }
     load(a, a.path)
     if a.after_navigate != null { call(a.after_navigate, a) }
 }

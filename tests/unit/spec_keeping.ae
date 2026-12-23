@@ -1,0 +1,87 @@
+// spec_keeping — the bookmarks' list and the stash's.
+
+import std.spec
+import std.string
+import keeping
+
+paths_of(s: *keeping.Shelf) -> string {
+    out = ""
+    for (i = 0; i < keeping.shelf_count(s); i++) { out = "${out}${keeping.shelf_path(s, i)} " }
+    return string.trim(out)
+}
+
+some(a: string, b: string, c: string) -> *keeping.Shelf {
+    s = keeping.shelf_new()
+    _a = keeping.shelf_add(s, "", a)
+    _b = keeping.shelf_add(s, "", b)
+    _c = keeping.shelf_add(s, "", c)
+    return s
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "a list of paths") {
+        spec.it("has each once, named by the folder unless told") callback {
+            s = some("/a/work", "/b", "/")
+            spec.assert_eq(keeping.shelf_add(s, "again", "/b"), 0, "not twice")
+            spec.assert_eq(keeping.shelf_count(s), 3, "three")
+            spec.assert_str_eq(keeping.shelf_label(s, 0), "work", "its own name")
+            spec.assert_str_eq(keeping.shelf_label(s, 2), "/", "the root has one too")
+            keeping.shelf_rename(s, 0, "  My work ")
+            spec.assert_str_eq(keeping.shelf_label(s, 0), "My work", "renamed")
+            keeping.shelf_rename(s, 0, "  ")
+            spec.assert_str_eq(keeping.shelf_label(s, 0), "My work", "never to nothing")
+        }
+        spec.it("can be put in another order") callback {
+            s = some("/a", "/b", "/c")
+            keeping.shelf_move(s, 0, 2)
+            spec.assert_str_eq(paths_of(s), "/b /c /a", "first to last")
+            keeping.shelf_move(s, 2, 0)
+            spec.assert_str_eq(paths_of(s), "/a /b /c", "and back")
+            keeping.shelf_move(s, 1, 2)
+            spec.assert_str_eq(paths_of(s), "/a /c /b", "one along")
+            keeping.shelf_move(s, 0, 9)
+            spec.assert_str_eq(paths_of(s), "/a /c /b", "nowhere is not a place")
+        }
+        spec.it("goes into the state file and out again, tabs and all") callback {
+            s = keeping.shelf_new()
+            _a = keeping.shelf_add(s, "odd\tname", "/x/one\ttwo\nthree")
+            t = keeping.shelf_new()
+            keeping.shelf_from(t, keeping.shelf_flat(s))
+            spec.assert_str_eq(keeping.shelf_label(t, 0), "odd\tname", "the name")
+            spec.assert_str_eq(keeping.shelf_path(t, 0), "/x/one\ttwo\nthree", "the path")
+        }
+    }
+    spec.describe(fw, "when files move") {
+        spec.it("follows them, and what was inside them, and nothing like them") callback {
+            s = some("/p/old", "/p/old/in/it", "/p/older")
+            spec.assert_eq(keeping.shelf_follow(s, "/p/old", "/q/new"), 2, "two")
+            spec.assert_str_eq(paths_of(s), "/q/new /q/new/in/it /p/older", "older is another folder")
+            spec.assert_str_eq(keeping.shelf_label(s, 0), "new", "the name it had was the folder's")
+        }
+        spec.it("but keeps a name somebody chose") callback {
+            s = keeping.shelf_new()
+            _a = keeping.shelf_add(s, "Work", "/p/old")
+            _f = keeping.shelf_follow(s, "/p/old", "/p/new")
+            spec.assert_str_eq(keeping.shelf_label(s, 0), "Work", "still")
+        }
+        spec.it("drops what has gone") callback {
+            s = some("/p/old", "/p/old/in/it", "/p/older")
+            spec.assert_eq(keeping.shelf_drop(s, "/p/old"), 2, "two")
+            spec.assert_str_eq(paths_of(s), "/p/older", "one left")
+        }
+    }
+    spec.describe(fw, "the stash") {
+        spec.it("never has a folder and something inside it") callback {
+            s = keeping.shelf_new()
+            _a = keeping.shelf_stash(s, "/d/one")
+            _b = keeping.shelf_stash(s, "/d/two")
+            _c = keeping.shelf_stash(s, "/e")
+            spec.assert_eq(keeping.shelf_stash(s, "/e/file"), 0, "it is in /e already")
+            spec.assert_eq(keeping.shelf_stash(s, "/d"), 1, "the folder goes in")
+            spec.assert_str_eq(paths_of(s), "/e /d", "in place of the two inside it")
+            spec.assert_eq(keeping.shelf_stash(s, "/dd"), 1, "/dd is not inside /d")
+        }
+    }
+    return spec.run_summary(fw)
+}

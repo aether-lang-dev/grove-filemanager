@@ -50,7 +50,10 @@ What is left, in the plan's order:
   pasted one, saved as `shasum` saves them, and verified from such a file).
   Then **Compare two files**, side by side by lines or as hex, with keys for
   the next and previous difference.
-  Left: browsing an archive as a folder, the stash, bookmarks.
+  Then **bookmarks** for folders, in the sidebar, and **the stash**: files put
+  aside from many folders, shown as one list and copied or moved together.
+  Left: browsing an archive as a folder; saving and restoring a selection;
+  bookmarks in groups; dropping files onto the stash or a bookmark.
 - **Step 12 — the job queue and operations panel**. Its first slice landed
   on 2026-12-23, ahead of step 11 because the power tools want it: every
   batch runs off the UI thread, one at a time, with a panel to pause and
@@ -64,7 +67,7 @@ What is left, in the plan's order:
 - **Step 13 — look and polish**: dark/light, the theme editor, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **184 unit specs and 119 driver specs** (118 green, one
+Suite at wrap-up: **191 unit specs and 128 driver specs** (127 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
@@ -222,7 +225,8 @@ extension and whole name; colour rules; grouping independent of sorting.
 
 Queued, pausable transfers landed on 2026-12-23. So did
 the synchronise-directories grid and the multi-rename with a live preview.
-Not landed: the stash. The display strip is partial: the preview pane and the status bar
+The stash landed too.
+The display strip is partial: the preview pane and the status bar
 carry what a strip would, but there is no separate strip widget.
 
 ## 3. Licence compliance

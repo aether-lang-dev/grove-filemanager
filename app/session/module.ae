@@ -1,6 +1,6 @@
 // session — the explorer, as the views and the chrome see it.
 //
-// This is the one name they use. The work is in five modules, each built
+// This is the one name they use. The work is in six modules, each built
 // only on the ones before it:
 //
 //   state     the structs, and reading them
@@ -8,9 +8,10 @@
 //   tabbing   the tabs, and what is remembered between runs
 //   jobs      changes to the disk, the queue that runs them, and undo
 //   finding   a search under way, and its results
+//   shelving  the bookmarks and the stash
 //
 // and what is exported here from them is only passed on. What is written
-// here is the pair of panes, which needs all five.
+// here is the pair of panes, which needs them all.
 
 exports(
     App, Shared, shared_new, shared_free, app_new, app_free, Shell,
@@ -42,7 +43,10 @@ exports(
     tab_is_locked_at, tab_save, tab_restore, memory_restore, tab_of_search,
     tab_sets_save, tab_sets_use, tab_sets_count, tab_sets_name,
     tab_sets_define, saved_search_count, saved_search_at, saved_search_add,
-    saved_search_has, saved_search_label, saved_search_save
+    saved_search_has, saved_search_label, saved_search_save, stash_up,
+    bookmark_add, bookmark_go, bookmark_remove, bookmark_rename,
+    bookmark_move, stash_add, stash_take, stash_clear, stash_show, stash_fill,
+    stash_bring
 )
 
 import std.list
@@ -56,7 +60,8 @@ import state (
     selected_count, selection_size, cursor_row, selected_paths,
     set_message, set_status, status_text, active_tab, tab_count,
     tab_active, tab_path_at, tab_name_at, tab_label_at, tab_can_close_at,
-    tab_is_pinned_at, tab_is_locked_at, tab_is_frozen_at, tab_of_search
+    tab_is_pinned_at, tab_is_locked_at, tab_is_frozen_at, tab_of_search,
+    stash_up
 )
 import listing (
     load, refresh, navigate, go_up, can_back, can_forward, go_back,
@@ -86,6 +91,11 @@ import jobs (
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, job_stop, undo_last,
     queue_plan, save_text
+)
+import shelving (
+    bookmark_add, bookmark_go, bookmark_remove, bookmark_rename,
+    bookmark_move, stash_add, stash_take, stash_clear, stash_show, stash_fill,
+    stash_bring
 )
 import finding (
     start_search, stop_search, close_results

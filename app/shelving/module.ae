@@ -1,0 +1,218 @@
+// shelving — the bookmarks and the stash, as the app has them.
+//
+// The stash is a basket: files put aside from any number of folders, to be
+// acted on together. On the screen it is a list of results like a search's,
+// so everything that works on files works on it. Nothing on the disk changes
+// by putting something in the stash or taking it out.
+
+exports(
+    bookmark_add, bookmark_go, bookmark_remove, bookmark_rename, bookmark_move,
+    stash_add, stash_take, stash_clear, stash_show, stash_fill, stash_bring
+)
+
+import std.fs
+import std.list
+import std.string
+import ui
+import model
+import tabs
+import keeping
+import fsops
+import state (
+    App, clear_selection, set_message, set_status, status_text, plural,
+    active_tab, selected_paths, stash_up
+)
+import listing (rebuild, end_results, navigate, reload)
+import tabbing (tab_save, show_banner)
+import jobs (begin_batch, run_batch, shelves_changed)
+
+// ── Bookmarks ────────────────────────────────────────────────────────
+
+bookmark_add(a: *App) {
+    if keeping.shelf_add(a.shared.bookmarks, "", a.path) == 0 {
+        set_message(a, "This folder is bookmarked already")
+        return
+    }
+    kept(a)
+    set_message(a, "Bookmarked ${fs.path_basename(a.path)}")
+}
+
+bookmark_go(a: *App, i: int) {
+    path = keeping.shelf_path(a.shared.bookmarks, i)
+    if string.length(path) == 0 { return }
+    // Said, and left alone: a drive that is not plugged in comes back.
+    if fs.exists(path) == 0 {
+        set_message(a, "${path} is not there now")
+        return
+    }
+    navigate(a, path)
+}
+
+bookmark_remove(a: *App, i: int) {
+    label = keeping.shelf_label(a.shared.bookmarks, i)
+    keeping.shelf_remove(a.shared.bookmarks, i)
+    kept(a)
+    set_message(a, "${label} is not a bookmark now")
+}
+
+bookmark_rename(a: *App, i: int, label: string) {
+    keeping.shelf_rename(a.shared.bookmarks, i, label)
+    kept(a)
+}
+
+bookmark_move(a: *App, from: int, to: int) {
+    keeping.shelf_move(a.shared.bookmarks, from, to)
+    kept(a)
+}
+
+kept(a: *App) {
+    tab_save(a)
+    shelves_changed(a)
+}
+
+// ── The stash ────────────────────────────────────────────────────────
+
+stash_add(a: *App) {
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 { set_message(a, "Select what to stash first"); return }
+    if stash_up(a) == 1 { set_message(a, "These are in the stash already"); return }
+    fresh = 0
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(paths, i)
+        fresh = fresh + keeping.shelf_stash(a.shared.stash, p)
+    }
+    kept(a)
+    held = keeping.shelf_count(a.shared.stash)
+    if fresh == 0 { set_message(a, "In the stash already"); return }
+    set_message(a, "Stashed ${fresh}: ${held} item${plural(held)} in all")
+}
+
+// Take what is selected out of the stash. The files stay where they are.
+stash_take(a: *App) {
+    if stash_up(a) == 0 { set_message(a, "Show the stash, and select what to take out"); return }
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 { set_message(a, "Select what to take out of the stash first"); return }
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(paths, i)
+        // The entry's string goes when the view is filled again.
+        _d = keeping.shelf_drop(a.shared.stash, string.concat(p, ""))
+    }
+    kept(a)
+    set_message(a, "Took ${n} out of the stash")
+}
+
+stash_clear(a: *App) {
+    n = keeping.shelf_count(a.shared.stash)
+    if n == 0 { set_message(a, "The stash is empty"); return }
+    keeping.shelf_clear(a.shared.stash)
+    kept(a)
+    set_message(a, "Emptied the stash: the files are where they were")
+}
+
+// Show it, or put the folder back when it is showing.
+stash_show(a: *App) {
+    // Listed again: something may have been copied in behind it.
+    if stash_up(a) == 1 { close(a); reload(a); return }
+    gone = prune(a)
+    if keeping.shelf_count(a.shared.stash) == 0 {
+        set_message(a, "The stash is empty")
+        if gone > 0 { kept(a) }
+        return
+    }
+    end_results(a)
+    a.browse_folder = a.folder
+    // A search still delivering to this pane is an older one now.
+    a.search_id = a.search_id + 1
+    a.in_results = 1
+    a.res_query = "the stash"
+    a.folder = model.folder_new("stash")
+    t = active_tab(a)
+    if t != null { t.search_folder = a.folder; t.in_results = 1 }
+    a.notice = ""
+    kept(a)
+    if gone > 0 { set_message(a, "${gone} that had gone left the stash") }
+}
+
+// What is in the stash, onto the screen of a pane that is showing it.
+stash_fill(a: *App) {
+    if stash_up(a) == 0 { return }
+    _g = prune(a)
+    s = a.shared.stash
+    n = keeping.shelf_count(s)
+    if n == 0 { close(a); return }
+    f = a.folder
+    f.entries = make([]model.Entry, n)
+    for (i = 0; i < n; i++) {
+        path = keeping.shelf_path(s, i)
+        k, size, mtime, _e = fs.file_stat(path)
+        e = model.entry_blank()
+        e.name = string.concat(fs.path_basename(path), "")
+        e.path = string.concat(path, "")
+        e.kind = k
+        if k != model.KIND_DIR { e.size = size }
+        e.mtime = mtime
+        e.sized = 1
+        e.idx = i
+        e.nkey = model.nat_key(e.name)
+        f.entries[i] = e
+    }
+    f.count = n
+    f.listed = 1
+    f.statted = 1
+    a.opts.quick = 0
+    clear_selection(a)
+    a.cursel = -1
+    a.anchor = -1
+    rebuild(a)
+    show_banner(a)
+    set_status(a, status_text(a))
+}
+
+close(a: *App) {
+    end_results(a)
+    clear_selection(a)
+    a.cursel = -1
+    a.anchor = -1
+    rebuild(a)
+}
+
+// Out with what is no longer there. How many.
+prune(a: *App) -> int {
+    s = a.shared.stash
+    n = 0
+    for (i = keeping.shelf_count(s) - 1; i >= 0; i--) {
+        // By stat and not `exists`, which says a broken link is not there.
+        _k, _s, _m, err = fs.file_stat(keeping.shelf_path(s, i))
+        if string.length(err) == 0 { continue }
+        keeping.shelf_remove(s, i)
+        n = n + 1
+    }
+    return n
+}
+
+// Copy or move all of it into the folder this pane is on. What was moved
+// leaves the stash; what was copied stays, to be copied somewhere else.
+stash_bring(a: *App, op: int) {
+    gone = prune(a)
+    s = a.shared.stash
+    if gone > 0 { kept(a) }
+    if keeping.shelf_count(s) == 0 { set_message(a, "The stash is empty"); return }
+    paths = list.list_new()
+    for (i = 0; i < keeping.shelf_count(s); i++) {
+        p = keeping.shelf_path(s, i)
+        if string.equals(fs.path_dirname(p), a.path) == 1 { continue }
+        if string.equals(p, a.path) == 1 || string.starts_with(a.path, "${p}/") == 1 {
+            set_message(a, "${fs.path_basename(p)} cannot go inside itself")
+            return
+        }
+        list.list_add(paths, string.concat(p, ""))
+    }
+    if list.list_size(paths) == 0 { set_message(a, "All of it is in this folder already"); return }
+    a.shared.pending_cut = 0
+    clashes = begin_batch(a, op, a.path, paths)
+    plan = a.shared.pending as *fsops.Plan
+    if op == fsops.OP_MOVE { plan.unstash = 1 }
+    run_batch(a, clashes)
+}
