@@ -1845,6 +1845,14 @@ declare_commands(c: *Config, shell: *session.Shell) {
         }))
     register(c, "tools.rename", "Rename many…", "Cmd+Shift+R", "Tools",
         ui.command("Rename many…", "Cmd+Shift+R", || { sheets.rename_sheet(session.shell_active(shell)) }))
+    register(c, "tools.sync", "Synchronise folders…", "", "Tools",
+        ui.command("Synchronise folders…", "", || { sheets.sync_sheet(shell) }))
+    register(c, "tools.zip", "Compress to zip", "", "Tools",
+        ui.command("Compress to zip", "", || { sheets.pack_selected(session.shell_active(shell), ".zip") }))
+    register(c, "tools.targz", "Compress to tar.gz", "", "Tools",
+        ui.command("Compress to tar.gz", "", || { sheets.pack_selected(session.shell_active(shell), ".tar.gz") }))
+    register(c, "tools.unpack", "Extract here", "", "Tools",
+        ui.command("Extract here", "", || { sheets.unpack_selected(session.shell_active(shell)) }))
     register(c, "edit.undo", "Undo", "Cmd+Z", "Edit",
         ui.command("Undo", "Cmd+Z", || { session.undo_last(session.shell_active(shell)) }))
     register(c, "file.job_pause", "Pause or resume the job", "", "File",

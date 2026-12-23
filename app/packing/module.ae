@@ -1,0 +1,306 @@
+// packing — archives: making them, and opening them out.
+//
+// Zip, tar and gzipped tar. Everything is made under another name and moved
+// into place when it is whole, so an archive or a folder that is there is
+// one that finished. Opening out never writes over anything, and the entries'
+// paths are held inside the folder by std.zip and std.tar, which refuse one
+// that climbs out, is absolute, or goes through a link.
+//
+// Zip and gzip work in memory, so there is a limit on their size. std.zip
+// keeps no links, dates or permissions: a folder with links in it is refused
+// rather than packed without them, and gzipped tar keeps all three.
+
+exports(pack, unpack, can_unpack, pack_name, stem_of, LIMIT)
+
+import std.fs
+import std.string
+import std.zip
+import std.tar
+import std.zlib
+import model
+
+// The most that is read into memory at once: a gibibyte.
+const LIMIT = 1073741824
+
+const FMT_NONE = 0
+const FMT_ZIP = 1
+const FMT_TAR = 2
+const FMT_TGZ = 3
+
+format_of(name: string) -> int {
+    low = string.to_lower(name)
+    if string.ends_with(low, ".zip") == 1 { return FMT_ZIP }
+    if string.ends_with(low, ".tar.gz") == 1 { return FMT_TGZ }
+    if string.ends_with(low, ".tgz") == 1 { return FMT_TGZ }
+    if string.ends_with(low, ".tar") == 1 { return FMT_TAR }
+    return FMT_NONE
+}
+
+can_unpack(path: string) -> int {
+    if format_of(path) == FMT_NONE { return 0 }
+    return 1
+}
+
+// The name without the archive's ending: "photos.tar.gz" is "photos".
+stem_of(name: string) -> string {
+    cut = 0
+    f = format_of(name)
+    if f == FMT_ZIP || f == FMT_TAR { cut = 4 }
+    if f == FMT_TGZ {
+        cut = 7
+        if string.ends_with(string.to_lower(name), ".tgz") == 1 { cut = 4 }
+    }
+    if string.length(name) <= cut { return name }
+    return string.substring(name, 0, string.length(name) - cut)
+}
+
+// What to call an archive of these.
+pack_name(paths: string[], ending: string) -> string {
+    if paths.len == 1 { return "${fs.path_basename(paths[0])}${ending}" }
+    return "Archive${ending}"
+}
+
+// ── Packing ──────────────────────────────────────────────────────────
+
+// Put `paths` into a new archive at `dst`, whose ending says which kind.
+// Returns "" or why not, and leaves nothing behind when it is not.
+pack(paths: string[], dst: string) -> string {
+    f = format_of(dst)
+    if f == FMT_NONE { return "not a kind of archive Grove can make" }
+    for (i = 0; i < paths.len; i++) {
+        for (j = i + 1; j < paths.len; j++) {
+            if string.equals(fs.path_basename(paths[i]), fs.path_basename(paths[j])) == 1 {
+                return "two of these are called ${fs.path_basename(paths[i])}"
+            }
+        }
+    }
+    part = "${dst}.part"
+    if fs.exists(part) == 1 { return "${fs.path_basename(part)} is in the way" }
+    err = ""
+    if f == FMT_ZIP { err = pack_zip(paths, part) }
+    else if f == FMT_TAR { err = pack_tar(paths, part) }
+    else { err = pack_tgz(paths, part) }
+    if string.length(err) == 0 { err = fs.rename(part, dst) }
+    if string.length(err) != 0 {
+        kept = string.concat(err, "")
+        if fs.exists(part) == 1 { _n, _k, _e = fs.unlink(part) }
+        return kept
+    }
+    return ""
+}
+
+pack_zip(paths: string[], part: string) -> string {
+    w = zip.writer_new()
+    if w == null { return "no memory for the archive" }
+    var total: long = 0
+    err = ""
+    for (i = 0; i < paths.len; i++) {
+        t, e = zip_add(w, paths[i], fs.path_basename(paths[i]), total)
+        total = t
+        if string.length(e) != 0 { err = e; break }
+    }
+    if string.length(err) == 0 {
+        data, n, fe = zip.writer_finish(w)
+        if string.length(fe) != 0 { err = fe }
+        else { err = fs.write_binary(part, string.bytes(data)[0..n]) }
+    }
+    zip.writer_free(w)
+    return err
+}
+
+// One file or folder into the zip, and everything in it. Returns how many
+// bytes have been read by now.
+zip_add(w: ptr, path: string, name: string, sofar: long) -> (long, string) {
+    k, size, _mt, serr = fs.file_stat(path)
+    if string.length(serr) != 0 { return sofar, string.concat(serr, "") }
+    if k == model.KIND_DIR {
+        lst, lerr = fs.list_dir(path)
+        if string.length(lerr) != 0 { return sofar, string.concat(lerr, "") }
+        n = fs.dir_list_count(lst)
+        err = zip.writer_add_dir(w, name)
+        total = sofar
+        for (i = 0; i < n; i++) {
+            if string.length(err) != 0 { break }
+            one = string.concat(fs.dir_list_get(lst, i), "")
+            t, e = zip_add(w, model.join(path, one), "${name}/${one}", total)
+            total = t
+            err = e
+        }
+        fs.dir_list_free(lst)
+        return total, err
+    }
+    if k == model.KIND_SYMLINK {
+        return sofar, "${name} is a link, which a zip would lose: use a tar.gz"
+    }
+    if k != model.KIND_FILE { return sofar, "${name} is not a file or a folder" }
+    total = sofar + size
+    if total > LIMIT { return sofar, "more than a gigabyte: use a tar" }
+    data, n, rerr = fs.read_binary(path)
+    if string.length(rerr) != 0 { return sofar, string.concat(rerr, "") }
+    return total, zip.writer_add(w, name, string.bytes(data)[0..n], zip.METHOD_DEFLATE, 6)
+}
+
+pack_tar(paths: string[], part: string) -> string {
+    w, werr = tar.writer_create(part)
+    if string.length(werr) != 0 { return werr }
+    err = ""
+    for (i = 0; i < paths.len; i++) {
+        err = tar_add(w, paths[i], fs.path_basename(paths[i]))
+        if string.length(err) != 0 { break }
+    }
+    if string.length(err) != 0 { tar.writer_abort(w); return err }
+    return tar.writer_finish(w)
+}
+
+tar_add(w: ptr, path: string, name: string) -> string {
+    k, _size, mtime, serr = fs.file_stat(path)
+    if string.length(serr) != 0 { return string.concat(serr, "") }
+    if k == model.KIND_FILE { return tar.writer_add_file(w, name, path) }
+    if k == model.KIND_SYMLINK {
+        to, terr = fs.readlink(path)
+        if string.length(terr) != 0 { return terr }
+        return tar.writer_add_symlink(w, name, to, 511, mtime)
+    }
+    if k != model.KIND_DIR { return "${name} is not a file or a folder" }
+    err = tar.writer_add_directory(w, name, 493, mtime)
+    if string.length(err) != 0 { return err }
+    lst, lerr = fs.list_dir(path)
+    if string.length(lerr) != 0 { return string.concat(lerr, "") }
+    for (i = 0; i < fs.dir_list_count(lst); i++) {
+        one = string.concat(fs.dir_list_get(lst, i), "")
+        err = tar_add(w, model.join(path, one), "${name}/${one}")
+        if string.length(err) != 0 { break }
+    }
+    fs.dir_list_free(lst)
+    return err
+}
+
+pack_tgz(paths: string[], part: string) -> string {
+    plain = "${part}.tar"
+    err = pack_tar(paths, plain)
+    if string.length(err) == 0 {
+        _k, size, _m, _e = fs.file_stat(plain)
+        if size > LIMIT { err = "more than a gigabyte: use a plain tar" }
+    }
+    if string.length(err) == 0 {
+        data, n, rerr = fs.read_binary(plain)
+        if string.length(rerr) != 0 { err = string.concat(rerr, "") }
+        else {
+            packed, pn, zerr = zlib.gzip_deflate(string.bytes(data)[0..n], 6)
+            if string.length(zerr) != 0 { err = zerr }
+            else { err = fs.write_binary(part, string.bytes(packed)[0..pn]) }
+        }
+    }
+    if fs.exists(plain) == 1 { _n, _k2, _e2 = fs.unlink(plain) }
+    return err
+}
+
+// ── Opening out ──────────────────────────────────────────────────────
+
+// Open `path` out into a new folder `dst`. When all that is in it is one
+// folder, that folder is what is left, not a folder in a folder. Returns
+// "" or why not, and leaves nothing behind when it is not.
+unpack(path: string, dst: string) -> string {
+    if fs.exists(dst) == 1 { return "${fs.path_basename(dst)} is already there" }
+    f = format_of(path)
+    if f == FMT_NONE { return "not a kind of archive Grove can open" }
+    k, size, _m, serr = fs.file_stat(path)
+    if string.length(serr) != 0 { return string.concat(serr, "") }
+    if k != model.KIND_FILE { return "${fs.path_basename(path)} is not a file" }
+    if f != FMT_TAR && size > LIMIT { return "more than a gigabyte, which is more than Grove can open" }
+
+    part = "${dst}.part"
+    if fs.exists(part) == 1 { return "${fs.path_basename(part)} is in the way" }
+    err = fs.mkdir_p(part)
+    if string.length(err) != 0 { return string.concat(err, "") }
+    if f == FMT_ZIP {
+        err = zip.extract_file(path, part, zip.default_extract_options())
+    } else if f == FMT_TAR {
+        err = tar.extract(path, part, tar_options())
+    } else {
+        err = unpack_tgz(path, part)
+    }
+    if string.length(err) == 0 { err = settle(part, dst) }
+    if string.length(err) != 0 {
+        kept = string.concat(err, "")
+        _r = fs.remove_tree(part)
+        return kept
+    }
+    return ""
+}
+
+tar_options() -> tar.ExtractOptions {
+    o = tar.default_extract_options()
+    o.allow_symlinks = 1
+    o.preserve_mode = 1
+    o.preserve_mtime = 1
+    return o
+}
+
+settle(part: string, dst: string) -> string {
+    lst, lerr = fs.list_dir(part)
+    if string.length(lerr) != 0 { return lerr }
+    n = fs.dir_list_count(lst)
+    only = ""
+    if n == 1 { only = model.join(part, fs.dir_list_get(lst, 0)) }
+    fs.dir_list_free(lst)
+    if string.length(only) > 0 {
+        k, _s, _m, _e = fs.file_stat(only)
+        if k == model.KIND_DIR {
+            err = fs.rename(only, dst)
+            if string.length(err) != 0 { return err }
+            return fs.remove_tree(part)
+        }
+    }
+    return fs.rename(part, dst)
+}
+
+unpack_tgz(path: string, part: string) -> string {
+    data, n, rerr = fs.read_binary(path)
+    if string.length(rerr) != 0 { return string.concat(rerr, "") }
+    raw = string.bytes(data)[0..n]
+    at = gzip_body(data, n)
+    if at < 0 { return "not a gzipped file" }
+    // First only to see that it stays within the limit, since a small file
+    // can be written to swell without end; then again with the checksum
+    // looked at.
+    _x, wide, berr = zlib.inflate_raw_max(string.bytes(data)[at..n], LIMIT)
+    if string.length(berr) != 0 { return "it does not open, or is more than a gigabyte inside" }
+    plain, pn, zerr = zlib.gzip_inflate(raw)
+    if string.length(zerr) != 0 { return zerr }
+    if pn != wide { return "it is in several parts, which Grove cannot open" }
+    // The size it was, as its last four bytes have it.
+    var says: long = 0
+    for (i = 1; i <= 4; i++) { says = says * 256 + (string.char_at(data, n - i) & 255) }
+    if says != pn { return "it is in several parts, or cut short" }
+    tmp = "${part}.tar"
+    if fs.exists(tmp) == 1 { return "${fs.path_basename(tmp)} is in the way" }
+    err = fs.write_binary(tmp, string.bytes(plain)[0..pn])
+    if string.length(err) == 0 { err = tar.extract(tmp, part, tar_options()) }
+    kept = string.concat(err, "")
+    if fs.exists(tmp) == 1 { _n, _k, _e = fs.unlink(tmp) }
+    return kept
+}
+
+// Where the deflated body starts in a gzip file (RFC 1952), or -1.
+gzip_body(d: string, n: int) -> int {
+    if n < 18 { return -1 }
+    if (string.char_at(d, 0) & 255) != 31 || (string.char_at(d, 1) & 255) != 139 { return -1 }
+    if string.char_at(d, 2) != 8 { return -1 }
+    flags = string.char_at(d, 3)
+    at = 10
+    if (flags & 4) != 0 {
+        at = at + 2 + (string.char_at(d, 10) & 255) + 256 * (string.char_at(d, 11) & 255)
+    }
+    if (flags & 8) != 0 { at = after_nul(d, at, n) }
+    if (flags & 16) != 0 { at = after_nul(d, at, n) }
+    if (flags & 2) != 0 { at = at + 2 }
+    if at >= n - 8 { return -1 }
+    return at
+}
+
+after_nul(d: string, from: int, n: int) -> int {
+    i = from
+    while i < n && string.char_at(d, i) != 0 { i = i + 1 }
+    return i + 1
+}

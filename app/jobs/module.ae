@@ -462,6 +462,11 @@ job_outcome(j: *Job) -> string {
         all = all - 1
         if p.changes[i].done == 1 { done = done - 1 }
     }
+    if string.length(p.title) > 0 && j.undoing == 0 {
+        if p.written == p.n { return p.title }
+        if string.length(p.err) != 0 { return "Stopped after ${p.written} of ${p.n} steps — ${p.err}" }
+        return "Stopped after ${p.written} of ${p.n} steps"
+    }
     what = "${done_word(p.changes[0].op)} ${done} item${plural(done)}"
     if j.undoing == 1 { what = "Undone: ${done} item${plural(done)}" }
     if string.length(p.err) != 0 { return "${what} of ${all} — ${p.err}" }
@@ -476,6 +481,8 @@ doing_word(op: int, undoing: int) -> string {
     if undoing == 1 { return "Undoing" }
     if op == fsops.OP_MOVE { return "Moving" }
     if op == fsops.OP_RENAME { return "Renaming" }
+    if op == fsops.OP_PACK { return "Packing" }
+    if op == fsops.OP_UNPACK { return "Opening" }
     if op == fsops.OP_TRASH { return "Moving to the trash" }
     if op == fsops.OP_DELETE { return "Deleting" }
     return "Copying"

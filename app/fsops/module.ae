@@ -24,6 +24,7 @@
 exports(
     CLASH_NONE, CLASH_REPLACE, CLASH_SKIP, CLASH_KEEP,
     OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_DELETE, ASIDE,
+    OP_PACK, OP_UNPACK, plan_pack,
     Change, change_new,
     Clash, clash_new,
     Plan, plan_new, plan_add, plan_clashes, plan_resolve,
@@ -41,6 +42,7 @@ import std.map
 import std.time
 import std.os (os_getenv)
 import model
+import packing
 
 // ── What a change does, and what happens on a clash ──────────────────
 
@@ -54,6 +56,8 @@ const OP_LINK = 6
 // What a file is called while it waits for another to leave its new name.
 const ASIDE = ".renaming-"
 
+const OP_PACK = 8          // `more` into an archive, dst
+const OP_UNPACK = 9        // an archive, src, into a new folder, dst
 const OP_DELETE = 7        // for good: there is no way back from this one
 
 const CLASH_NONE = 0       // nothing there: just write it
@@ -69,11 +73,13 @@ struct Change {
     clashed: int           // 1 when the destination was taken
     clash: int             // what to do about it, once the plan has looked
     done: int              // 1 once apply has written it
+    more: string[]         // for OP_PACK: everything that goes in; src is the first
 }
 
 change_new(op: int, src: string, dst: string) -> Change {
     return Change {
-        op: op, src: src, dst: dst, clashed: 0, clash: CLASH_NONE, done: 0
+        op: op, src: src, dst: dst, clashed: 0, clash: CLASH_NONE, done: 0,
+        more: make([]string, 0)
     }
 }
 
@@ -106,6 +112,7 @@ struct Plan {
     bad: string            // what it was about
     stop: int              // 1 to end after the change in hand
     lost: int              // on an inverse: how many cannot be taken back
+    title: string          // what it did, in words, when a step count would mislead
 }
 
 plan_new() -> *Plan {
@@ -122,6 +129,7 @@ plan_new() -> *Plan {
     p.bad = ""
     p.stop = 0
     p.lost = 0
+    p.title = ""
     return p
 }
 
@@ -297,7 +305,9 @@ apply_one(p: *Plan, i: int) -> string {
         return te
     }
     if c.op == OP_DELETE { return delete_one(c.src) }
-    if c.op == OP_NEW_DIR { err = fs.mkdir_p(dst) }
+    if c.op == OP_PACK { err = packing.pack(c.more, dst) }
+    else if c.op == OP_UNPACK { err = packing.unpack(c.src, dst) }
+    else if c.op == OP_NEW_DIR { err = fs.mkdir_p(dst) }
     else if c.op == OP_NEW_FILE { err = fs.write(dst, "") }
     else if c.op == OP_COPY { err = copy_one(c.src, dst) }
     else if c.op == OP_LINK {
@@ -322,6 +332,9 @@ copy_one(src: string, dst: string) -> string {
         if got != size {
             return "${fs.path_basename(dst)} came out at ${got} bytes, not ${size}"
         }
+        // The system's copy leaves the tags behind.
+        tags = model.tag_read(src)
+        if string.length(tags) > 0 { _t = model.tag_write(dst, tags) }
     }
     return ""
 }
@@ -379,6 +392,15 @@ inverse(p: *Plan) -> *Plan {
         }
     }
     return q
+}
+
+// Everything in `paths` into one new archive, as a plan.
+plan_pack(paths: string[], dst: string) -> *Plan {
+    p = plan_new()
+    if paths.len == 0 { return p }
+    plan_add(p, OP_PACK, paths[0], dst, CLASH_NONE)
+    p.changes[0].more = paths
+    return p
 }
 
 // What a plan that ended early did not do, as a plan of its own. A change

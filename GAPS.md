@@ -360,3 +360,45 @@ or the keys handled by the text views themselves on focus. The driver
 already sends the keys (`window_key`); what it cannot do yet is read back
 what landed on the clipboard, so proving the merge needs that route or a
 spec that watches a field rather than the clipboard.
+
+### A file's date cannot be set
+
+`fs.copy` and `fs.copy_tree` date the copy when it was made, and nothing in
+`std.fs` sets a date. So a copy looks newer than its original, and so does a
+file moved to another volume, which is a copy.
+
+Smallest API: `fs.set_mtime(path, unix) -> string`, and an option on
+`fs.copy` to keep it. `std.tar` has the C for it already.
+
+What the app does meanwhile: Synchronise does not trust a date alone. It
+reads two files of one size when their dates differ, and uses the date only
+to say which is newer.
+
+### Zip keeps no permissions, dates or links
+
+`std.zip` writes and extracts names and bytes. A script that comes out of a
+zip cannot be run until it is given leave, everything is dated now, and
+`add_dir_tree` passes over links and empty folders without a word.
+
+Smallest API: the mode and the date on `writer_add`, and
+`preserve_mode` / `preserve_mtime` on `extract`, as `std.tar` has them.
+
+What the app does meanwhile: walks the tree itself, so empty folders go in;
+refuses to zip a folder with a link in it, and says to use a tar.gz, which
+keeps all three.
+
+### gzip only in memory
+
+`std.zlib` inflates a gzip file in one piece and with no bound.
+`packing` first inflates it with `inflate_raw_max`, to see that it stays
+under a gigabyte, and then again for the checksum. A gzip file in several
+parts is refused.
+
+Smallest API: a streaming inflate, or `gzip_inflate_max(data, max)`.
+
+### A name passed on can be taken for another module's
+
+When `session` exported an `undo` it had imported, `session.undo(a)` in
+`explorer` was compiled as `ui.undo`, and failed on the count of arguments.
+Two small modules do not show it, so this is an observation and not yet a
+report. `undo_last` and `put_back_picked` are called that to stay clear.

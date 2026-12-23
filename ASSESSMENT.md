@@ -96,6 +96,9 @@ light on the way: the search bar's Kind and Content buttons never showed
 what they were set to, and every message about a file operation, errors
 included, was wiped by the reload that followed it. Both are fixed.
 
+Later the same day: `session` was split into five modules (§9, item 5), and
+multi-rename, synchronise and archives landed on the queue.
+
 The table below is as first written.
 
 Ordered by what they cost a user.

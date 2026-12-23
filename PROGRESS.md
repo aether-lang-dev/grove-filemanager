@@ -531,6 +531,27 @@ stop commands were registered but in no menu; and "Pause" never became
 Tags moved onto the files, encodings are detected and user actions are
 detached, all three with aether#4171.
 
+## session split, and step 11's first three tools
+
+`session` had grown to three thousand lines. It is now `state`, `listing`,
+`tabbing`, `jobs` and `finding`, each built only on the ones before it, and
+`session` passes their names on, so nothing that uses it changed.
+
+The three tools share a shape: a module with no window in it that works out
+what would happen (`renaming`, `syncing`, `packing`), a sheet that shows it
+(`sheets`), and a plan for the queue.
+
+- A rename puts names in an order that works: chains go last first, and in
+  a ring one steps aside. A folder goes after what is in it.
+- Synchronise never suggests a delete, moves what it would replace to the
+  trash first so that undo is whole, and does not take a folder it cannot
+  read for an empty one.
+- An archive, or the folder it opens into, is made under another name and
+  put in place when it is whole. Checked both ways against the system's
+  `zip`, `unzip` and `tar`.
+
+Copies now keep their tags, which `fs.copy` leaves behind.
+
 ## Tests
 
 ```

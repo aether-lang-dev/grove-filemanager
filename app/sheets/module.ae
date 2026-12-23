@@ -5,14 +5,20 @@
 // step to undo. The working-out is in a module of its own beside this one,
 // with no window in it, which is where its rules are tested.
 
-exports(rename_sheet)
+exports(rename_sheet, sync_sheet, pack_selected, unpack_selected)
 
 import std.string
 import std.list
+import std.fs
+import std.time
 import ui
 import ui (vstack, hstack, text, btn, spacer, textfield, height, width, weight)
 import session
 import renaming
+import syncing
+import packing
+import fsops
+import model
 
 // The paths of a selection as an array: the list belongs to the session.
 paths_array(l: ptr) -> string[] {
@@ -257,5 +263,283 @@ rename_style(s: *RenameSheet, r: int, c: int) -> string {
             return "font-weight: bold"
         }
     }
+    return ""
+}
+
+// ── Archives ─────────────────────────────────────────────────────────
+//
+// No sheet: the archive goes beside what is packed, under a name nothing
+// has, and comes out into a folder of its own.
+
+pack_selected(app: *session.App, ending: string) {
+    paths = paths_array(session.selected_paths(app))
+    if paths.len == 0 {
+        session.set_message(app, "Select what to pack first")
+        return
+    }
+    // Not fsops.unique_name, which would put its number before the last dot
+    // and turn "box.tar.gz" into "box.tar (1).gz".
+    name = packing.pack_name(paths, ending)
+    for (i = 1; i < 10000 && fs.exists(model.join(app.path, name)) == 1; i++) {
+        name = packing.pack_name(paths, " (${i})${ending}")
+    }
+    plan = fsops.plan_pack(paths, model.join(app.path, name))
+    plan.title = "Packed into ${name}"
+    session.queue_plan(app, plan, 0, 0)
+}
+
+unpack_selected(app: *session.App) {
+    paths = paths_array(session.selected_paths(app))
+    plan = fsops.plan_new()
+    for (i = 0; i < paths.len; i++) {
+        if packing.can_unpack(paths[i]) == 0 { continue }
+        dir = fs.path_dirname(paths[i])
+        to = model.join(dir, packing.stem_of(fs.path_basename(paths[i])))
+        // Beside what is there, and beside what this same batch will make.
+        fsops.plan_add(plan, fsops.OP_UNPACK, paths[i], to, fsops.CLASH_KEEP)
+    }
+    if plan.n == 0 {
+        session.set_message(app, "Select a zip, a tar or a tar.gz first")
+        return
+    }
+    plan.title = "Opened ${plan.n} archive"
+    if plan.n != 1 { plan.title = "${plan.title}s" }
+    session.queue_plan(app, plan, 0, 0)
+}
+
+// ── Synchronise ──────────────────────────────────────────────────────
+
+struct SyncSheet {
+    app: *session.App
+    left: string
+    right: string
+    sync: *syncing.Sync    // what is on the screen; the worker has its own
+    busy: *syncing.Sync    // the one being worked on, or null
+    careful: int
+    everything: int        // 1 to list what is the same as well
+    shown: int[]           // the rows on the screen, as places in `sync`
+    nshown: int
+    grid: ptr
+    line: ui.Widget
+    listing: ui.Widget     // the two buttons that say what they are set to
+    how: ui.Widget
+    closed: int
+}
+
+sync_sheet(shell: *session.Shell) {
+    app = session.shell_active(shell)
+    if shell.n != 2 {
+        session.set_message(app, "Open the second pane on the other folder first")
+        return
+    }
+    s = heap.new(SyncSheet)
+    s.app = app
+    s.left = shell.left.path
+    s.right = shell.right.path
+    s.sync = syncing.sync_new(s.left, s.right)
+    s.busy = null
+    s.careful = 0
+    s.everything = 0
+    s.shown = make([]int, 0)
+    s.nshown = 0
+    s.grid = null
+    s.line = ui.NO_WIDGET
+    s.closed = 0
+    s.listing = ui.NO_WIDGET
+    s.how = ui.NO_WIDGET
+
+    sh = ui.sheet_create("Synchronise folders", 900, 560)
+    body = vstack(8) {
+        text("Left   ${s.left}")
+        text("Right  ${s.right}")
+        hstack(8) {
+            height(30)
+            btn("Newest wins") callback { sync_choose(s, syncing.ACT_NONE) }
+            btn("Right like left") callback { sync_choose(s, syncing.ACT_RIGHT) }
+            btn("Left like right") callback { sync_choose(s, syncing.ACT_LEFT) }
+            spacer()
+            be = btn("Showing: differences") callback {
+                s.everything = 1 - s.everything
+                l = "Showing: differences"
+                if s.everything == 1 { l = "Showing: everything" }
+                ui.set_button_label(s.listing, l)
+                sync_show(s)
+            }
+            s.listing = be
+            bc = btn("Compare: size and date") callback {
+                s.careful = 1 - s.careful
+                l = "Compare: size and date"
+                if s.careful == 1 { l = "Compare: every byte" }
+                ui.set_button_label(s.how, l)
+                sync_run(s)
+            }
+            s.how = bc
+        }
+        g = ui.datagrid(0, 4, 0, 0, 0) {
+            ui.cells() callback |r: int, c: int| { return sync_cell(s, r, c) }
+            ui.headers() callback |c: int| {
+                if c == 0 { return "Name" }
+                if c == 1 { return "Left" }
+                if c == 2 { return "Click to change" }
+                return "Right"
+            }
+            ui.cell_style() callback |r: int, c: int| { return sync_style(s, r, c) }
+            ui.on_cell_click() callback |r: int, c: int| {
+                if c == 2 && r >= 0 && r < s.nshown {
+                    syncing.sync_flip(s.sync, s.shown[r])
+                    _g = ui.datagrid_refresh(s.grid)
+                    sync_say(s)
+                }
+            }
+        }
+        _w0 = ui.datagrid_set_col_width(g, 0, 330)
+        _w1 = ui.datagrid_set_col_width(g, 1, 180)
+        _w2 = ui.datagrid_set_col_width(g, 2, 150)
+        _w3 = ui.datagrid_set_col_width(g, 3, 180)
+        s.grid = g
+        hstack(8) {
+            height(34)
+            tl = text("")
+            s.line = tl
+            spacer()
+            btn("Cancel") callback {
+                sync_close(s)
+                ui.sheet_dismiss(sh)
+            }
+            btn("Synchronise") callback {
+                if s.busy == null {
+                    plan = syncing.sync_plan(s.sync)
+                    if plan != null {
+                        sync_close(s)
+                        ui.sheet_dismiss(sh)
+                        session.queue_plan(app, plan, 0, 0)
+                    }
+                }
+            }
+        }
+    }
+    _in = ui.content_inset(body)
+    ui.sheet_set_body(sh, body)
+    ui.sheet_present(sh)
+    sync_run(s)
+}
+
+sync_close(s: *SyncSheet) {
+    s.closed = 1
+    if s.busy != null { s.busy.stop = 1 }
+}
+
+// Compare again, on a worker. One already under way is told to stop, and
+// what it finds is not looked at.
+sync_run(s: *SyncSheet) {
+    if s.busy != null { s.busy.stop = 1 }
+    fresh = syncing.sync_new(s.left, s.right)
+    fresh.careful = s.careful
+    fresh.hidden = s.app.show_hidden
+    s.busy = fresh
+    ui.set_text(s.line, "Comparing…")
+    fp = fresh as ptr
+    sp = s as ptr
+    sync_post(sp, fp)
+}
+
+sync_post(sp: @keep ptr, fp: @keep ptr) {
+    job = ui.background(|| {
+        syncing.sync_compare(fp as *syncing.Sync)
+        return null
+    }) callback |_r: ptr| { sync_landed(sp, fp) }
+    if job == 0 {
+        syncing.sync_compare(fp as *syncing.Sync)
+        sync_landed(sp, fp)
+    }
+}
+
+sync_landed(sp: ptr, fp: ptr) {
+    s = sp as *SyncSheet
+    if s.closed == 1 { return }
+    if (s.busy as ptr) != fp { return }
+    s.sync = s.busy
+    s.busy = null
+    sync_show(s)
+}
+
+sync_choose(s: *SyncSheet, way: int) {
+    if s.busy != null { return }
+    syncing.sync_all(s.sync, way)
+    _g = ui.datagrid_refresh(s.grid)
+    sync_say(s)
+}
+
+sync_show(s: *SyncSheet) {
+    if s.busy != null { return }
+    n = syncing.sync_count(s.sync)
+    s.shown = make([]int, n)
+    s.nshown = 0
+    for (i = 0; i < n; i++) {
+        if s.everything == 0 && syncing.sync_state(s.sync, i) == syncing.SAME { continue }
+        s.shown[s.nshown] = i
+        s.nshown = s.nshown + 1
+    }
+    _g = ui.datagrid_set_rows(s.grid, s.nshown)
+    _g2 = ui.datagrid_refresh(s.grid)
+    sync_say(s)
+}
+
+sync_say(s: *SyncSheet) {
+    if string.length(s.sync.err) != 0 { ui.set_text(s.line, "Cannot compare: ${s.sync.err}"); return }
+    same = 0
+    alone = 0
+    for (i = 0; i < syncing.sync_count(s.sync); i++) {
+        if syncing.sync_state(s.sync, i) == syncing.SAME { same = same + 1 }
+        if syncing.sync_state(s.sync, i) == syncing.LEFT_ALONE { alone = alone + 1 }
+    }
+    over = syncing.sync_acting(s.sync, syncing.ACT_RIGHT)
+    back = syncing.sync_acting(s.sync, syncing.ACT_LEFT)
+    drop = syncing.sync_acting(s.sync, syncing.ACT_DROP)
+    said = "${over} to the right, ${back} to the left, ${drop} to the trash · ${same} the same"
+    if alone > 0 { said = "${said} · ${alone} left alone" }
+    if s.sync.hidden == 0 { said = "${said} · hidden files not looked at" }
+    ui.set_text(s.line, said)
+}
+
+sync_cell(s: *SyncSheet, r: int, c: int) -> string {
+    if r < 0 || r >= s.nshown { return "" }
+    i = s.shown[r]
+    st = syncing.sync_state(s.sync, i)
+    if c == 0 {
+        rel = syncing.sync_rel(s.sync, i)
+        if syncing.sync_is_dir(s.sync, i) == 1 { return "${rel}/" }
+        return rel
+    }
+    if c == 2 {
+        act = syncing.sync_act(s.sync, i)
+        if act == syncing.ACT_RIGHT { return "copy →" }
+        if act == syncing.ACT_LEFT { return "← copy" }
+        if act == syncing.ACT_DROP { return "to the trash" }
+        if st == syncing.SAME { return "=" }
+        if st == syncing.LEFT_ALONE { return syncing.sync_note(s.sync, i) }
+        return "leave"
+    }
+    right = 0
+    if c == 3 { right = 1 }
+    if st == syncing.LEFT_ALONE { return "" }
+    if right == 0 && st == syncing.ONLY_RIGHT { return "" }
+    if right == 1 && st == syncing.ONLY_LEFT { return "" }
+    if syncing.sync_is_dir(s.sync, i) == 1 { return "folder" }
+    size = model.format_size(syncing.sync_size(s.sync, i, right), s.app.shared.size_units)
+    dated = model.format_date(syncing.sync_mtime(s.sync, i, right), time.now_ms() / 1000)
+    return "${size} · ${dated}"
+}
+
+sync_style(s: *SyncSheet, r: int, c: int) -> string {
+    if r < 0 || r >= s.nshown { return "" }
+    i = s.shown[r]
+    act = syncing.sync_act(s.sync, i)
+    if act == syncing.ACT_DROP { return "color: #b00020; background-color: #fdecea" }
+    if c == 2 && act != syncing.ACT_NONE { return "font-weight: bold" }
+    // The side that is newer.
+    st = syncing.sync_state(s.sync, i)
+    if c == 1 && st == syncing.LEFT_NEWER { return "font-weight: bold" }
+    if c == 3 && st == syncing.RIGHT_NEWER { return "font-weight: bold" }
     return ""
 }

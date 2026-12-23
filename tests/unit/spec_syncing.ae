@@ -1,0 +1,133 @@
+// spec_syncing — two folders, compared and made the same.
+
+import std.spec
+import std.string
+import std.fs
+import std.os (setenv)
+import syncing
+import fsops
+
+body_of(p: string) -> string {
+    t, _e = fs.read(p)
+    return t
+}
+
+row_of(s: *syncing.Sync, rel: string) -> int {
+    for (i = 0; i < syncing.sync_count(s); i++) {
+        if string.equals(syncing.sync_rel(s, i), rel) == 1 { return i }
+    }
+    return -1
+}
+
+state_of(s: *syncing.Sync, rel: string) -> int {
+    i = row_of(s, rel)
+    if i < 0 { return -1 }
+    return syncing.sync_state(s, i)
+}
+
+compared(l: string, r: string) -> *syncing.Sync {
+    s = syncing.sync_new(l, r)
+    syncing.sync_compare(s)
+    return s
+}
+
+main() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-syncing")
+    _se = setenv("GROVE_TRASH", "${dir}/bin")
+    if string.equals(fsops.trash_dir(), "${dir}/bin") == 0 { return 1 }
+    l = "${dir}/left"
+    r = "${dir}/right"
+    fs.mkdir_p("${l}/sub")
+    fs.mkdir_p("${r}/sub")
+    fs.mkdir_p("${l}/new folder/deep")
+    fs.write("${l}/new folder/deep/f", "f")
+    fs.write("${l}/same", "same")
+    fs.write("${l}/sub/left edited", "older")
+    fs.write("${r}/sub/right edited", "left's....")
+    fs.write("${r}/only right", "or")
+    fs.write("${l}/.secret", "s")
+    fs.write("${r}/swapped", "ab\0cd")
+    sleep(1100)
+    // Same bytes, a second later: another date, and the same file.
+    fs.write("${r}/same", "same")
+    fs.write("${r}/sub/left edited", "newer!")
+    fs.write("${l}/sub/right edited", "right's..!")
+    fs.write("${l}/swapped", "ab\0cX")
+    _sl = fs.symlink("same", "${l}/alias")
+
+    spec.describe(fw, "comparing") {
+        spec.it("says what each is") callback {
+            s = compared(l, r)
+            spec.assert_str_eq(s.err, "", "no error")
+            spec.assert_eq(state_of(s, "same"), syncing.SAME, "another date does not make it another file")
+            spec.assert_eq(state_of(s, "new folder"), syncing.ONLY_LEFT, "a folder on one side is one row")
+            spec.assert_eq(row_of(s, "new folder/deep"), -1, "and what is in it is not listed")
+            spec.assert_eq(state_of(s, "only right"), syncing.ONLY_RIGHT, "only right")
+            spec.assert_eq(state_of(s, "sub/left edited"), syncing.RIGHT_NEWER, "the right is newer")
+            spec.assert_eq(state_of(s, "sub/right edited"), syncing.LEFT_NEWER, "the left is newer")
+            spec.assert_eq(state_of(s, "alias"), syncing.LEFT_ALONE, "a link is left alone")
+            spec.assert_eq(row_of(s, ".secret"), -1, "hidden files are not looked at unless asked")
+        }
+        spec.it("reads past a zero byte") callback {
+            s = compared(l, r)
+            spec.assert_eq(state_of(s, "swapped"), syncing.LEFT_NEWER, "one size, one byte apart after a zero")
+        }
+        spec.it("suggests nothing that deletes") callback {
+            s = compared(l, r)
+            spec.assert_eq(syncing.sync_acting(s, syncing.ACT_DROP), 0, "none dropped")
+            i = row_of(s, "only right")
+            spec.assert_eq(syncing.sync_act(s, i), syncing.ACT_LEFT, "it is copied over")
+            syncing.sync_flip(s, i)
+            spec.assert_eq(syncing.sync_act(s, i), syncing.ACT_DROP, "dropping is a choice")
+            syncing.sync_flip(s, i)
+            spec.assert_eq(syncing.sync_act(s, i), syncing.ACT_NONE, "so is leaving it")
+        }
+        spec.it("will not compare a folder with itself, or with one inside it") callback {
+            spec.assert_true(string.length(compared(l, l).err) > 0, "itself")
+            spec.assert_true(string.length(compared(l, "${l}/sub").err) > 0, "inside")
+            spec.assert_true(string.length(compared(l, "${dir}/nowhere").err) > 0, "not there")
+        }
+        spec.it("a folder it cannot read is not taken for an empty one") callback {
+            fs.mkdir_p("${l}/shut")
+            fs.mkdir_p("${r}/shut")
+            fs.write("${l}/shut/precious", "p")
+            _c = fs.chmod("${r}/shut", 0)
+            s = compared(l, r)
+            spec.assert_eq(state_of(s, "shut"), syncing.LEFT_ALONE, "left alone")
+            _c2 = fs.chmod("${r}/shut", 493)
+            fs.remove_tree("${l}/shut")
+            fs.remove_tree("${r}/shut")
+        }
+    }
+
+    spec.describe(fw, "making them the same") {
+        spec.it("does it, and finds nothing to do the next time") callback {
+            s = compared(l, r)
+            p = syncing.sync_plan(s)
+            _w, err = fsops.apply(p, null)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_str_eq(body_of("${l}/sub/left edited"), "newer!", "the newer came over")
+            spec.assert_str_eq(body_of("${r}/sub/right edited"), "right's..!", "and went over")
+            spec.assert_str_eq(body_of("${r}/new folder/deep/f"), "f", "a whole folder")
+            spec.assert_true(syncing.sync_plan(compared(l, r)) == null, "nothing left to do")
+
+            _w2, err2 = fsops.apply(fsops.inverse(p), null)
+            spec.assert_str_eq(err2, "", "undone")
+            spec.assert_str_eq(body_of("${l}/sub/left edited"), "older", "what was replaced is back")
+            spec.assert_eq(fs.exists("${r}/new folder"), 0, "what was made is gone")
+            spec.assert_eq(fsops.inverse(p).lost, 0, "and nothing was lost")
+        }
+        spec.it("makes the right like the left, when that is what is asked") callback {
+            s = compared(l, r)
+            syncing.sync_all(s, syncing.ACT_RIGHT)
+            _w, err = fsops.apply(syncing.sync_plan(s), null)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_eq(fs.exists("${r}/only right"), 0, "what only the right had is gone")
+            spec.assert_str_eq(body_of("${r}/sub/left edited"), "older", "even the newer")
+            spec.assert_eq(fs.exists("${dir}/bin/only right"), 1, "to the trash")
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

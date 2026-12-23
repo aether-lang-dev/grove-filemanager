@@ -1,0 +1,331 @@
+// syncing — two folders side by side, and what would make them the same.
+//
+// `sync_compare` walks both and leaves a row for everything in either, with
+// what it thinks should be done; a person may change that row by row; and
+// `sync_plan` is what they agreed to, as one plan. It never deletes on its
+// own: something on one side only is copied to the other, and dropping it is
+// a choice. Whatever a copy would replace goes to the trash first, so taking
+// the whole thing back really does.
+//
+// A copy made here is dated when it was made, not when its original was
+// (std.fs cannot set a date), so a date alone says nothing: two files of one
+// size and different dates are read, and the date only says which is newer
+// once they are known to differ.
+
+exports(
+    Sync, sync_new, sync_compare, sync_plan, sync_flip, sync_all,
+    sync_count, sync_rel, sync_state, sync_act, sync_is_dir, sync_note,
+    sync_size, sync_mtime, sync_acting,
+    SAME, ONLY_LEFT, ONLY_RIGHT, LEFT_NEWER, RIGHT_NEWER, DIFFERENT, LEFT_ALONE,
+    ACT_NONE, ACT_RIGHT, ACT_LEFT, ACT_DROP
+)
+
+import std.fs
+import std.string
+import std.map
+import std.sort
+import model
+import fsops
+
+const SAME = 0
+const ONLY_LEFT = 1
+const ONLY_RIGHT = 2
+const LEFT_NEWER = 3
+const RIGHT_NEWER = 4
+const DIFFERENT = 5        // different, and nothing says which is newer
+const LEFT_ALONE = 6       // a link, or something that could not be read
+
+const ACT_NONE = 0
+const ACT_RIGHT = 1        // the left one goes over
+const ACT_LEFT = 2         // the right one comes over
+const ACT_DROP = 3         // the one there is goes to the trash
+
+const BLOCK = 1048576
+
+struct Pair {
+    rel: string            // its path below both folders
+    dir: int
+    lsize: long
+    rsize: long
+    ltime: long
+    rtime: long
+    state: int
+    act: int
+    note: string           // why it is left alone
+}
+
+struct Sync {
+    left: string
+    right: string
+    hidden: int            // 1 to look at hidden files too
+    careful: int           // 1 to read every pair, whatever the dates say
+    rows: Pair[]
+    n: int
+    err: string
+    done: int
+    stop: int              // set from outside to end the walk
+}
+
+sync_new(left: string, right: string) -> *Sync {
+    s = heap.new(Sync)
+    s.left = left
+    s.right = right
+    s.hidden = 0
+    s.careful = 0
+    s.rows = make([]Pair, 64)
+    s.n = 0
+    s.err = ""
+    s.done = 0
+    s.stop = 0
+    return s
+}
+
+sync_count(s: *Sync) -> int { return s.n }
+sync_rel(s: *Sync, i: int) -> string { return s.rows[i].rel }
+sync_state(s: *Sync, i: int) -> int { return s.rows[i].state }
+sync_act(s: *Sync, i: int) -> int { return s.rows[i].act }
+sync_is_dir(s: *Sync, i: int) -> int { return s.rows[i].dir }
+sync_note(s: *Sync, i: int) -> string { return s.rows[i].note }
+sync_size(s: *Sync, i: int, right: int) -> long {
+    if right == 1 { return s.rows[i].rsize }
+    return s.rows[i].lsize
+}
+sync_mtime(s: *Sync, i: int, right: int) -> long {
+    if right == 1 { return s.rows[i].rtime }
+    return s.rows[i].ltime
+}
+
+// How many rows have this done to them.
+sync_acting(s: *Sync, act: int) -> int {
+    n = 0
+    for (i = 0; i < s.n; i++) { if s.rows[i].act == act { n = n + 1 } }
+    return n
+}
+
+// Walk both. Slow, and touches nothing on the screen: for a worker.
+sync_compare(s: *Sync) {
+    s.n = 0
+    s.err = ""
+    l, _lk, _le = fs.realpath(s.left)
+    r, _rk, _re = fs.realpath(s.right)
+    if string.length(l) == 0 || string.length(r) == 0 {
+        s.err = "one of the folders is not there"
+    } else if string.equals(l, r) == 1 {
+        s.err = "both sides are the same folder"
+    } else if string.starts_with(l, "${r}/") == 1 || string.starts_with(r, "${l}/") == 1 {
+        s.err = "one of the folders is inside the other"
+    } else {
+        walk(s, "", 0)
+    }
+    s.done = 1
+}
+
+add(s: *Sync, p: Pair) {
+    if s.n >= s.rows.len {
+        wider = make([]Pair, s.n * 2)
+        for (i = 0; i < s.n; i++) { wider[i] = s.rows[i] }
+        s.rows = wider
+    }
+    s.rows[s.n] = p
+    s.n = s.n + 1
+}
+
+// The names in a folder, sorted, into `seen` with `mark`. Returns the count,
+// or -1 when it cannot be read.
+names_into(s: *Sync, dir: string, seen: ptr, mark: string) -> int {
+    lst, err = fs.list_dir(dir)
+    if string.length(err) != 0 { return -1 }
+    n = fs.dir_list_count(lst)
+    for (i = 0; i < n; i++) {
+        name = string.concat(fs.dir_list_get(lst, i), "")
+        if s.hidden == 0 && string.starts_with(name, ".") == 1 { continue }
+        if map.map_has(seen, name) == 1 { map.map_put(seen, name, "both") }
+        else { map.map_put(seen, name, mark) }
+    }
+    fs.dir_list_free(lst)
+    return n
+}
+
+walk(s: *Sync, rel: string, depth: int) {
+    if s.stop == 1 || depth > 200 { return }
+    ldir = s.left
+    rdir = s.right
+    if string.length(rel) > 0 {
+        ldir = model.join(s.left, rel)
+        rdir = model.join(s.right, rel)
+    }
+    seen = map.map_new()
+    // A folder that cannot be read is not an empty one: taking it for one
+    // would have everything opposite it copied, or worse.
+    if names_into(s, ldir, seen, "l") < 0 || names_into(s, rdir, seen, "r") < 0 {
+        map.map_free(seen)
+        if string.length(rel) == 0 { s.err = "one of the folders cannot be read"; return }
+        add(s, Pair { rel: rel, dir: 1, lsize: 0, rsize: 0, ltime: 0, rtime: 0,
+            state: LEFT_ALONE, act: ACT_NONE, note: "cannot be read" })
+        return
+    }
+    keys, _ke = map.keys(seen)
+    n = map.map_size(seen)
+    names = make([]string, n)
+    for (i = 0; i < n; i++) { names[i] = string.concat(map.keys_get(keys, i), "") }
+    map.map_keys_free(keys)
+    sort.strings(names)
+    for (i = 0; i < n; i++) {
+        if s.stop == 1 { break }
+        where, _we = map.get_string(seen, names[i])
+        one = names[i]
+        if string.length(rel) > 0 { one = "${rel}/${names[i]}" }
+        look(s, one, string.concat(where, ""), depth)
+    }
+    map.map_free(seen)
+}
+
+look(s: *Sync, rel: string, where: string, depth: int) {
+    lp = model.join(s.left, rel)
+    rp = model.join(s.right, rel)
+    p = Pair { rel: rel, dir: 0, lsize: 0, rsize: 0, ltime: 0, rtime: 0,
+        state: SAME, act: ACT_NONE, note: "" }
+    lk = -1
+    rk = -1
+    if string.equals(where, "r") == 0 {
+        k, z, t, e = fs.file_stat(lp)
+        if string.length(e) != 0 { alone(s, p, "cannot be read"); return }
+        lk = k
+        p.lsize = z
+        p.ltime = t
+    }
+    if string.equals(where, "l") == 0 {
+        k, z, t, e = fs.file_stat(rp)
+        if string.length(e) != 0 { alone(s, p, "cannot be read"); return }
+        rk = k
+        p.rsize = z
+        p.rtime = t
+    }
+    if odd(lk) == 1 || odd(rk) == 1 { alone(s, p, "a link, left alone"); return }
+    if lk == model.KIND_DIR || rk == model.KIND_DIR { p.dir = 1 }
+    if rk == -1 { p.state = ONLY_LEFT; p.act = ACT_RIGHT; add(s, p); return }
+    if lk == -1 { p.state = ONLY_RIGHT; p.act = ACT_LEFT; add(s, p); return }
+    if lk != rk { alone(s, p, "a file on one side, a folder on the other"); return }
+    if lk == model.KIND_DIR { walk(s, rel, depth + 1); return }
+
+    differ = 0
+    if p.lsize != p.rsize { differ = 1 }
+    else if s.careful == 1 || p.ltime != p.rtime {
+        d = contents_differ(s, lp, rp)
+        if d < 0 { alone(s, p, "cannot be read"); return }
+        differ = d
+    }
+    if differ == 1 {
+        p.state = DIFFERENT
+        if p.ltime > p.rtime { p.state = LEFT_NEWER; p.act = ACT_RIGHT }
+        if p.rtime > p.ltime { p.state = RIGHT_NEWER; p.act = ACT_LEFT }
+    }
+    add(s, p)
+}
+
+// Is this kind one that is not copied: a link, a device, a socket?
+odd(k: int) -> int {
+    if k == -1 || k == model.KIND_FILE || k == model.KIND_DIR { return 0 }
+    return 1
+}
+
+alone(s: *Sync, p0: Pair, why: string) {
+    p = p0
+    p.state = LEFT_ALONE
+    p.act = ACT_NONE
+    p.note = why
+    add(s, p)
+}
+
+// 1 when they differ, 0 when every byte is the same, -1 when one of them
+// cannot be read. They are known to be one size.
+contents_differ(s: *Sync, a: string, b: string) -> int {
+    fa = fs.file_open_raw(a, "rb")
+    if fa == null { return -1 }
+    fb = fs.file_open_raw(b, "rb")
+    if fb == null { fs.file_close_raw(fa); return -1 }
+    out = 0
+    var at: long = 0
+    while s.stop == 0 {
+        da, na, ea = fs.pread(fa, BLOCK, at)
+        db, nb, eb = fs.pread(fb, BLOCK, at)
+        if string.length(ea) != 0 || string.length(eb) != 0 { out = -1; break }
+        if na != nb { out = 1; break }
+        if na == 0 { break }
+        if string.equals(da, db) == 0 { out = 1; break }
+        at = at + na
+    }
+    fs.file_close_raw(fa)
+    fs.file_close_raw(fb)
+    return out
+}
+
+// ── Choosing ─────────────────────────────────────────────────────────
+
+// The next thing that could be done with a row. What is only on one side can
+// go over, be dropped, or be left; what is on both can go either way or be
+// left.
+sync_flip(s: *Sync, i: int) {
+    st = s.rows[i].state
+    a = s.rows[i].act
+    if st == SAME || st == LEFT_ALONE { return }
+    if st == ONLY_LEFT || st == ONLY_RIGHT {
+        over = ACT_RIGHT
+        if st == ONLY_RIGHT { over = ACT_LEFT }
+        if a == over { s.rows[i].act = ACT_DROP }
+        else if a == ACT_DROP { s.rows[i].act = ACT_NONE }
+        else { s.rows[i].act = over }
+        return
+    }
+    if a == ACT_RIGHT { s.rows[i].act = ACT_LEFT }
+    else if a == ACT_LEFT { s.rows[i].act = ACT_NONE }
+    else { s.rows[i].act = ACT_RIGHT }
+}
+
+// Every row at once. ACT_RIGHT makes the right the same as the left, so what
+// is only on the right is dropped, and ACT_LEFT the other way about;
+// ACT_NONE goes back to what was first suggested, which drops nothing.
+sync_all(s: *Sync, way: int) {
+    for (i = 0; i < s.n; i++) {
+        st = s.rows[i].state
+        if st == SAME || st == LEFT_ALONE { continue }
+        act = way
+        if way == ACT_RIGHT && st == ONLY_RIGHT { act = ACT_DROP }
+        if way == ACT_LEFT && st == ONLY_LEFT { act = ACT_DROP }
+        if way == ACT_NONE {
+            if st == ONLY_LEFT || st == LEFT_NEWER { act = ACT_RIGHT }
+            if st == ONLY_RIGHT || st == RIGHT_NEWER { act = ACT_LEFT }
+        }
+        s.rows[i].act = act
+    }
+}
+
+// What was chosen, as one plan, or null when that is nothing.
+sync_plan(s: *Sync) -> *fsops.Plan {
+    p = fsops.plan_new()
+    rows = 0
+    for (i = 0; i < s.n; i++) {
+        r = s.rows[i]
+        if r.act == ACT_NONE { continue }
+        rows = rows + 1
+        l = model.join(s.left, r.rel)
+        t = model.join(s.right, r.rel)
+        both = 0
+        if r.state != ONLY_LEFT && r.state != ONLY_RIGHT { both = 1 }
+        if r.act == ACT_DROP {
+            gone = l
+            if r.state == ONLY_RIGHT { gone = t }
+            fsops.plan_add(p, fsops.OP_TRASH, gone, "", fsops.CLASH_NONE)
+            continue
+        }
+        from = l
+        to = t
+        if r.act == ACT_LEFT { from = t; to = l }
+        if both == 1 { fsops.plan_add(p, fsops.OP_TRASH, to, "", fsops.CLASH_NONE) }
+        fsops.plan_add(p, fsops.OP_COPY, from, to, fsops.CLASH_NONE)
+    }
+    if p.n == 0 { return null }
+    p.title = "Synchronised ${rows} item"
+    if rows != 1 { p.title = "${p.title}s" }
+    return p
+}

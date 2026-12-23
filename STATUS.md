@@ -39,9 +39,13 @@ What is left, in the plan's order:
   check marks. Submenus are blocked on the toolkit — a menu cannot hold a
   menu today, and `GAPS_reply1.md` names `menu_item_menu(parent, child)`
   as the smallest API that would do it.
-- **Step 11 — power tools**: multi-rename with a live preview, synchronise
-  two folders, compare two files, find duplicates, archives, checksums,
-  stash, bookmarks.
+- **Step 11 — power tools**. Three landed on 2026-12-23, in the Tools menu,
+  each one job and one step to undo: **Rename many** (a pattern of tokens,
+  find and replace with expressions, case, a live preview, presets),
+  **Synchronise folders** (the two panes compared; every row can be turned
+  round, dropped or left) and **archives** (compress to zip or tar.gz,
+  extract zip, tar and tar.gz). Left: browsing an archive as a folder,
+  comparing two files, finding duplicates, checksums, the stash, bookmarks.
 - **Step 12 — the job queue and operations panel**. Its first slice landed
   on 2026-12-23, ahead of step 11 because the power tools want it: every
   batch runs off the UI thread, one at a time, with a panel to pause and
@@ -55,7 +59,7 @@ What is left, in the plan's order:
 - **Step 13 — look and polish**: dark/light, the theme editor, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **135 unit specs and 97 driver specs** (96 green, one
+Suite at wrap-up: **163 unit specs and 106 driver specs** (105 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
@@ -211,9 +215,9 @@ view; the quick filter that narrows as you type; tab locks at two levels
 and browser-grade tabs (Explorer++, Grove); F2 cycling between name,
 extension and whole name; colour rules; grouping independent of sorting.
 
-Queued, pausable transfers landed on 2026-12-23. Not landed (step 11): the
-synchronise-directories grid; multi-rename with a live preview; the
-stash. The display strip is partial: the preview pane and the status bar
+Queued, pausable transfers landed on 2026-12-23. So did
+the synchronise-directories grid and the multi-rename with a live preview.
+Not landed: the stash. The display strip is partial: the preview pane and the status bar
 carry what a strip would, but there is no separate strip widget.
 
 ## 3. Licence compliance

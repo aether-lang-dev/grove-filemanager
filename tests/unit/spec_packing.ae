@@ -1,0 +1,145 @@
+// spec_packing — archives, there and back, and the ones that must not open.
+
+import std.spec
+import std.string
+import std.fs
+import std.zip
+import std.tar
+import packing
+import fsops
+import std.os (setenv)
+
+body_of(p: string) -> string {
+    t, _e = fs.read(p)
+    return t
+}
+
+count_in(dir: string) -> int {
+    lst, _e = fs.list_dir(dir)
+    if lst == null { return -1 }
+    n = fs.dir_list_count(lst)
+    fs.dir_list_free(lst)
+    return n
+}
+
+// A folder with a file, an empty file, a nested file and an empty folder.
+tree(dir: string) -> string[] {
+    fs.mkdir_p("${dir}/box/deep")
+    fs.mkdir_p("${dir}/box/nothing in it")
+    fs.write("${dir}/box/café.txt", "a cup")
+    fs.write("${dir}/box/empty", "")
+    fs.write("${dir}/box/deep/one.txt", "1")
+    fs.write("${dir}/loose.txt", "loose")
+    out = make([]string, 2)
+    out[0] = "${dir}/box"
+    out[1] = "${dir}/loose.txt"
+    return out
+}
+
+there_and_back(dir: string, paths: string[], ending: string) {
+    a = "${dir}/a${ending}"
+    spec.assert_str_eq(packing.pack(paths, a), "", "packed")
+    out = "${dir}/out${ending}"
+    spec.assert_str_eq(packing.unpack(a, out), "", "opened")
+    spec.assert_str_eq(body_of("${out}/box/café.txt"), "a cup", "a file, by an accented name")
+    spec.assert_str_eq(body_of("${out}/box/deep/one.txt"), "1", "a nested one")
+    spec.assert_eq(fs.exists("${out}/box/empty"), 1, "an empty one")
+    spec.assert_eq(fs.exists("${out}/box/nothing in it"), 1, "an empty folder")
+    spec.assert_str_eq(body_of("${out}/loose.txt"), "loose", "and the loose one")
+}
+
+main() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-packing")
+    paths = tree(dir)
+
+    spec.describe(fw, "there and back") {
+        spec.it("a zip") callback { there_and_back(dir, paths, ".zip") }
+        spec.it("a tar") callback { there_and_back(dir, paths, ".tar") }
+        spec.it("a gzipped tar") callback { there_and_back(dir, paths, ".tar.gz") }
+        spec.it("nothing half made is left lying about") callback {
+            lst, _le = fs.list_dir(dir)
+            for (i = 0; i < fs.dir_list_count(lst); i++) {
+                spec.assert_eq(string.contains(fs.dir_list_get(lst, i), ".part"), 0, "no part")
+            }
+            fs.dir_list_free(lst)
+        }
+        spec.it("one folder comes out as itself, not a folder in a folder") callback {
+            one = make([]string, 1)
+            one[0] = paths[0]
+            _p = packing.pack(one, "${dir}/box.zip")
+            spec.assert_str_eq(packing.unpack("${dir}/box.zip", "${dir}/box 2"), "", "opened")
+            spec.assert_str_eq(body_of("${dir}/box 2/deep/one.txt"), "1", "straight in")
+        }
+        spec.it("a gzipped tar keeps a link; a zip, which cannot, says so") callback {
+            fs.mkdir_p("${dir}/linked")
+            fs.write("${dir}/linked/real", "r")
+            _s = fs.symlink("real", "${dir}/linked/alias")
+            one = make([]string, 1)
+            one[0] = "${dir}/linked"
+            err = packing.pack(one, "${dir}/l.zip")
+            spec.assert_true(string.contains(err, "link") == 1, "refused: ${err}")
+            spec.assert_eq(fs.exists("${dir}/l.zip"), 0, "and nothing made")
+            spec.assert_str_eq(packing.pack(one, "${dir}/l.tgz"), "", "packed")
+            spec.assert_str_eq(packing.unpack("${dir}/l.tgz", "${dir}/l2"), "", "opened")
+            to, _te = fs.readlink("${dir}/l2/alias")
+            spec.assert_str_eq(to, "real", "still a link")
+        }
+    }
+
+    spec.describe(fw, "what must not happen") {
+        spec.it("an entry that climbs out of the folder is refused, and nothing is left") callback {
+            data, n, zerr = zip.create("../escaped.txt", string.bytes("out"), zip.METHOD_STORED, 0)
+            if string.length(zerr) == 0 {
+                fs.write_binary("${dir}/bad.zip", string.bytes(data)[0..n])
+            }
+            spec.assert_true(fs.exists("${dir}/bad.zip") == 1, "there is a bad one to try (${zerr})")
+            err = packing.unpack("${dir}/bad.zip", "${dir}/inside")
+            spec.assert_true(string.length(err) > 0, "refused: ${err}")
+            spec.assert_eq(fs.exists("${dir}/escaped.txt"), 0, "nothing got out")
+            spec.assert_eq(fs.exists("${dir}/inside"), 0, "and no folder is left")
+            spec.assert_eq(fs.exists("${dir}/inside.part"), 0, "nor half of one")
+        }
+        spec.it("a folder that is there is not written into") callback {
+            fs.mkdir_p("${dir}/taken")
+            fs.write("${dir}/taken/mine", "mine")
+            err = packing.unpack("${dir}/a.zip", "${dir}/taken")
+            spec.assert_true(string.length(err) > 0, "refused")
+            spec.assert_eq(count_in("${dir}/taken"), 1, "still one file")
+        }
+        spec.it("a damaged one, and one that is no archive at all") callback {
+            fs.write("${dir}/junk.zip", "this is not a zip at all, whatever it is called")
+            fs.write("${dir}/junk.tar.gz", "nor is this a gzipped tar, for all its name says")
+            spec.assert_true(string.length(packing.unpack("${dir}/junk.zip", "${dir}/j1")) > 0, "the zip")
+            spec.assert_true(string.length(packing.unpack("${dir}/junk.tar.gz", "${dir}/j2")) > 0, "the tar")
+            whole, n, _re = fs.read_binary("${dir}/a.tar.gz")
+            fs.write_binary("${dir}/cut.tar.gz", string.bytes(whole)[0..n / 2])
+            spec.assert_true(string.length(packing.unpack("${dir}/cut.tar.gz", "${dir}/j3")) > 0, "one cut in half")
+            spec.assert_eq(fs.exists("${dir}/j1") + fs.exists("${dir}/j2") + fs.exists("${dir}/j3"), 0, "no folders")
+        }
+        spec.it("two of one name cannot both go in") callback {
+            fs.write("${dir}/box/loose.txt", "another")
+            two = make([]string, 2)
+            two[0] = "${dir}/loose.txt"
+            two[1] = "${dir}/box/loose.txt"
+            spec.assert_true(string.length(packing.pack(two, "${dir}/two.zip")) > 0, "refused")
+        }
+    }
+
+    spec.describe(fw, "as a plan") {
+        spec.it("undo takes the archive away, and leaves what went into it") callback {
+            _se = setenv("GROVE_TRASH", "${dir}/bin")
+            spec.assert_str_eq(fsops.trash_dir(), "${dir}/bin", "a trash of its own")
+            p = fsops.plan_pack(paths, "${dir}/undo.zip")
+            _w, err = fsops.apply(p, null)
+            spec.assert_str_eq(err, "", "packed")
+            spec.assert_eq(fs.exists("${dir}/undo.zip"), 1, "it is there")
+            _w2, err2 = fsops.apply(fsops.inverse(p), null)
+            spec.assert_str_eq(err2, "", "undone")
+            spec.assert_eq(fs.exists("${dir}/undo.zip"), 0, "gone")
+            spec.assert_str_eq(body_of("${dir}/loose.txt"), "loose", "the file is not")
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
