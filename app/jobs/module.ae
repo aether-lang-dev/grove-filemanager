@@ -6,7 +6,7 @@
 
 exports(
     copy_selected, cut_selected, paste, run_batch, tag_selection, tags_for,
-    rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected, trash_paths,
+    rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected, trash_paths, clear_parts,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, job_stop, undo_last, redo_last,
     WAIT_SHOWN, jobs_waiting, jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end,
@@ -27,7 +27,7 @@ import state (
     plural, set_status, status_text, keep_out, entry_at
 )
 import listing (
-    refresh, reload
+    refresh, reload, left_parts
 )
 import tabbing (
     tab_save
@@ -257,6 +257,15 @@ duplicate_selected(a: *App) {
 trash_selected(a: *App) { trash_paths(a, selected_paths(a)) }
 
 trash_paths(a: *App, paths: ptr) { queue_removal(a, paths, fsops.OP_TRASH) }
+
+// What copies that were cut off left in this folder, to the trash: undo has
+// them back, should one have been wanted.
+clear_parts(a: *App) {
+    if a.shared.job != null { set_message(a, "Wait for the copy that is going on"); return }
+    parts = left_parts(a)
+    if list.list_size(parts) == 0 { set_message(a, "No unfinished copies here"); return }
+    trash_paths(a, parts)
+}
 
 // Delete these for good. Whoever calls this has asked first.
 delete_paths(a: *App, paths: ptr) { queue_removal(a, paths, fsops.OP_DELETE) }

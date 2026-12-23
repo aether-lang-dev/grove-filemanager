@@ -1,0 +1,569 @@
+// viewer — a picture, as big as there is room for.
+//
+// A sheet over the explorer with the folder's pictures in it, in the order
+// they are listed. What size it is and which way up is in picturing.
+
+exports(view_picture, viewer_key, view_picture_at, picture_picked, looks_like_image)
+
+import std.string
+import std.fs
+import std.mem
+import ui
+import ui (vstack, hstack, text, btn, spacer, height, weight)
+import vg
+import vg.grammar.element
+import session
+import inside
+import model
+import looks
+import picturing
+
+const BIGGEST = 268435456      // more than this in a file is not read
+const PLENTY = 2400            // a side past this is worth a smaller copy
+const CHECK = 12
+const STEP = 60.0              // how far an arrow moves it
+
+// Is this the kind of file a picture viewer would open?
+looks_like_image(path: string) -> int {
+    name = fs.path_basename(path)
+    dot = model.index_of_last(name, ".")
+    if dot <= 0 { return 0 }
+    ext = string.to_lower(string.substring(name, dot + 1, string.length(name)))
+    kinds = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "tif", "heic"]
+    for (i = 0; i < kinds.len; i++) {
+        if string.equals(ext, kinds[i]) == 1 { return 1 }
+    }
+    return 0
+}
+
+// One picture on its way from the disk. It is read and decoded off the
+// window's thread, and nothing else has hold of it until it lands.
+struct Load {
+    at: int            // which of the pictures
+    path: string
+    el: ptr            // the element that owns its pixels
+    node: ptr
+    px: ptr
+    w: int
+    h: int
+    small: ptr         // a copy at some halving, or null
+    smw: int
+    smh: int
+    clear: int         // it can be seen through
+    err: string
+}
+
+struct Viewer {
+    app: *session.App
+    paths: string[]
+    at: int
+    sheet: int
+    live: int              // 0 once it has been closed
+    canvas: int
+    scene: ptr             // the one the pictures' elements are said to be in
+    sw: float
+    sh: float
+    look: *picturing.Look
+    now: *Load             // the one on the screen
+    loading: int
+    big: ptr               // what is drawn: the picture's own pixels,
+    small: ptr             // or copies turned some other way
+    smw: int
+    smh: int
+    copied: int            // 1 when they are copies, to be freed
+    back: ptr              // squares, for one that can be seen through
+    bw: int
+    bh: int
+    dragging: int
+    mx: float
+    my: float
+    title: ui.Widget
+    line: ui.Widget
+}
+
+// ── Reading one ──────────────────────────────────────────────────────
+
+load_new(scene: @keep ptr, at: int, path: string) -> *Load {
+    l = heap.new(Load)
+    l.at = at
+    l.path = string.concat(path, "")
+    l.el = element.element_new(null)
+    // image_bytes takes a node; the scene it is in is never drawn.
+    l.node = vg.mk_node(scene, l.el)
+    l.px = null
+    l.w = 0
+    l.h = 0
+    l.small = null
+    l.smw = 0
+    l.smh = 0
+    l.clear = 0
+    l.err = ""
+    return l
+}
+
+load_free(l: *Load) {
+    if l == null { return }
+    if l.small != null { free(l.small) }
+    free(l.node)
+    element.element_release(l.el)
+    heap.free(l)
+}
+
+load_run(l: *Load) {
+    path = l.path
+    dir = ""
+    if inside.is_inside(path) == 1 {
+        d, derr = fs.make_temp_dir("", "grove-view")
+        if string.length(derr) != 0 { l.err = string.concat(derr, ""); return }
+        dir = string.concat(d, "")
+        path = "${dir}/${fs.path_basename(l.path)}"
+        l.err = inside.take(l.path, path)
+    }
+    if string.length(l.err) == 0 { load_read(l, path) }
+    if string.length(dir) > 0 { _rm = fs.remove_tree(dir) }
+}
+
+load_read(l: *Load, path: string) {
+    size, serr = fs.size(path)
+    if string.length(serr) != 0 { l.err = string.concat(serr, ""); return }
+    if size > BIGGEST { l.err = "Too big to show here"; return }
+    data, len, err = fs.read_binary(path)
+    if string.length(err) != 0 { l.err = string.concat(err, ""); return }
+    if vg.image_bytes_str(l.node, data, len) == 0 {
+        l.err = "This one cannot be read as a picture on this computer"
+        return
+    }
+    l.px = element.element_raster_pixels(l.el)
+    l.w = element.element_raster_w(l.el)
+    l.h = element.element_raster_h(l.el)
+    l.clear = picturing.see_through(l.px, l.w, l.h)
+    from = l.px
+    w = l.w
+    h = l.h
+    while (w > PLENTY || h > PLENTY) && w > 1 && h > 1 {
+        less = picturing.halved(from, w, h)
+        if l.small != null { free(l.small) }
+        l.small = less
+        if less == null { return }
+        from = less
+        w = w / 2
+        h = h / 2
+        l.smw = w
+        l.smh = h
+    }
+}
+
+// One at a time, however fast they are stepped through: the last one asked
+// for is the one that is shown.
+begin(v: *Viewer) {
+    name = fs.path_basename(v.paths[v.at])
+    ui.set_text(v.title, "${name}  (${v.at + 1} of ${v.paths.len})")
+    if v.loading == 1 { return }
+    v.loading = 1
+    if v.now == null { ui.set_text(v.line, "Reading…") }
+    post(v as ptr, load_new(v.scene, v.at, v.paths[v.at]) as ptr)
+}
+
+post(vp: @keep ptr, lp: @keep ptr) {
+    job = ui.background(|| { load_run(lp as *Load); return null }) callback |_r: ptr| { landed(vp, lp) }
+    if job == 0 { load_run(lp as *Load); landed(vp, lp) }
+}
+
+landed(vp: @keep ptr, lp: @keep ptr) {
+    v = vp as *Viewer
+    l = lp as *Load
+    v.loading = 0
+    if v.live == 0 { load_free(l); return }
+    if l.at != v.at { load_free(l); begin(v); return }
+    // The canvas has the old one's pixels until it is cleared.
+    ui.canvas_clear(v.canvas)
+    drop(v)
+    v.now = l
+    if v.look != null { heap.free(v.look) }
+    v.look = picturing.look_new(l.w, l.h, v.sw, v.sh)
+    v.big = l.px
+    v.small = l.small
+    v.smw = l.smw
+    v.smh = l.smh
+    draw(v)
+}
+
+// Let go of what was on the screen, once the canvas has.
+drop(v: *Viewer) {
+    drop_copies(v)
+    load_free(v.now)
+    v.now = null
+    v.big = null
+    v.small = null
+}
+
+drop_copies(v: *Viewer) {
+    if v.copied == 1 {
+        if v.big != null { free(v.big) }
+        if v.small != null { free(v.small) }
+    }
+    v.copied = 0
+}
+
+// The pixels the way up they are now wanted.
+again(v: *Viewer) {
+    if v.now == null || v.now.px == null { return }
+    ui.canvas_clear(v.canvas)
+    drop_copies(v)
+    l = v.now
+    q = v.look.quarters
+    m = v.look.mirrored
+    v.big = l.px
+    v.small = l.small
+    v.smw = l.smw
+    v.smh = l.smh
+    if q != 0 || m != 0 {
+        v.copied = 1
+        // All its pixels are turned when they are first wanted: see draw.
+        v.big = null
+        if l.small != null {
+            v.small = picturing.turned(l.small, l.smw, l.smh, q, m)
+            if q % 2 == 1 { v.smw = l.smh; v.smh = l.smw }
+        }
+    }
+    draw(v)
+}
+
+// ── Drawing it ───────────────────────────────────────────────────────
+
+draw(v: *Viewer) {
+    c = v.canvas
+    ui.canvas_clear(c)
+    ui.canvas_fill_rect(c, 0.0, 0.0, v.sw, v.sh, 0.11, 0.12, 0.13, 1.0)
+    if v.now == null { ui.canvas_redraw(c); return }
+    if string.length(v.now.err) > 0 {
+        ui.set_text(v.line, v.now.err)
+        ui.canvas_redraw(c)
+        return
+    }
+    x, y, w, h = picturing.look_box(v.look)
+    if v.now.clear == 1 { draw_checks(v, x, y, w, h) }
+    px = v.big
+    pw = picturing.look_wide(v.look)
+    ph = picturing.look_tall(v.look)
+    // Twice over, for a screen with two pixels to a point.
+    if v.small != null && w * 1.5 <= v.smw / 1.0 { px = v.small; pw = v.smw; ph = v.smh }
+    else if px == null {
+        v.big = picturing.turned(v.now.px, v.now.w, v.now.h, v.look.quarters, v.look.mirrored)
+        px = v.big
+    }
+    if px != null {
+        // Only the rows that show: the rest would be read through all the same.
+        tall = h / (ph / 1.0)
+        first = 0
+        if y < 0.0 { first = ((0.0 - y) / tall) as int }
+        last = ((v.sh - y) / tall) as int + 2
+        if last > ph { last = ph }
+        if last > first {
+            crisp = 0
+            if v.look.scale >= SQUARES { crisp = 1 }
+            if crisp == 1 { ui.canvas_image_smoothing(c, 0) }
+            ui.canvas_draw_image_scaled_borrowed_ptr(c, x, y + (first / 1.0) * tall, w, ((last - first) / 1.0) * tall,
+                pw, last - first, mem.long_to_ptr(mem.ptr_to_long(px) + first * pw * 4), (last - first) * pw * 4)
+            if crisp == 1 { ui.canvas_image_smoothing(c, 1) }
+        }
+    }
+    ui.canvas_redraw(c)
+    fits = ""
+    if v.look.fitted == 1 { fits = ", to fit" }
+    ui.set_text(v.line, "${v.now.w} × ${v.now.h}   ${picturing.look_percent(v.look)}%${fits}")
+}
+
+// From this size on a pixel is a square, and not smoothed into the next.
+const SQUARES = 4.0
+
+draw_checks(v: *Viewer, x: float, y: float, w: float, h: float) {
+    nw = v.sw as int / CHECK + 1
+    nh = v.sh as int / CHECK + 1
+    if v.back == null || v.bw != nw || v.bh != nh {
+        if v.back != null { free(v.back) }
+        v.back = picturing.checks(nw, nh)
+        v.bw = nw
+        v.bh = nh
+    }
+    if v.back == null { return }
+    c = v.canvas
+    ui.canvas_clip_rect(c, x, y, w, h)
+    ui.canvas_image_smoothing(c, 0)
+    ui.canvas_draw_image_scaled_borrowed_ptr(c, 0.0, 0.0, (nw * CHECK) / 1.0, (nh * CHECK) / 1.0, nw, nh, v.back, nw * nh * 4)
+    ui.canvas_image_smoothing(c, 1)
+    ui.canvas_reset_clip(c)
+}
+
+// ── What can be done to it ───────────────────────────────────────────
+
+ready(v: *Viewer) -> bool { return v.live == 1 && v.now != null && v.now.px != null }
+
+step(v: *Viewer, by: int) {
+    if v.live == 0 { return }
+    to = v.at + by
+    if to < 0 || to >= v.paths.len { return }
+    v.at = to
+    begin(v)
+}
+
+zoom(v: *Viewer, by: float, x: float, y: float) {
+    if !ready(v) { return }
+    picturing.look_zoom(v.look, by, x, y)
+    draw(v)
+}
+
+zoom_mid(v: *Viewer, by: float) { zoom(v, by, v.sw / 2.0, v.sh / 2.0) }
+
+fit(v: *Viewer) {
+    if !ready(v) { return }
+    picturing.look_fit(v.look)
+    draw(v)
+}
+
+actual(v: *Viewer) {
+    if !ready(v) { return }
+    picturing.look_actual(v.look)
+    draw(v)
+}
+
+turn(v: *Viewer, by: int) {
+    if !ready(v) { return }
+    picturing.look_turn(v.look, by)
+    again(v)
+}
+
+mirror(v: *Viewer, upside: int) {
+    if !ready(v) { return }
+    picturing.look_mirror(v.look, upside)
+    again(v)
+}
+
+upright(v: *Viewer) {
+    if !ready(v) { return }
+    picturing.look_upright(v.look)
+    again(v)
+}
+
+// An arrow moves a picture there is more of, and one that all shows gives
+// way to the next.
+arrow(v: *Viewer, dx: int, dy: int) {
+    if ready(v) && picturing.look_spills(v.look) == 1 {
+        picturing.look_pan(v.look, (0 - dx) as float * STEP, (0 - dy) as float * STEP)
+        draw(v)
+        return
+    }
+    step(v, dx + dy)
+}
+
+// A key, heard before anything in the window acts on it: AppKit has uses of
+// its own for the arrows in a sheet. 1 when it was the picture's.
+viewer_key(s: *session.Shared, k: string, mods: int) -> int {
+    if s.viewer == null || mods > 1 { return 0 }
+    press(s.viewer as *Viewer, k)
+    return 1
+}
+
+press(v: *Viewer, k: string) {
+    if is(k, "Escape") || is(k, "space") || is(k, "Return") { shut(v); return }
+    if is(k, "plus") || is(k, "equal") || is(k, "+") || is(k, "=") { zoom_mid(v, 1.2) }
+    if is(k, "minus") || is(k, "underscore") || is(k, "-") { zoom_mid(v, 1.0 / 1.2) }
+    if is(k, "0") { fit(v) }
+    if is(k, "1") { actual(v) }
+    if is(k, "r") { turn(v, 1) }
+    if is(k, "R") || is(k, "l") { turn(v, -1) }
+    if is(k, "f") { mirror(v, 0) }
+    if is(k, "F") || is(k, "v") { mirror(v, 1) }
+    if is(k, "u") { upright(v) }
+    if is(k, "Left") { arrow(v, -1, 0) }
+    if is(k, "Right") { arrow(v, 1, 0) }
+    if is(k, "Up") { arrow(v, 0, -1) }
+    if is(k, "Down") { arrow(v, 0, 1) }
+    if is(k, "n") || is(k, "Page_Down") { step(v, 1) }
+    if is(k, "p") || is(k, "Page_Up") { step(v, -1) }
+    if is(k, "Home") { step(v, 0 - v.at) }
+    if is(k, "End") { step(v, v.paths.len - 1 - v.at) }
+}
+
+is(a: string, b: string) -> bool { return string.equals(a, b) == 1 }
+
+// The one that was being looked at is the one that is left selected.
+shut(v: *Viewer) {
+    if v.live == 0 { return }
+    v.live = 0
+    v.app.shared.viewer = null
+    ui.canvas_clear(v.canvas)
+    drop(v)
+    if v.back != null { free(v.back); v.back = null }
+    session.sheet_close(v.app.shared, v.sheet)
+    one = make([]string, 1)
+    one[0] = v.paths[v.at]
+    _n = session.select_paths(v.app, one)
+}
+
+// ── Opening it ───────────────────────────────────────────────────────
+
+// The picture that is selected, when that is the only thing that is; or "".
+picture_picked(app: *session.App) -> string {
+    found = ""
+    n = 0
+    for (i = 0; i < app.nrows; i++) {
+        if session.is_selected(app, i) == 0 || app.rows[i].kind != model.ROW_ENTRY { continue }
+        n = n + 1
+        e = session.entry_at(app, i)
+        if e.kind != model.KIND_DIR && looks_like_image(e.path) == 1 { found = string.concat(e.path, "") }
+    }
+    if n != 1 { return "" }
+    return found
+}
+
+view_picture(app: *session.App) {
+    path = picture_picked(app)
+    if string.length(path) == 0 {
+        session.set_message(app, "Select one picture to see it")
+        return
+    }
+    view_picture_at(app, path)
+}
+
+view_picture_at(app: *session.App, path: string) {
+    n = 0
+    for (i = 0; i < app.nrows; i++) { if shows(app, i) { n = n + 1 } }
+    paths = make([]string, n)
+    at = -1
+    k = 0
+    for (i = 0; i < app.nrows; i++) {
+        if !shows(app, i) { continue }
+        paths[k] = string.concat(session.entry_at(app, i).path, "")
+        if string.equals(paths[k], path) == 1 { at = k }
+        k = k + 1
+    }
+    if at < 0 { session.set_message(app, "${fs.path_basename(path)} is not listed here now"); return }
+
+    v = heap.new(Viewer)
+    v.app = app
+    v.paths = paths
+    v.at = at
+    v.live = 1
+    v.sw = 960.0
+    v.sh = 560.0
+    v.look = null
+    v.now = null
+    v.loading = 0
+    v.big = null
+    v.small = null
+    v.smw = 0
+    v.smh = 0
+    v.copied = 0
+    v.back = null
+    v.bw = 0
+    v.bh = 0
+    v.dragging = 0
+    v.mx = 0.0
+    v.my = 0.0
+    v.canvas = 0
+    v.scene = vg.scene_new(null, null)
+    v.line = ui.NO_WIDGET
+    v.title = ui.NO_WIDGET
+
+    sh = ui.sheet_create("Picture", 1000, 700)
+    v.sheet = sh
+    body = vstack(8) {
+        hstack(8) {
+            height(28)
+            tt = text("") { ui.font_bold() }
+            v.title = tt
+            spacer()
+            tl = text("")
+            v.line = tl
+        }
+        cv = ui.canvas_create(960, 560)
+        v.canvas = cv
+        hstack(6) {
+            height(34)
+            btn("Previous") callback { step(v, -1); keys_back(v) }
+            btn("Next") callback { step(v, 1); keys_back(v) }
+            btn("−") callback { zoom_mid(v, 1.0 / 1.2); keys_back(v) }
+            btn("+") callback { zoom_mid(v, 1.2); keys_back(v) }
+            btn("Fit") callback { fit(v); keys_back(v) }
+            btn("1:1") callback { actual(v); keys_back(v) }
+            btn("Turn left") callback { turn(v, -1); keys_back(v) }
+            btn("Turn right") callback { turn(v, 1); keys_back(v) }
+            btn("Mirror") callback { mirror(v, 0); keys_back(v) }
+            btn("Upside down") callback { mirror(v, 1); keys_back(v) }
+            btn("As it was") callback { upright(v); keys_back(v) }
+            spacer()
+            btn("Close") callback { shut(v) }
+        }
+    }
+    cw = ui.canvas_widget(v.canvas)
+    ui.weight(cw as int, 1)
+    listen(v)
+    _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(app.shared.look, body)
+    ui.sheet_set_body(sh, body)
+    app.shared.viewer = v as ptr
+    session.sheet_show(app.shared, sh)
+    draw(v)
+    keys_back(v)
+    begin(v)
+}
+
+shows(app: *session.App, i: int) -> bool {
+    if app.rows[i].kind != model.ROW_ENTRY { return false }
+    e = session.entry_at(app, i)
+    return e.kind != model.KIND_DIR && looks_like_image(e.path) == 1
+}
+
+// A button that was clicked has the keys; they are the picture's.
+keys_back(v: *Viewer) {
+    if v.live == 1 { ui.focus(ui.canvas_widget(v.canvas)) }
+}
+
+listen(v: *Viewer) {
+    c = v.canvas
+    ui.canvas_on_resize(c, |w: float, h: float| {
+        if v.live == 0 || w < 1.0 || h < 1.0 { return }
+        v.sw = w
+        v.sh = h
+        if v.look != null { picturing.look_stage(v.look, w, h) }
+        draw(v)
+    })
+    ui.canvas_on_key(c, |k: string| { if v.live == 1 { press(v, k) } })
+    ui.canvas_on_click(c, |x: float, y: float| {
+        v.dragging = 1
+        v.mx = x
+        v.my = y
+    })
+    ui.canvas_on_move(c, |x: float, y: float| {
+        if v.dragging == 1 && ready(v) {
+            picturing.look_pan(v.look, x - v.mx, y - v.my)
+            draw(v)
+        }
+        v.mx = x
+        v.my = y
+    })
+    ui.canvas_on_release(c, |_x: float, _y: float| { v.dragging = 0 })
+    ui.canvas_on_double_click(c, |x: float, y: float| {
+        if !ready(v) { return }
+        if v.look.fitted == 1 { zoom(v, 1.0 / v.look.scale, x, y) } else { fit(v) }
+    })
+    // A wheel zooms. Two fingers on a trackpad move the picture, as they do
+    // everywhere else, and zoom with Cmd or Ctrl held.
+    ui.canvas_on_scroll(c, |dx: float, dy: float| {
+        if !ready(v) { return }
+        held = ui.modifiers()
+        if ui.scroll_in_points() && (held / 2) % 2 == 0 && (held / 8) % 2 == 0 {
+            way = -1.0
+            if ui.scroll_natural() { way = 1.0 }
+            picturing.look_pan(v.look, dx * way, dy * way)
+            draw(v)
+            return
+        }
+        by = 1.15
+        if ui.scroll_in_points() { by = 1.04 }
+        if dy < 0.0 { zoom(v, by, v.mx, v.my) }
+        if dy > 0.0 { zoom(v, 1.0 / by, v.mx, v.my) }
+    })
+}

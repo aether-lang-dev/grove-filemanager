@@ -13,13 +13,14 @@
 // cell_style, and the grid's rectangle is left to be the keyboard cursor.
 
 exports(columns_apply, columns_toggle, columns_reset,
-    details_grid, apply_selection_painting,
-    preview_pane, refresh_preview, preview_follow, toggle_preview, looks_like_image, looks_like_text,
+    details_grid, apply_selection_painting, follow_key,
+    preview_pane, refresh_preview, preview_follow, toggle_preview, looks_like_text,
     build_gallery, fill_gallery)
 
 import std.string
 import std.fs
 import std.encoding
+import std.bytes
 import std.map
 import ui
 // The in-block words, bare: a dotted `ui.width(320)` inside a block
@@ -30,7 +31,9 @@ import looks
 import session
 import columns
 import inside
-import mdview
+import ui.markdown
+import viewer
+import summing
 import typed
 
 // ── The gallery ──────────────────────────────────────────────────────
@@ -55,6 +58,11 @@ build_gallery(app: *session.App) -> Widget {
     return g
 }
 
+see_on_click(app: *session.App, im: ui.Widget, path: string) {
+    at = string.concat(path, "")
+    ui.on_click(im) callback { viewer.view_picture_at(app, at) }
+}
+
 // The folder's pictures, six to a row, at the chosen size.
 fill_gallery(app: *session.App) {
     box = app.gallery
@@ -66,10 +74,11 @@ fill_gallery(app: *session.App) {
     for (i = 0; i < app.nrows && n < GALLERY_CAP; i++) {
         if app.rows[i].kind != model.ROW_ENTRY { continue }
         e = session.entry_at(app, i)
-        if looks_like_image(e.path) == 0 || inside.is_inside(e.path) == 1 { continue }
+        if viewer.looks_like_image(e.path) == 0 || inside.is_inside(e.path) == 1 { continue }
         if row == ui.NO_WIDGET { row = ui.hstack(box as int, 8) }
         im = ui.image(row as int, e.path)
         ui.image_size(im, px, px)
+        see_on_click(app, im, e.path)
         n = n + 1
         if n % GALLERY_PER_ROW == 0 { row = ui.NO_WIDGET }
     }
@@ -316,30 +325,58 @@ click_cell(app: *session.App, r: int, c: int) {
             return
         }
     }
+    if extra == 1 && (shift == 0 || app.anchor < 0) {
+        session.toggle_selected(app, r)
+        refresh_preview(app)
+        return
+    }
+    select_to(app, r, shift)
+}
+
+// The selection as a plain click or an arrow leaves it: this row, or with
+// Shift everything from the anchor to it.
+select_to(app: *session.App, r: int, shift: int) {
+    session.clear_selection(app)
     if shift == 1 && app.anchor >= 0 {
-        // From the anchor to here, and nothing else changes.
-        session.clear_selection(app)
         lo = app.anchor
         hi = r
         if lo > hi { lo = r; hi = app.anchor }
         for (i = lo; i <= hi; i++) {
             if app.rows[i].kind == model.ROW_ENTRY { session.set_selected(app, i, 1) }
         }
-        app.cursel = r
     } else {
-        if extra == 1 {
-            session.toggle_selected(app, r)
-            refresh_preview(app)
-            return
-        }
-        session.clear_selection(app)
         session.set_selected(app, r, 1)
-        app.cursel = r
         app.anchor = r
     }
+    app.cursel = r
     session.refresh(app)
     session.set_status(app, session.status_text(app))
     refresh_preview(app)
+}
+
+// A key the grid has just moved its cursor by: the selection goes with it,
+// past the headings. Home and End are the first row and the last, for a row
+// here is a file; to the grid they are the ends of the row.
+follow_key(app: *session.App, k: string, mods: int) {
+    if app.grid == null || app.nrows == 0 || mods > 1 { return }
+    r = ui.datagrid_cursor_row(app.grid)
+    way = 1
+    if string.equals(k, "Up") == 1 || string.equals(k, "Page_Up") == 1 { way = -1 }
+    else if string.equals(k, "Home") == 1 { r = 0 }
+    else if string.equals(k, "End") == 1 { r = app.nrows - 1; way = -1 }
+    else if string.equals(k, "Down") == 0 && string.equals(k, "Page_Down") == 0 { return }
+    if r < 0 || r >= app.nrows { return }
+    at = r
+    while r >= 0 && r < app.nrows && app.rows[r].kind != model.ROW_ENTRY { r = r + way }
+    if r < 0 || r >= app.nrows {
+        // Nothing but a heading that way: back to where it was.
+        r = app.cursel
+        if r < 0 || r >= app.nrows { return }
+    }
+    if r != at || string.equals(k, "Home") == 1 || string.equals(k, "End") == 1 {
+        _s = ui.datagrid_select(app.grid, r, 0)
+    }
+    if r != app.cursel || session.is_selected(app, r) == 0 || session.selected_count(app) > 1 { select_to(app, r, mods) }
 }
 
 // A header click sorts by that column; with Shift held it ADDS a key
@@ -405,24 +442,6 @@ toggle_preview(app: *session.App) {
     refresh_preview(app)
 }
 
-// Is this the kind of file a picture viewer would open? The extension says
-// most of them; the first bytes settle the ones it cannot.
-looks_like_image(path: string) -> int {
-    name = fs.path_basename(path)
-    dot = model.index_of_last(name, ".")
-    if dot <= 0 { return 0 }
-    ext = string.to_lower(string.substring(name, dot + 1, string.length(name)))
-    if string.equals(ext, "png") == 1 { return 1 }
-    if string.equals(ext, "jpg") == 1 { return 1 }
-    if string.equals(ext, "jpeg") == 1 { return 1 }
-    if string.equals(ext, "gif") == 1 { return 1 }
-    if string.equals(ext, "bmp") == 1 { return 1 }
-    if string.equals(ext, "webp") == 1 { return 1 }
-    if string.equals(ext, "tiff") == 1 { return 1 }
-    if string.equals(ext, "heic") == 1 { return 1 }
-    return 0
-}
-
 // Is this a document rather than a blob? The first eight thousand bytes
 // say: text in any encoding Aether knows, or not text.
 looks_like_text(path: string) -> int {
@@ -453,7 +472,8 @@ preview_follow(app: *session.App) {
 
 // What a page was drawn from goes with it.
 wipe(app: *session.App, box: ui.Widget) {
-    if app.shared.md_view != null { mdview.view_drop(app.shared.md_view as *mdview.View) }
+    if app.shared.md_view != null { markdown.markdown_free(app.shared.md_view as *markdown.Markdown) }
+    app.shared.md_view = null
     ui.clear_children(box)
 }
 
@@ -479,8 +499,7 @@ refresh_preview(app: *session.App) {
         return
     }
     if picked > 1 {
-        add_text(box, "${picked} items picked")
-        add_text(box, model.format_size(session.selection_size(app), app.shared.size_units))
+        show_several(app, box, picked)
         return
     }
 
@@ -499,18 +518,57 @@ refresh_preview(app: *session.App) {
     draw_file(app, box, e.path, fs.path_dirname(e.path))
 }
 
+// Several at once: what they come to.
+const KINDS_SHOWN = 8
+
+show_several(app: *session.App, box: ui.Widget, picked: int) {
+    s = summing.sum_new()
+    for (i = 0; i < app.nrows; i++) {
+        if session.is_selected(app, i) == 0 || app.rows[i].kind != model.ROW_ENTRY { continue }
+        e = session.entry_at(app, i)
+        folder = 0
+        if e.kind == model.KIND_DIR { folder = 1 }
+        long dated = 0
+        if e.sized == 1 { dated = e.mtime }
+        summing.sum_add(s, model.kind_label(e), folder, e.size, dated)
+    }
+    units = app.shared.size_units
+    add_text(box, "${picked} items picked") { ui.font_bold() }
+    add_text(box, summing.sum_counts(s))
+    size = model.format_size(s.size, units)
+    if s.unsized > 0 { size = "${size}, without what is in the folders" }
+    add_text(box, size)
+    if s.newest != 0 {
+        a = model.format_date(s.oldest, app.now)
+        b = model.format_date(s.newest, app.now)
+        if string.equals(a, b) == 1 { add_text(box, "changed ${a}") }
+        else { add_text(box, "changed from ${a} to ${b}") }
+    }
+    if s.nparts > 1 {
+        parts = summing.sum_parts(s, KINDS_SHOWN)
+        for (i = 0; i < parts.len; i++) {
+            line = "${parts[i].n} × ${parts[i].kind}"
+            if parts[i].size > 0 { line = "${line} · ${model.format_size(parts[i].size, units)}" }
+            add_text(box, line)
+        }
+        if s.nparts > parts.len { add_text(box, "and ${s.nparts - parts.len} other kinds") }
+    }
+    summing.sum_free(s)
+}
+
 // `from` is the folder it was in, or "" when this is a copy made to look at.
 draw_file(app: *session.App, box: ui.Widget, path: string, from: string) {
     if looks_like_markdown(path) == 1 && looks_like_text(path) == 1 {
         if show_markdown(app, box, path, from) == 1 { return }
     }
-    if looks_like_image(path) == 1 {
+    if viewer.looks_like_image(path) == 1 {
         _im = ui.image(box as int, path)
         ui.image_fill(_im, "contain")
         ui.image_size(_im, 300, 220)
+        if string.length(from) > 0 { see_on_click(app, _im, path) }
         return
     }
-    if looks_like_text(path) == 1 {
+    if looks_like_text(path) == 1 || string.length(encoding_of(app, path)) > 0 {
         show_text_preview(app, box, path)
         return
     }
@@ -603,16 +661,17 @@ show_markdown(app: *session.App, box: ui.Widget, path: string, from: string) -> 
     }
     shown, enc = encoding.text_to_utf8(string.bytes(data))
     if string.equals(enc, "binary") == 0 { data = shown }
-    if s.md_view == null { s.md_view = mdview.view_new() as ptr }
-    inks = mdview.Inks {
+    beside = string.concat(from, "")
+    m = markdown.markdown(box as int, data, beside)
+    s.md_view = m as ptr
+    markdown.markdown_inks(m, markdown.MarkdownInks {
         faint: looks.page_ink(s.look, "faint"), link: looks.page_ink(s.look, "link"),
         code: looks.page_ink(s.look, "code"), head: looks.page_ink(s.look, "head"),
         line: looks.page_ink(s.look, "line")
-    }
-    beside = string.concat(from, "")
-    mdview.view_show(s.md_view as *mdview.View, box, data, beside, inks, |to: string| {
-        follow(session.shell_active(s.shell as *session.Shell), beside, to)
     })
+    markdown.markdown_on_link(m) callback |to: string| {
+        follow(session.shell_active(s.shell as *session.Shell), beside, to)
+    }
     return 1
 }
 
@@ -644,6 +703,97 @@ follow(app: *session.App, beside: string, to: string) {
     session.reveal(app, path)
 }
 
+// ── What text is written in ──────────────────────────────────────────
+//
+// A guess is right for most files and wrong for some whole kinds of them, so
+// what is chosen for one is kept for all that end the same.
+
+const ENCODINGS[] = ["", "utf-8", "utf-16le", "utf-16be", "windows-1252", "latin-1"]
+const NENCODINGS = 6
+
+encoding_label(name: string) -> string {
+    if string.equals(name, "utf-8") == 1 { return "UTF-8" }
+    if string.equals(name, "utf-16le") == 1 { return "UTF-16, low byte first" }
+    if string.equals(name, "utf-16be") == 1 { return "UTF-16, high byte first" }
+    if string.equals(name, "utf-32le") == 1 { return "UTF-32, low byte first" }
+    if string.equals(name, "utf-32be") == 1 { return "UTF-32, high byte first" }
+    if string.equals(name, "windows-1252") == 1 { return "Windows-1252" }
+    if string.equals(name, "latin-1") == 1 { return "Latin-1" }
+    return name
+}
+
+// What the choice is kept under: ".txt", or the name of a file with no
+// ending, "Makefile".
+encoding_key(path: string) -> string {
+    name = string.to_lower(fs.path_basename(path))
+    dot = model.index_of_last(name, ".")
+    if dot <= 0 { return name }
+    return string.substring(name, dot, string.length(name))
+}
+
+// What this one is to be read as, or "" to go by how it looks.
+encoding_of(app: *session.App, path: string) -> string {
+    v, err = map.get_string(app.shared.encodings, encoding_key(path))
+    if string.length(err) != 0 { return "" }
+    return v
+}
+
+// An editor's text ends at a NUL, and the rest of what was asked for with it.
+// They are shown instead, as the sign there is for one.
+nuls_shown(s: string) -> string {
+    n = string.length(s)
+    nuls = 0
+    for (i = 0; i < n; i++) { if string.char_at(s, i) == 0 { nuls = nuls + 1 } }
+    if nuls == 0 { return s }
+    // The sign is three bytes: E2 90 80.
+    buf = bytes.new(n + nuls * 2)
+    at = 0
+    for (i = 0; i < n; i++) {
+        c = string.char_at(s, i)
+        if c == 0 {
+            _a = bytes.set(buf, at, 226)
+            _b = bytes.set(buf, at + 1, 144)
+            _c = bytes.set(buf, at + 2, 128)
+            at = at + 3
+        } else {
+            _d = bytes.set(buf, at, c & 255)
+            at = at + 1
+        }
+    }
+    return bytes.finish(buf, at)
+}
+
+// `guess` is what it looked to be in, when nobody has said.
+encoding_picker(app: *session.App, box: ui.Widget, path: string, guess: string) {
+    key = encoding_key(path)
+    now = encoding_of(app, path)
+    row = hstack(box as int, 6) { }
+    _t = ui.text(row as int, "Read ${key} as")
+    p = ui.picker(row as int) callback |i: int| { encoding_choose(app, key, i) }
+    at = 0
+    for (i = 0; i < NENCODINGS; i++) {
+        label = "Automatic"
+        if i > 0 { label = encoding_label(ENCODINGS[i]) }
+        else if string.equals(guess, "binary") == 1 { label = "Automatic: not text" }
+        else if string.length(guess) > 0 { label = "Automatic: ${encoding_label(guess)}" }
+        ui.picker_add(p as int, p, label)
+        if string.length(now) > 0 && string.equals(ENCODINGS[i], now) == 1 { at = i }
+    }
+    if at > 0 { _s = ui.picker_set_selected(p, at) }
+}
+
+encoding_choose(app: *session.App, key: string, i: int) {
+    if i < 0 || i >= NENCODINGS { return }
+    was, _e = map.get_string(app.shared.encodings, key)
+    // Being set to what it is already, as it is when it is made.
+    if string.equals(was, ENCODINGS[i]) == 1 { return }
+    if i == 0 { map.map_remove(app.shared.encodings, key) }
+    else { map.map_put(app.shared.encodings, key, ENCODINGS[i]) }
+    session.tab_save(app)
+    // Not from under the picker that is saying so.
+    _t = ui.timer_once(1, || { refresh_preview(session.shell_active(app.shared.shell as *session.Shell)) })
+}
+
 // The text of a document, in a read-only editor with its lines numbered.
 show_text_preview(app: *session.App, box: ui.Widget, path: string) {
     // One byte more than is shown, which is how it knows there was more.
@@ -656,12 +806,17 @@ show_text_preview(app: *session.App, box: ui.Widget, path: string) {
         data = string.substring(data, 0, PREVIEW_BYTES)
         add_text(box, "the first ${PREVIEW_BYTES} bytes")
     }
-    // Shown as UTF-8 whatever it was written in, and saying so when it was
-    // something else.
-    shown, enc = encoding.text_to_utf8(string.bytes(data))
-    if string.equals(enc, "binary") == 0 {
-        data = shown
-        if string.equals(enc, "utf-8") == 0 { add_text(box, "read as ${enc}") }
+    // Shown as UTF-8 whatever it was written in: what somebody said it was
+    // in, or what it looks to be.
+    as_ = encoding_of(app, path)
+    if string.length(as_) == 0 {
+        shown, enc = encoding.text_to_utf8(string.bytes(data))
+        if string.equals(enc, "binary") == 0 { data = shown }
+        encoding_picker(app, box, path, enc)
+    } else {
+        shown, derr = encoding.text_decode(string.bytes(data), as_)
+        if string.length(derr) == 0 { data = nuls_shown(shown) }
+        encoding_picker(app, box, path, "")
     }
     ta = ui.textarea(box as int, "", null)
     ui.textarea_set_text(ta, data)
@@ -680,6 +835,7 @@ show_hex(app: *session.App, box: ui.Widget, path: string) {
         add_text(box, err)
         return
     }
+    encoding_picker(app, box, path, "binary")
     n = string.length(data)
     out = ""
     for (row = 0; row * 16 < n; row++) {

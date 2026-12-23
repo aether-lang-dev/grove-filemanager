@@ -1,0 +1,46 @@
+// spec_summing — what several files come to together.
+
+import std.spec
+import std.string
+import summing
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "several files together") {
+        spec.it("counts files and folders, and adds them up") callback {
+            s = summing.sum_new()
+            summing.sum_add(s, "Txt", 0, 10, 500)
+            summing.sum_add(s, "Folder", 1, 0, 900)
+            summing.sum_add(s, "Folder", 1, 70, 0)
+            spec.assert_str_eq(summing.sum_counts(s), "1 file, 2 folders", "in words")
+            spec.assert_true(s.size == 80, "the size")
+            spec.assert_eq(s.unsized, 1, "one folder not added up")
+            spec.assert_true(s.oldest == 500 && s.newest == 900, "from when to when, leaving out what has no date")
+            summing.sum_free(s)
+        }
+        spec.it("has the kinds that take most room first") callback {
+            s = summing.sum_new()
+            summing.sum_add(s, "Txt", 0, 10, 0)
+            summing.sum_add(s, "Jpg", 0, 300, 0)
+            summing.sum_add(s, "Txt", 0, 20, 0)
+            summing.sum_add(s, "Log", 0, 0, 0)
+            summing.sum_add(s, "Bak", 0, 0, 0)
+            p = summing.sum_parts(s, 9)
+            spec.assert_eq(p.len, 4, "four kinds")
+            spec.assert_str_eq(p[0].kind, "Jpg", "the biggest")
+            spec.assert_str_eq("${p[1].kind} ${p[1].n} ${p[1].size}", "Txt 2 30", "then two together")
+            spec.assert_str_eq("${p[2].kind} ${p[3].kind}", "Bak Log", "and by name")
+            spec.assert_eq(summing.sum_parts(s, 2).len, 2, "no more than are asked for")
+            spec.assert_true(s.oldest == 0, "no dates, no range")
+            summing.sum_free(s)
+        }
+        spec.it("holds any number of kinds") callback {
+            s = summing.sum_new()
+            for (i = 0; i < 100; i++) { summing.sum_add(s, "k${i % 50}", 0, i, 0) }
+            spec.assert_eq(s.nparts, 50, "fifty")
+            spec.assert_str_eq(summing.sum_parts(s, 1)[0].kind, "k49", "in order")
+            summing.sum_free(s)
+        }
+    }
+    return spec.run_summary(fw)
+}

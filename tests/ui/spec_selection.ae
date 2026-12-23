@@ -1,5 +1,6 @@
 // spec_selection — what is selected stays what was picked, whatever happens
 // to the rows; and a selection saved by name comes back.
+// It needs a window up: see run_tests.sh.
 
 import std.spec
 import std.string
@@ -211,6 +212,13 @@ cell_in(gid: int, text: string) -> int {
     if g == null { json.json_free(v); return 0 }
     gx = uidriver.field_int(g, "x")
     gw = uidriver.field_int(g, "w")
+    // Just split, a pane says it is as wide as it was until it is laid out
+    // again: it ends where the next one starts.
+    all = shown_grids()
+    for (i = 0; i < all.len; i++) {
+        nx = uidriver.widget_int_field_by_id(all[i], "x")
+        if nx > gx && nx - 1 < gx + gw { gw = nx - 1 - gx }
+    }
     gy = uidriver.field_int(g, "y")
     gh = uidriver.field_int(g, "h")
     found = 0

@@ -1,0 +1,112 @@
+// summing — what a number of files comes to: how many of each kind, how
+// big, and from when to when. No window in it.
+
+exports(Sum, Part, sum_new, sum_add, sum_parts, sum_counts, sum_free)
+
+import std.string
+import std.map
+
+struct Part {
+    kind: string
+    n: int
+    size: long
+}
+
+struct Sum {
+    files: int
+    folders: int
+    unsized: int       // folders nobody has added up
+    size: long
+    oldest: long       // 0 while no date is known
+    newest: long
+    parts: Part[]      // in the order they turned up
+    nparts: int
+    at: ptr            // kind -> its place in parts
+}
+
+sum_new() -> *Sum {
+    s = heap.new(Sum)
+    s.files = 0
+    s.folders = 0
+    s.unsized = 0
+    s.size = 0
+    s.oldest = 0
+    s.newest = 0
+    s.parts = make([]Part, 16)
+    s.nparts = 0
+    s.at = map.map_new()
+    return s
+}
+
+sum_free(s: *Sum) {
+    map.map_free(s.at)
+    heap.free(s)
+}
+
+sum_add(s: *Sum, kind: string, folder: int, size: long, mtime: long) {
+    if folder == 1 {
+        s.folders = s.folders + 1
+        if size == 0 { s.unsized = s.unsized + 1 }
+    } else { s.files = s.files + 1 }
+    s.size = s.size + size
+    if mtime != 0 {
+        if s.oldest == 0 || mtime < s.oldest { s.oldest = mtime }
+        if mtime > s.newest { s.newest = mtime }
+    }
+    was, err = map.get_string(s.at, kind)
+    if string.length(err) == 0 && string.length(was) > 0 {
+        i, _e = string.to_int(was)
+        s.parts[i].n = s.parts[i].n + 1
+        s.parts[i].size = s.parts[i].size + size
+        return
+    }
+    if s.nparts == s.parts.len {
+        more = make([]Part, s.nparts * 2)
+        for (i = 0; i < s.nparts; i++) { more[i] = s.parts[i] }
+        s.parts = more
+    }
+    s.parts[s.nparts] = Part { kind: string.concat(kind, ""), n: 1, size: size }
+    map.map_put(s.at, kind, string.from_int(s.nparts))
+    s.nparts = s.nparts + 1
+}
+
+// The kinds that take most room first; of two that take the same, the one
+// there are more of, and then by name. As many as `most`.
+sum_parts(s: *Sum, most: int) -> Part[] {
+    n = s.nparts
+    if n > most { n = most }
+    out = make([]Part, n)
+    used = make([]int, s.nparts)
+    for (k = 0; k < n; k++) {
+        best = -1
+        for (i = 0; i < s.nparts; i++) {
+            if used[i] == 1 { continue }
+            if best < 0 || ahead(s.parts[i], s.parts[best]) { best = i }
+        }
+        used[best] = 1
+        out[k] = s.parts[best]
+    }
+    return out
+}
+
+ahead(a: Part, b: Part) -> bool {
+    if a.size != b.size { return a.size > b.size }
+    if a.n != b.n { return a.n > b.n }
+    return string.compare(a.kind, b.kind) < 0
+}
+
+// "3 files, 1 folder"
+sum_counts(s: *Sum) -> string {
+    out = ""
+    if s.files > 0 { out = many(s.files, "file") }
+    if s.folders > 0 {
+        if s.files > 0 { out = "${out}, " }
+        out = "${out}${many(s.folders, "folder")}"
+    }
+    return out
+}
+
+many(n: int, word: string) -> string {
+    if n == 1 { return "1 ${word}" }
+    return "${n} ${word}s"
+}

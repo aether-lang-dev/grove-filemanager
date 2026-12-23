@@ -19,8 +19,15 @@
 # printed is shown whole, in order.
 set -u
 
+# Headless, GTK never puts the window up, so nothing is under the pointer when
+# a file is let go. A spec that says "needs a window up" has one on Linux, on
+# xvfb's screen when there is no other. The rest stay headless, where a dialog
+# or a link is noted and not opened.
+if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null; then
+    exec xvfb-run -a -s "-screen 0 1400x1000x24" "$0" "$@"
+fi
+
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-. "$ROOT/toolchain.sh"
 export AETHER_LIB_DIR="$ROOT/app:$ROOT/ext/aether-ui/tests/lib:$ROOT/ext/aether-ui"
 WHAT="${1:-all}"
 ONLY="${2:-}"
@@ -67,9 +74,14 @@ ui_one() {     # spec, name, index
     # real one.
     export GROVE_FIXTURE="$own/grove-fixture" GROVE_STATE="$own/state.json"
     export GROVE_TRASH="$own/trash" EXPLORER_START="$own/grove-fixture"
+    # Another run, or anything else, may have it: its app would be the one that
+    # was driven.
+    while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 800)); done
     export AETHER_UI_TEST_PORT=$port
     "$ROOT/tests/fixtures.sh" > /dev/null || { echo "fixture failed"; return 1; }
-    AETHER_UI_HEADLESS=1 "$ROOT/build/grove" > "$ROOT/build/.spec_$name.log" 2>&1 &
+    local headless=1
+    if [ "$(uname)" = Linux ] && grep -q "needs a window up" "$ROOT/tests/ui/$name.ae"; then headless=; fi
+    AETHER_UI_HEADLESS="$headless" "$ROOT/build/grove" > "$ROOT/build/.spec_$name.log" 2>&1 &
     app=$!
     # Wait for the driver to say it is listening, and no longer.
     for _ in $(seq 1 100); do
@@ -123,7 +135,7 @@ run_ui() {
     # Only checking for its existence meant a changed app was tested as
     # the binary that was already there — green for the wrong reason.
     if [ ! -x "$ROOT/build/grove" ] ||
-       [ -n "$(find "$ROOT/app" "$ROOT/toolchain.sh" -type f -newer "$ROOT/build/grove")" ]; then
+       [ -n "$(find "$ROOT/app" -type f -newer "$ROOT/build/grove")" ]; then
         echo "── ui    building"
         "$ROOT/build.sh" || { echo "build failed"; fails=$((fails + 1)); return 1; }
     fi

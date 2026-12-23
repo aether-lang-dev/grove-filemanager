@@ -13,7 +13,7 @@
 exports(
     take_dropped,
     spot_add, spot_clear, spot_count, carry, drop_verb,
-    SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB, SPOT_PLACE
+    SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB, SPOT_PLACE, SPOT_DRIVE, dragging
 )
 
 import std.fs
@@ -40,6 +40,7 @@ const SPOT_MARK = 1
 const SPOT_TAB = 2
 const SPOT_CRUMB = 3
 const SPOT_PLACE = 4
+const SPOT_DRIVE = 5
 
 const SLOP = 4             // less than this and it was a click
 
@@ -134,6 +135,13 @@ carry_of(s: *Shared) -> *Carry {
     d.lit_pane = null
     s.carry = d as ptr
     return d
+}
+
+// Is something being carried now? What it is carried in stays from one drag to
+// the next, so its being there says nothing.
+dragging(s: *Shared) -> int {
+    if s.carry == null { return 0 }
+    return (s.carry as *Carry).on
 }
 
 // The grid's on_drag: phase 0 is the press, at (x, y) in the grid; 1 a move

@@ -1,0 +1,250 @@
+// picturing — how a picture is looked at: how big, which part, which way up.
+//
+// The arithmetic of it and the pixels, and no window: the viewer beside it
+// draws what this says. The keys and the range of the zoom are
+// FileManagerNet's.
+//
+// A picture is turned by quarters and mirrored by making another of it, for
+// the canvas draws pixels only the way up they are.
+
+exports(
+    Look, look_new, look_stage, look_fit, look_actual, look_zoom, look_pan,
+    look_turn, look_mirror, look_upright, look_box, look_wide, look_tall,
+    look_spills, look_percent,
+    turned, halved, see_through, checks
+)
+
+import std.mem
+
+extern malloc(size: int) -> ptr
+
+const LEAST = 0.05
+const MOST = 16.0
+const SWELL = 4.0      // how far a small picture is blown up to fit
+
+struct Look {
+    w: int             // the picture's own pixels
+    h: int
+    quarters: int      // clockwise, 0 to 3, and then
+    mirrored: int      // left for right
+    scale: float       // points to a pixel
+    x: float           // how far its middle is from the stage's
+    y: float
+    sw: float          // the stage
+    sh: float
+    fitted: int        // 1 while it follows the size of the stage
+}
+
+look_new(w: int, h: int, sw: float, sh: float) -> *Look {
+    k = heap.new(Look)
+    k.w = w
+    k.h = h
+    k.quarters = 0
+    k.mirrored = 0
+    k.scale = 1.0
+    k.x = 0.0
+    k.y = 0.0
+    k.sw = sw
+    k.sh = sh
+    k.fitted = 1
+    look_fit(k)
+    return k
+}
+
+// Its size as it is turned.
+look_wide(k: *Look) -> int {
+    if k.quarters % 2 == 1 { return k.h }
+    return k.w
+}
+
+look_tall(k: *Look) -> int {
+    if k.quarters % 2 == 1 { return k.w }
+    return k.h
+}
+
+look_stage(k: *Look, sw: float, sh: float) {
+    k.sw = sw
+    k.sh = sh
+    if k.fitted == 1 { look_fit(k) } else { hold(k) }
+}
+
+// All of it, as big as there is room for.
+look_fit(k: *Look) {
+    k.fitted = 1
+    k.x = 0.0
+    k.y = 0.0
+    if k.w <= 0 || k.h <= 0 { return }
+    s = k.sw / (look_wide(k) / 1.0)
+    t = k.sh / (look_tall(k) / 1.0)
+    if t < s { s = t }
+    if s > SWELL { s = SWELL }
+    if s <= 0.0 { s = LEAST }
+    k.scale = s
+}
+
+look_actual(k: *Look) {
+    k.fitted = 0
+    k.scale = 1.0
+    k.x = 0.0
+    k.y = 0.0
+}
+
+// Bigger or smaller by `by`, and what is at (px, py) of the stage stays there.
+look_zoom(k: *Look, by: float, px: float, py: float) {
+    // A very big picture fits at less than the least.
+    least = LEAST
+    if k.scale < least { least = k.scale }
+    to = k.scale * by
+    if to < least { to = least }
+    if to > MOST { to = MOST }
+    cx = px - k.sw / 2.0
+    cy = py - k.sh / 2.0
+    k.x = cx - (cx - k.x) * (to / k.scale)
+    k.y = cy - (cy - k.y) * (to / k.scale)
+    k.scale = to
+    k.fitted = 0
+    hold(k)
+}
+
+look_pan(k: *Look, dx: float, dy: float) {
+    k.x = k.x + dx
+    k.y = k.y + dy
+    hold(k)
+}
+
+// It cannot be pushed off the stage: to its edge, and in the middle along a
+// side where all of it shows.
+hold(k: *Look) {
+    mx = ((look_wide(k) / 1.0) * k.scale - k.sw) / 2.0
+    my = ((look_tall(k) / 1.0) * k.scale - k.sh) / 2.0
+    if mx < 0.0 { mx = 0.0 }
+    if my < 0.0 { my = 0.0 }
+    if k.x > mx { k.x = mx }
+    if k.x < 0.0 - mx { k.x = 0.0 - mx }
+    if k.y > my { k.y = my }
+    if k.y < 0.0 - my { k.y = 0.0 - my }
+}
+
+// Is there more of it than shows? A hair over is not.
+look_spills(k: *Look) -> int {
+    if (look_wide(k) / 1.0) * k.scale > k.sw + 0.5 { return 1 }
+    if (look_tall(k) / 1.0) * k.scale > k.sh + 0.5 { return 1 }
+    return 0
+}
+
+look_percent(k: *Look) -> int {
+    return (k.scale * 100.0 + 0.5) as int
+}
+
+// A quarter clockwise, or back with -1. What was in the middle still is.
+look_turn(k: *Look, by: int) {
+    // Mirrored, a turn of the pixels goes the other way round.
+    q = by
+    if k.mirrored == 1 { q = 0 - by }
+    k.quarters = (k.quarters + q + 8) % 4
+    was = k.x
+    if by > 0 { k.x = 0.0 - k.y; k.y = was } else { k.x = k.y; k.y = 0.0 - was }
+    if k.fitted == 1 { look_fit(k) } else { hold(k) }
+}
+
+// Left for right; or top for bottom, which is that and half a turn.
+look_mirror(k: *Look, upside: int) {
+    k.mirrored = 1 - k.mirrored
+    if upside == 1 {
+        k.quarters = (k.quarters + 2) % 4
+        k.y = 0.0 - k.y
+    } else { k.x = 0.0 - k.x }
+}
+
+look_upright(k: *Look) {
+    k.quarters = 0
+    k.mirrored = 0
+    look_fit(k)
+}
+
+// Where it is drawn: left, top, width, height.
+look_box(k: *Look) -> (float, float, float, float) {
+    w = (look_wide(k) / 1.0) * k.scale
+    h = (look_tall(k) / 1.0) * k.scale
+    return (k.sw - w) / 2.0 + k.x, (k.sh - h) / 2.0 + k.y, w, h
+}
+
+// ── Pixels ───────────────────────────────────────────────────────────
+//
+// Four bytes each: red, green, blue and how solid. What is made here is the
+// caller's to free, and null when there is no memory for it.
+
+// The picture turned by quarters, clockwise, and then mirrored.
+turned(px: ptr, w: int, h: int, quarters: int, mirrored: int) -> ptr {
+    dw = w
+    dh = h
+    if quarters % 2 == 1 { dw = h; dh = w }
+    out = malloc(w * h * 4)
+    if out == null { return null }
+    at = 0
+    for (y = 0; y < dh; y++) {
+        // Along a row of the new one, what it is made of is so far apart.
+        from = y * w
+        step = 1
+        if quarters == 1 { from = (h - 1) * w + y; step = 0 - w }
+        if quarters == 2 { from = (h - 1 - y) * w + w - 1; step = -1 }
+        if quarters == 3 { from = w - 1 - y; step = w }
+        if mirrored == 1 {
+            from = from + step * (dw - 1)
+            step = 0 - step
+        }
+        for (x = 0; x < dw; x++) {
+            _s = mem.set_int_unchecked(out, at, mem.get_int_unchecked(px, from * 4))
+            at = at + 4
+            from = from + step
+        }
+    }
+    return out
+}
+
+// The same at half the size, each pixel four of them: what a picture of
+// thousands of pixels is drawn from while it is shown small.
+halved(px: ptr, w: int, h: int) -> ptr {
+    dw = w / 2
+    dh = h / 2
+    if dw < 1 || dh < 1 { return null }
+    out = malloc(dw * dh * 4)
+    if out == null { return null }
+    at = 0
+    for (y = 0; y < dh; y++) {
+        from = y * 2 * w * 4
+        for (x = 0; x < dw; x++) {
+            for (c = 0; c < 4; c++) {
+                under = from + c + w * 4
+                sum = mem.get_byte_unchecked(px, from + c) + mem.get_byte_unchecked(px, from + c + 4)
+                sum = sum + mem.get_byte_unchecked(px, under) + mem.get_byte_unchecked(px, under + 4)
+                _s = mem.set_byte_unchecked(out, at, (sum + 2) / 4)
+                at = at + 1
+            }
+            from = from + 8
+        }
+    }
+    return out
+}
+
+// Can anything be seen through it?
+see_through(px: ptr, w: int, h: int) -> int {
+    n = w * h * 4
+    for (i = 3; i < n; i = i + 4) {
+        if mem.get_byte_unchecked(px, i) != 255 { return 1 }
+    }
+    return 0
+}
+
+// What shows behind one that can be: squares, one pixel each.
+checks(w: int, h: int) -> ptr {
+    out = malloc(w * h * 4)
+    if out == null { return null }
+    for (i = 0; i < w * h; i++) {
+        v = 255
+        if (i % w + i / w) % 2 == 1 { v = 214 }
+        for (c = 0; c < 3; c++) { _s = mem.set_byte_unchecked(out, i * 4 + c, v) }
+        _a = mem.set_byte_unchecked(out, i * 4 + 3, 255)
+    }
+    return out
+}

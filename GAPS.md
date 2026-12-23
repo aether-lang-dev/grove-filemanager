@@ -472,24 +472,49 @@ Nothing is missing upstream: taking on that package is Grove's to decide.
 - **A grid's selection and header colours are fixed**, and light. Ours are
   said by `cell_style`, with the grid's own switched off (`view_only`); the
   headers are coloured again whenever the columns change.
-- **An app that is killed mid-copy leaves its `.grove-part-` file** beside
-  where the copy was going. Nothing looks for old ones yet.
 - **A field of one line cannot be asked for its keys.** `onkey` is for text
   areas and does nothing, without a word, on a `textfield`. `window_on_key`
   and the focus do instead (`listen`, in `explorer`).
 
-### Markdown belongs in aether-ui (2026-12-23)
+### A label with several kinds of word in it (2026-12-23)
 
-aether-ui's `docs/design/toolkit-envy.md` lists "rich text display" as missing
-and says to extract a text tier when a second program needs one. Its Markdown
-editor, `apps/maerkdown`, was the first; Grove is the second.
+The Markdown reader and view Grove wrote are in aether-ui now, as `ui.mdtext`
+and `ui.markdown`. What is still missing is under them: a label made of runs
+(bold, italic, code and links in one wrapped, selectable label). For want of
+it `ui.markdown` breaks its own lines, one label for each run, so the words on
+a page cannot be selected and a long page is slow to add to. It is F2.5's
+`richtext(segments)` in aether-ui's `docs/design/toolkit-envy.md`.
 
-Smallest API: `markdown(src) { ... }`, from Grove's `app/mdtext` and
-`app/mdview`, which import only `std` and `ui`. Below that, the piece that is
-really missing is a label made of runs (`text_runs`): bold, italic, code and
-links in one wrapped, selectable label. `mdview` breaks its own lines for want
-of it, one label for each run, and that is most of its code.
+### What the picture viewer waits on, and the keyboard (2026-12-23)
 
-`maerkdown`'s own reader is not a substitute. It is an editor's: a line is a
-block, and it has no links, tables, quotes or numbered lists. It is also why
-this should not replace it.
+- **On a Mac a shortcut with Shift and a letter fires the one without it, and
+  F2 does nothing.** `event_to_combo` in `aether_ui_macos.m` drops Shift for
+  any key that is not one of six it names, and does not name the function
+  keys: a person's Cmd+Shift+Z arrives as `cmd+z` and undoes instead of
+  redoing; Cmd+Shift+P reaches nothing. The driver's `/window/key` goes
+  another way unless it is given `real=1`, so specs pass. The cure is there:
+  name every key as `aeui_key_name_for_event` does, and drop Shift only for
+  characters that are not letters.
+  aether-ui-m6 has this one in hand.
+- **GTK does not know half of the keys as they are written.** `Space`,
+  `Cmd+[`, `Cmd+↑`, `Cmd+Shift+.` and `Cmd+Backspace` are refused with a line
+  on stderr; `Cmd+Option+P` is taken for `Cmd+P`, without a word. The same
+  names work on a Mac. `keynames` puts them in GTK's words, and has Ctrl do
+  what Super does. The driver answers `"fired":true` for all of them.
+- **`/canvas/{id}/pixel` for a canvas in a sheet** takes it to be 400 by 300 on
+  GTK, and past that reads -1, which is white. Give it `w` and `h`.
+- **`focused_widget` is only ever about the main window.** With a sheet up, a
+  grid that had the focus goes on taking the arrows, Home and End.
+  `sheet_show` moves the focus to a speck in the status bar, and
+  `sheet_close` puts it back.
+- **A canvas in a sheet does not get the arrows on a Mac** from the driver's
+  real keys: something in AppKit has them first. The viewer takes its keys
+  from `window_on_key`, and claims them.
+- **No pinch.** `canvas_on_scroll` has no fellow for a trackpad's magnify.
+- **On GTK a window that is `AETHER_UI_HEADLESS` is never put up**, so
+  `widget_shown_rect` is empty and no drop lands; `run_tests.sh` uses a
+  virtual screen there instead. And the driver's `/focus` marks a text field
+  as having the focus without the field being sent real keys.
+- **A variable called `linux` does not build on Linux** (Aether 0.1020.0): it
+  goes into the C as it is, where gcc has it defined as 1. `unix` too, one
+  would think.

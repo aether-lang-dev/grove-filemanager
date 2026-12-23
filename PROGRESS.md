@@ -716,9 +716,10 @@ the pane's own bar, which keeps the path and the filter.
 
 ### Markdown (2026-12-23)
 
-`mdtext` reads it and `mdview` draws it. Neither knows anything of Grove, so
-that both can be lifted into aether-ui as they are; GAPS.md has the case.
-`views` adds the button to the source, the colours, and what a link does.
+The toolkit's `ui.mdtext` reads it and `ui.markdown` draws it. Both were
+written here and moved to aether-ui the same day, with the reader's tests.
+They are not a port of anything. `views` adds the button to the source, the
+colours, and what a link does.
 
 - The toolkit has no label with two kinds of word in it. A block all of a kind
   is one label that wraps; any other has its lines broken by measuring words.
@@ -808,6 +809,72 @@ Two of those reds were the app's, found by the specs rather than by
 reading: the strip went on showing the folder a tab had left when the tab
 was renamed, and the state file said which tab was active *before* the
 switch rather than after it.
+
+## A picture on its own, and the list by the keyboard (2026-12-23)
+
+`viewer` shows one picture in a sheet, with the others in the folder either
+side of it, in the order they are listed: Space, or a click on it in the
+preview or the gallery. It zooms (5% to 1600%, about the pointer), pans,
+turns by quarters, mirrors, and leaves the last one looked at selected.
+`picturing` has the arithmetic and the pixels, and no window. A picture in an
+archive is taken out to a temporary folder, read, and that is removed.
+
+- Reading and decoding are off the window's thread, one at a time; stepping
+  quickly shows the last one asked for.
+- A side past 2,400 pixels is drawn from a halved copy until it is zoomed into.
+  A 5000 by 3500 photo moves in about 15 ms a step and turns in under 80.
+
+The arrows moved the grid's cursor and not Grove's selection, so Return opened
+one file while F2, Space and the preview had another. `follow_key` ties them,
+with Shift for a run, and Home and End for the first and last file. The list
+has the keys back when a rename, a name row or the palette is put away, and
+lets go of them while a sheet is up.
+
+`spec_picturing` (10), `spec_picture` (8) and `spec_keys` (4).
+
+## What text is read as, and several files at once (2026-12-23)
+
+Over the text of a file in the preview is what it is read as. "Automatic"
+says what the guess was. Anything else chosen is kept, in the state file, for
+all that end the same: `.log`, or a whole name where there is no ending. A
+file that did not look like text can be read as some, its NULs shown as ␀.
+Only the preview goes by it; a search and a comparison still guess.
+
+With several picked the preview counts files and folders, adds them up, says
+when they were changed from and to, and lists the eight kinds that take most
+room (`summing`, no window in it). A folder nobody has added up is said to be
+left out.
+
+`spec_summing` (3) and `spec_preview` (5).
+
+## The keys on Linux (2026-12-23)
+
+Back, forward, up, trash, delete, hidden files, tree depth and the picture
+viewer had keys that did nothing on Linux, and Preview was on Super+P. GTK
+could not read their names. `keynames` gives it ones it can, and Ctrl works
+wherever Super does, as a desktop keeps many of the Super keys for itself.
+The menus still show Cmd. Tried with keys sent through the X server.
+
+`spec_keynames` (3).
+
+## Disks that come and go, and copies that were cut off (2026-12-23)
+
+The disks in the sidebar are asked for every three seconds, behind the window
+(`drives`). A row is made or taken away only when a disk is, and how full each
+is keeps up. On Linux what is under `/media`, `/run/media` and `/mnt` is there
+too; it had only the root.
+
+A copy is written as `.grove-part-…` until it is whole, and one that was killed
+leaves that behind, where nobody sees it. A folder with some says so on the
+status line, once they have not been written to for an hour; File, Clear
+Unfinished Copies puts them in the trash, and undo has them back. Grove never
+clears them by itself, as another window may be at one.
+
+Two faults found on the way. A folder stopped being watched after the first
+press of the mouse in its list. And opening a row that is no folder in the
+tree kept a note of the selection that the next listing went back to.
+
+`spec_drives` (3), `spec_disks` (3).
 
 ## Known shortfalls
 

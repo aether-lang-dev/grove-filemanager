@@ -90,7 +90,7 @@ Fixing them turned up more, also fixed:
 **Update, 2026-12-23.** Defects 8 and 11 and the undo of §5 are done too, as
 the first slice of step 12: file work is queued off the UI thread, copies
 are checked by size, and Undo takes a batch back. Grove now builds with PR
-4171's commit (`toolchain.sh`), so tags are on the files themselves,
+4171's commit (since then, with the released 0.1020.0), so tags are on the files themselves,
 encodings are read and user actions are let go. Two more faults came to
 light on the way: the search bar's Kind and Content buttons never showed
 what they were set to, and every message about a file operation, errors

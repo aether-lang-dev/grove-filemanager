@@ -28,12 +28,12 @@ exports(
     cycle_gallery_size, apply_layout, layout_apply, set_folders_first,
     set_fold_case, set_fuzzy, row_at, sheet_show, sheet_close, entry_at, selected_count,
     selection_size, selected_kind, all_selected_match, is_selected,
-    set_selected, toggle_selected, clear_selection, select_all,
-    select_matching, invert_selection, move_cursor, cursor_row,
+    set_selected, toggle_selected, clear_selection, select_all, select_paths,
+    select_matching, invert_selection, cursor_row,
     open_cursor, activate_row, status_text, set_status, set_message,
     history_label, selected_paths, entry_of, copy_selected, cut_selected, paste,
     rename_at, rename_path, tag_selection, new_folder, new_file, duplicate_selected,
-    trash_selected, put_back_picked, delete_paths, undo_last, queue_plan, save_text, job_busy, job_text,
+    trash_selected, clear_parts, put_back_picked, delete_paths, undo_last, queue_plan, save_text, job_busy, job_text,
     job_fraction, job_paused, job_pause, job_stop, redo_last, WAIT_SHOWN, jobs_waiting,
     jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end, look_again, watch_pane, take_dropped, tags_for, begin_batch,
     resolve_and_apply, reload, start_search, stop_search, close_results,
@@ -50,7 +50,7 @@ exports(
     bookmark_move, bookmark_group, stash_add, stash_take, stash_clear, stash_show, stash_fill,
     stash_bring, pick_save, pick_restore, pick_forget, in_archive, keep_out, real_folder,
     spot_add, spot_clear, carry, SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB,
-    SPOT_PLACE
+    SPOT_PLACE, SPOT_DRIVE, dragging
 )
 
 import std.list
@@ -77,8 +77,8 @@ import listing (
     apply_layout, layout_apply, toggle_tree, toggle_expand,
     tree_cycle_depth, tree_collapse, toggle_flat, toggle_hidden,
     set_filter, set_folders_first, set_fold_case, set_fuzzy,
-    toggle_selected, select_all, select_matching, invert_selection,
-    selected_kind, all_selected_match, move_cursor, activate_row,
+    toggle_selected, select_all, select_paths, select_matching, invert_selection,
+    selected_kind, all_selected_match, activate_row,
     open_cursor, reload, look_again, watch_pane, reveal
 )
 import tabbing (
@@ -93,7 +93,7 @@ import tabbing (
 )
 import jobs (
     copy_selected, cut_selected, paste, run_batch, tag_selection, tags_for,
-    rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected,
+    rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected, clear_parts,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, job_stop, undo_last, redo_last,
     WAIT_SHOWN, jobs_waiting, jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end,
@@ -106,7 +106,7 @@ import shelving (
 )
 import dropping (
     take_dropped,     spot_add, spot_clear, carry, SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB,
-    SPOT_PLACE
+    SPOT_PLACE, SPOT_DRIVE, dragging
 )
 import sizing (
     size_pane, size_label, sizes_toggle

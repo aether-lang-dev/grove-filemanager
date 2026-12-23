@@ -1,0 +1,41 @@
+// spec_drives — which of the things mounted are disks a person would go to.
+
+import std.spec
+import std.string
+import drives
+
+joined(l: string[]) -> string {
+    out = ""
+    for (i = 0; i < l.len; i++) { out = "${out}${l[i]} " }
+    return out
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "the disks there are") {
+        spec.it("are the root and what was plugged in") callback {
+            mac = ["/", "/dev", "/System/Volumes/Data", "/Volumes/Stick", "/private/var/x"]
+            spec.assert_str_eq(joined(drives.drives_among(mac)), "/ /Volumes/Stick ", "on a Mac")
+            nix = ["/proc", "/", "/boot", "/run/user/1000", "/run/media/ann/Stick", "/media/cd", "/mnt/nas", "/home"]
+            spec.assert_str_eq(joined(drives.drives_among(nix)), "/ /run/media/ann/Stick /media/cd /mnt/nas ", "on Linux")
+        }
+        spec.it("leave out one inside another, and one there twice") callback {
+            l = ["/", "/Volumes/A", "/Volumes/A/inner", "/Volumes/AB", "/Volumes/A"]
+            spec.assert_str_eq(joined(drives.drives_among(l)), "/ /Volumes/A /Volumes/AB ", "a name that only starts the same is its own")
+            spec.assert_eq(drives.drive_wanted("/Volumes/"), 0, "the folder they are in is not one")
+        }
+        spec.it("are read from the machine, the root first among them") callback {
+            now = drives.drives_now()
+            spec.assert_true(now.len >= 1, "there is one")
+            found = 0
+            for (i = 0; i < now.len; i++) {
+                if string.equals(now[i].path, "/") == 1 { found = 1 }
+                spec.assert_true(now[i].total >= now[i].free, "no freer than it is big")
+            }
+            spec.assert_eq(found, 1, "the root")
+            spec.assert_eq(drives.drives_same(now, now), 1, "the same as itself")
+            spec.assert_eq(drives.drives_same(now, make([]drives.Drive, 0)), 0, "and not as none")
+        }
+    }
+    return spec.run_summary(fw)
+}

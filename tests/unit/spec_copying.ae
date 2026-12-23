@@ -126,6 +126,14 @@ pieces() {
         }
     }
     _r2 = fs.remove_tree(dir)
+    spec.describe(fw, "the name of a file that is not whole yet") {
+        spec.it("is ours exactly, or it is not one") callback {
+            spec.assert_eq(copying.is_part(".grove-part-1766500000000-0"), 1, "as they are made")
+            bad = [".grove-part-", ".grove-part-12", ".grove-part-12-", ".grove-part--3", ".grove-part-1-2-3",
+                ".grove-part-1-2.txt", ".grove-part-notes", "x.grove-part-1-2", "grove-part-1-2"]
+            for (i = 0; i < bad.len; i++) { spec.assert_eq(copying.is_part(bad[i]), 0, bad[i]) }
+        }
+    }
     return spec.run_summary(fw)
 }
 

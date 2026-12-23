@@ -18,19 +18,22 @@ exports(
     tree_cycle_depth, tree_collapse, toggle_flat, toggle_hidden,
     set_filter, set_folders_first, set_fold_case, set_fuzzy,
     toggle_selected, select_all, select_matching, invert_selection,
-    selected_kind, all_selected_match, move_cursor, activate_row,
-    open_cursor, reload, end_results, select_paths, take_due, reveal, look_again, watch_pane
+    selected_kind, all_selected_match, activate_row,
+    open_cursor, reload, end_results, select_paths, take_due, reveal, look_again, watch_pane, left_parts
 )
 
 import std.string
 import std.fs
 import std.time
 import std.map
+import std.list
 import ui
 import model
 import search
 import tabs
 import inside
+import fsops
+import copying
 import state (
     NCOLS, C_NAME, App, entry_at, is_selected, set_selected, clear_selection,
     set_message, set_status, status_text, count_visible, active_tab,
@@ -370,6 +373,27 @@ history_label(a: *App) -> string {
 }
 // ── The switches ─────────────────────────────────────────────────────
 
+// The copies in this folder that something cut off: Grove killed, a disk
+// pulled out, the power. Written to in the last hour, one may be another
+// window's and still on its way. Their names start with a dot, so nobody would
+// see them otherwise.
+const PART_AGE = 3600
+
+left_parts(a: *App) -> ptr {
+    out = list.list_new()
+    if a.folder == null || in_archive(a) == 1 { return out }
+    if string.equals(a.path, fsops.trash_dir()) == 1 { return out }
+    long now = time.now_ms() / 1000
+    for (i = 0; i < a.folder.count; i++) {
+        e = a.folder.entries[i]
+        if string.starts_with(e.name, copying.PART) == 0 || e.kind == model.KIND_DIR { continue }
+        if copying.is_part(e.name) == 0 || e.sized == 0 { continue }
+        if now - e.mtime < PART_AGE { continue }
+        list.list_add(out, string.concat(e.path, ""))
+    }
+    return out
+}
+
 rebuild(a: *App) {
     if a.folder == null { return }
     hold(a)
@@ -395,6 +419,8 @@ rebuild(a: *App) {
     }
     a.nrows = a.rows.len
     count_visible(a)
+    a.unfinished = 0
+    if a.loading == 0 { a.unfinished = list.list_size(left_parts(a)) }
     grow_selection(a)
     put_back(a)
     refresh(a)
@@ -659,11 +685,11 @@ toggle_tree(a: *App) {
 
 // Open or close the folder under a row.
 toggle_expand(a: *App, r: int) {
-    hold(a)
     if r < 0 || r >= a.nrows { return }
     if a.rows[r].kind != model.ROW_ENTRY { return }
     e = entry_at(a, r)
     if e.kind != model.KIND_DIR && e.kind != model.KIND_SYMLINK { return }
+    hold(a)
     at = -1
     for (i = 0; i < a.tree_open.len; i++) {
         if string.equals(a.tree_open[i], e.path) == 1 { at = i; break }
@@ -928,21 +954,6 @@ all_selected_match(a: *App, pattern: string) -> int {
     return 0
 }
 
-move_cursor(a: *App, delta: int) {
-    if a.nrows == 0 { return }
-    r = a.cursel
-    if r < 0 { r = 0 } else { r = r + delta }
-    step = 1
-    if delta < 0 { step = -1 }
-    while r >= 0 && r < a.nrows && a.rows[r].kind == model.ROW_GROUP {
-        r = r + step
-    }
-    if r < 0 { r = 0 }
-    if r >= a.nrows { r = a.nrows - 1 }
-    a.cursel = r
-    _s = ui.datagrid_select(a.grid, r, 0)
-    set_status(a, status_text(a))
-}
 // ── Opening ──────────────────────────────────────────────────────────
 
 activate_row(a: *App, r: int) {

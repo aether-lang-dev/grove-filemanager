@@ -1,0 +1,136 @@
+// spec_preview — what text is read as, said once for all files that end the
+// same, and what several files come to together.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.encoding
+import std.os (os_getenv)
+import uidriver
+
+fixture() -> string { return os_getenv("GROVE_FIXTURE") }
+
+// The last widget whose text has `t` in it: its id, or 0.
+having(t: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return 0 }
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.contains(uidriver.field_str(w, "text"), t) == 1 { found = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return found
+}
+
+says(t: string) -> int {
+    for (i = 0; i < 40; i++) {
+        if having(t) != 0 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+gone(t: string) -> int {
+    for (i = 0; i < 40; i++) {
+        if having(t) == 0 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+pick(name: string) {
+    for (i = 0; i < 40 && uidriver.widget_id_by_text(name) == 0; i++) { sleep(100) }
+    uidriver.click_widget(uidriver.widget_id_by_text(name))
+    sleep(300)
+}
+
+reread() { _r = uidriver.post_body("/window/key?combo=cmd%2Br&real=1"); sleep(500) }
+
+// The one picker there is: its id.
+picker() -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "picker") == 1 { found = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return found
+}
+
+choose(i: int) {
+    uidriver.post_ok("/widget/${picker()}/set_value?v=${i}", "choose ${i}")
+    sleep(500)
+}
+
+chosen() -> int { return uidriver.widget_int_field_by_id(picker(), "selected") }
+
+saved() -> string {
+    s, _e = fs.read(os_getenv("GROVE_STATE"))
+    return s
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    // UTF-8 both, which is Latin-1 too, with two letters for each accent.
+    _a = fs.write("${fixture()}/one.qqq", "caf\xc3\xa9 one")
+    _b = fs.write("${fixture()}/two.qqq", "caf\xc3\xa9 two")
+    raw, _d = encoding.base64_decode("AAECA/8ABwAAAMgBAACBBgABAgP/AAcAAADIAQAAgQYAAQID/wAHAAAAyAEAAIEGAAECA/8ABwAAAMgBAACBBmVuZCBvZiBpdA==")
+    _c = fs.write("${fixture()}/raw.zzz", raw)
+    reread()
+    _p = uidriver.window_key("cmd%2Balt%2Bp")
+    sleep(400)
+    spec.describe(fw, "what text is read as") {
+        spec.it("is as it looks until somebody says") callback {
+            pick("one.qqq")
+            spec.assert_eq(says("café one"), 1, "as UTF-8")
+            spec.assert_eq(says("Read .qqq as"), 1, "and may be said")
+            spec.assert_eq(chosen(), 0, "automatic")
+        }
+        spec.it("can be chosen, for all that end the same") callback {
+            choose(5)
+            spec.assert_eq(says("cafÃ© one"), 1, "as Latin-1")
+            pick("two.qqq")
+            spec.assert_eq(says("cafÃ© two"), 1, "the other too")
+            spec.assert_eq(chosen(), 5, "and says so")
+            spec.assert_eq(string.contains(saved(), "latin-1"), 1, "kept for next time")
+            pick("notes.txt")
+            spec.assert_eq(says("Read .txt as"), 1, "another ending")
+            spec.assert_eq(chosen(), 0, "is left as it was")
+        }
+        spec.it("goes back to as it looks") callback {
+            pick("two.qqq")
+            choose(0)
+            spec.assert_eq(says("café two"), 1, "as UTF-8 again")
+            spec.assert_eq(string.contains(saved(), "latin-1"), 0, "and nothing is kept")
+        }
+        spec.it("shows as text what did not look like it") callback {
+            pick("raw.zzz")
+            spec.assert_eq(says("Automatic: not text"), 1, "as bytes")
+            spec.assert_eq(says("00000016"), 1, "in lines of sixteen")
+            choose(5)
+            spec.assert_eq(says("end of it"), 1, "as text, past what is not")
+            spec.assert_eq(says("␀"), 1, "which is shown")
+            choose(0)
+            spec.assert_eq(says("00000016"), 1, "and as bytes again")
+        }
+    }
+    spec.describe(fw, "several files") {
+        spec.it("are added up, by kind") callback {
+            pick("one.qqq")
+            _k = uidriver.window_key("cmd%2Ba")
+            sleep(500)
+            spec.assert_eq(says("items picked"), 1, "how many")
+            spec.assert_eq(says(" folders"), 1, "files and folders apart")
+            spec.assert_eq(says("without what is in the folders"), 1, "not claiming the folders' sizes")
+            spec.assert_eq(says("3 × "), 1, "the three of a kind")
+            spec.assert_eq(says("other kinds"), 1, "and only the biggest")
+            pick("one.qqq")
+            spec.assert_eq(gone("items picked"), 1, "one is one")
+        }
+    }
+    return spec.run_summary(fw)
+}

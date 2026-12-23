@@ -86,15 +86,12 @@ on an open question to aether-ui; closing it is a one-word edit).
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
 
-Aether: built from the commit of 0.1020.0 (`bdd2d7c7`), pinned on 2026-12-23
-before its release; it has [aether#4171](https://github.com/aether-lang-dev/aether/pull/4171),
-now merged. `./toolchain.sh` builds it privately under `build/toolchain`
-(once, under a minute) and `build.sh` and `run_tests.sh` use it; the installed
-`ae` is not touched. Delete that script and its two uses when 0.1020.0 or
-later is released.
+Aether: 0.1020.0 or later, as released: it is the first with
+[aether#4171](https://github.com/aether-lang-dev/aether/pull/4171). `build.sh`
+uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was
+built here from its commit, before the release.)
 
-Toolkit state: aether-ui pinned at `6c5d9bbe` (moved from `c1537a4c` to
-take its reply to GAPS.md); `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
+Toolkit state: aether-ui pinned at `df613acd`, which has `ui.markdown`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
 because the toolkit's build now leaves the driver out unless asked for it.
 Measured along the way: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, builds its sorted view in 168 ms; the same folder searches end to
@@ -172,8 +169,15 @@ The **Markdown preview** landed on 2026-12-23: a page by default, its source
 at a press. HTML is dropped and its words kept, nothing is fetched, and a link
 opens a web page or a file beside it and nothing else.
 
-Not landed: a **remembered manual choice** of encoding; **image-viewer keys** (the gallery
-cycles sizes; no zoom/rotate/pan keys yet); **seven layouts** (Grove has
+The **image viewer** landed on 2026-12-23: Space on a picture, or a click on
+one in the preview or the gallery. The input's keys (`+ - 0 1 r f` and the
+arrows) and its range of zoom, with next and previous besides. No pinch: the
+toolkit does not pass one on.
+
+The **remembered choice** of encoding landed on 2026-12-23 too: a picker over
+the text in the preview, kept for every file with the same ending.
+
+Not landed: **seven layouts** (Grove has
 three column shapes — details, list, icons — plus the gallery); and the
 **shared disk scan** — Grove's two-pass listing stats once per folder per
 visit, but there is no cache shared across simultaneous listings.

@@ -111,6 +111,9 @@ struct Shared {
     wait_rev: int          // the queue_rev they were drawn for
     sheet: int             // the sheet that is up, or 0: see sheet_show
     compare: ptr           // the comparison on the screen, or null
+    idle: ui.Widget        // a speck in the main window that holds the focus under a sheet
+    focus_was: ui.Widget
+    viewer: ptr           // the picture that is up on its own, or null
     undos: ptr             // a list of *Job, the last thing done last
     redos: ptr             // the same, of what was undone
     shell: ptr             // the *Shell, so a job can reload both panes
@@ -182,6 +185,7 @@ struct Shared {
     // own takes the nearest ancestor's, which is what "inherited by its
     // subfolders" means without anyone having to save it forty times.
     layouts: ptr            // a std.map of path -> record
+    encodings: ptr          // a map: an extension to what its text is read as
     renames: ptr            // a list: the multi-rename's presets
 
     bookmarks: *keeping.Shelf
@@ -224,7 +228,7 @@ struct Shared {
     preview_split: ui.Widget // the split it is the right-hand side of
     preview_wide: int      // how wide it is to be when it is next shown
     previewed: string      // what it was last drawn for: see preview_key
-    md_view: ptr           // the *mdview.View it shows Markdown in, once it has
+    md_view: ptr           // the *markdown.Markdown it shows, while it shows one
     md_source: int         // 1 to be shown the source instead
     peek_id: int           // bumped by every preview; a late one is dropped
     peeking: int           // 1 while one is being read out of an archive
@@ -275,6 +279,7 @@ struct App {
     held: ptr              // while the rows change: what was selected, by path
     drop_row: int          // the folder's row files would be dropped on, or -1
     due: string[]          // to be selected once the folder is listed
+    unfinished: int        // copies here that were cut off: see left_parts
     due_quiet: int         // 1 when it was one file asked for by name
 
     // the folder on the screen, watched for what others do to it
@@ -380,6 +385,9 @@ shared_new() -> *Shared {
     s.wait_rev = 0
     s.sheet = 0
     s.compare = null
+    s.viewer = null
+    s.idle = ui.NO_WIDGET
+    s.focus_was = ui.NO_WIDGET
     s.undos = list.list_new()
     s.previewed = ""
     s.preview_split = ui.NO_WIDGET
@@ -431,6 +439,7 @@ shared_new() -> *Shared {
     s.s_older = 0
     s.layouts = map.map_new()
     s.renames = list.list_new()
+    s.encodings = map.map_new()
     s.bookmarks = keeping.shelf_new()
     s.stash = keeping.shelf_new()
     s.picks = list.list_new()
@@ -483,6 +492,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.nhist = 0
     a.hpos = -1
     a.nvis = 0
+    a.unfinished = 0
     a.now = time.now_ms() / 1000
     a.gen = 0
     a.loading = 0
@@ -567,14 +577,29 @@ struct Shell {
 // Every sheet goes up and comes down through these two, so the keymap knows
 // there is one: keys are heard by the whole app, and Cmd+Backspace in a
 // sheet's field must not trash what is selected behind it.
+//
+// The toolkit answers what has the focus for the main window alone, so a grid
+// that had it goes on taking the arrows with a sheet up. It is made to let
+// go, and has it back after.
 sheet_show(s: *Shared, sh: int) {
+    if s.sheet == 0 && s.idle != ui.NO_WIDGET {
+        s.focus_was = ui.focused_widget()
+        ui.set_focusable(s.idle, 1)
+        ui.focus(s.idle)
+    }
     s.sheet = sh
     ui.sheet_present(sh)
 }
 
 sheet_close(s: *Shared, sh: int) {
     // Another may have gone up from this one's button.
-    if s.sheet == sh { s.sheet = 0 }
+    if s.sheet == sh {
+        s.sheet = 0
+        if s.idle != ui.NO_WIDGET {
+            if s.focus_was != ui.NO_WIDGET { ui.focus(s.focus_was) }
+            ui.set_focusable(s.idle, 0)
+        }
+    }
     ui.sheet_dismiss(sh)
 }
 
@@ -756,6 +781,8 @@ status_text(a: *App) -> string {
     if a.nsel > 0 {
         parts = "${parts}, ${a.nsel} selected (${model.format_size(selection_size(a), a.shared.size_units)})"
     }
+    if a.unfinished == 1 { parts = "${parts} · 1 unfinished copy (File menu)" }
+    if a.unfinished > 1 { parts = "${parts} · ${a.unfinished} unfinished copies (File menu)" }
     if in_archive(a) == 1 {
         parts = "${parts} · in an archive, read only"
         x = a.inside as *inside.Inside

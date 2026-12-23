@@ -1,0 +1,166 @@
+// spec_picturing — how big a picture is shown, which part of it, and which
+// way up.
+
+import std.spec
+import std.string
+import std.mem
+import picturing
+
+extern malloc(size: int) -> ptr
+
+near(a: float, b: float, why: string) {
+    d = a - b
+    if d < 0.0 { d = 0.0 - d }
+    if d > 0.01 { println("      ${why}: expected ${b}, got ${a}") }
+    spec.assert_true(d <= 0.01, why)
+}
+
+// Pixels numbered from 1, along each row.
+numbered(w: int, h: int) -> ptr {
+    p = malloc(w * h * 4)
+    for (i = 0; i < w * h; i++) { _s = mem.set_int(p, i * 4, i + 1) }
+    return p
+}
+
+read(p: ptr, n: int) -> string {
+    out = ""
+    for (i = 0; i < n; i++) { out = "${out}${mem.get_int(p, i * 4)}" }
+    return out
+}
+
+turn_of(quarters: int, mirrored: int) -> string {
+    p = numbered(3, 2)
+    t = picturing.turned(p, 3, 2, quarters, mirrored)
+    out = read(t, 6)
+    free(p)
+    free(t)
+    return out
+}
+
+// What a look has the pixels as: "123456" the way up they are.
+shown(k: *picturing.Look) -> string { return turn_of(k.quarters, k.mirrored) }
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "the size of a picture") {
+        spec.it("fits, and is not blown up past four times") callback {
+            k = picturing.look_new(2000, 1000, 500.0, 400.0)
+            near(k.scale, 0.25, "by its width")
+            k = picturing.look_new(100, 1000, 500.0, 400.0)
+            near(k.scale, 0.4, "by its height")
+            k = picturing.look_new(10, 10, 500.0, 400.0)
+            near(k.scale, 4.0, "a small one")
+            spec.assert_eq(picturing.look_percent(k), 400, "said in percent")
+        }
+        spec.it("follows the window until it is given a size") callback {
+            k = picturing.look_new(1000, 1000, 500.0, 500.0)
+            picturing.look_stage(k, 250.0, 500.0)
+            near(k.scale, 0.25, "smaller with it")
+            picturing.look_actual(k)
+            picturing.look_stage(k, 700.0, 700.0)
+            near(k.scale, 1.0, "but not then")
+            picturing.look_fit(k)
+            near(k.scale, 0.7, "and again")
+        }
+        spec.it("zooms about the point it is asked at") callback {
+            k = picturing.look_new(1000, 1000, 500.0, 500.0)
+            x, y, w, h = picturing.look_box(k)
+            at = (400.0 - x) / w
+            up = (100.0 - y) / h
+            picturing.look_zoom(k, 3.0, 400.0, 100.0)
+            x2, y2, w2, h2 = picturing.look_box(k)
+            near((400.0 - x2) / w2, at, "what was under it, across")
+            near((100.0 - y2) / h2, up, "and down")
+            spec.assert_eq(k.fitted, 0, "no longer to fit")
+        }
+        spec.it("stops at five percent and at sixteen times") callback {
+            k = picturing.look_new(1000, 1000, 500.0, 500.0)
+            picturing.look_zoom(k, 1000.0, 0.0, 0.0)
+            near(k.scale, 16.0, "the most")
+            picturing.look_zoom(k, 0.00001, 0.0, 0.0)
+            near(k.scale, 0.05, "the least")
+            k = picturing.look_new(50000, 100, 500.0, 500.0)
+            picturing.look_zoom(k, 0.5, 0.0, 0.0)
+            near(k.scale, 0.01, "or as small as it fits at")
+        }
+    }
+    spec.describe(fw, "moving it") {
+        spec.it("goes to its edges and no further") callback {
+            k = picturing.look_new(1000, 400, 500.0, 500.0)
+            picturing.look_actual(k)
+            spec.assert_eq(picturing.look_spills(k), 1, "there is more of it")
+            picturing.look_pan(k, 9000.0, 9000.0)
+            x, y, _w, _h = picturing.look_box(k)
+            near(x, 0.0, "its left edge at the left")
+            near(y, 50.0, "in the middle where it all shows")
+            picturing.look_pan(k, -9000.0, 0.0)
+            x2, _y, w2, _h2 = picturing.look_box(k)
+            near(x2 + w2, 500.0, "and its right at the right")
+            picturing.look_fit(k)
+            spec.assert_eq(picturing.look_spills(k), 0, "to fit, it all shows")
+        }
+    }
+    spec.describe(fw, "turning it") {
+        spec.it("turns the pixels, and mirrors them") callback {
+            // 123    41    321
+            // 456    52    654
+            //        63
+            spec.assert_str_eq(turn_of(0, 0), "123456", "as it is")
+            spec.assert_str_eq(turn_of(1, 0), "415263", "right")
+            spec.assert_str_eq(turn_of(2, 0), "654321", "half way")
+            spec.assert_str_eq(turn_of(3, 0), "362514", "left")
+            spec.assert_str_eq(turn_of(0, 1), "321654", "mirrored")
+            spec.assert_str_eq(turn_of(1, 1), "142536", "right, then mirrored")
+        }
+        spec.it("goes the way it was asked, mirrored or not") callback {
+            k = picturing.look_new(3, 2, 100.0, 100.0)
+            picturing.look_mirror(k, 0)
+            picturing.look_turn(k, 1)
+            // 321 turned right: 654 over 321, read up its columns.
+            spec.assert_str_eq(shown(k), "635241", "mirrored, then right")
+            picturing.look_turn(k, -1)
+            spec.assert_str_eq(shown(k), "321654", "and back")
+            picturing.look_upright(k)
+            picturing.look_mirror(k, 1)
+            spec.assert_str_eq(shown(k), "456123", "top for bottom")
+            for (i = 0; i < 4; i++) { picturing.look_turn(k, 1) }
+            spec.assert_str_eq(shown(k), "456123", "all the way round")
+            picturing.look_mirror(k, 1)
+            spec.assert_str_eq(shown(k), "123456", "and as it was")
+        }
+        spec.it("fits as it stands, and keeps its middle") callback {
+            k = picturing.look_new(1000, 500, 500.0, 500.0)
+            near(k.scale, 0.5, "lying")
+            picturing.look_turn(k, 1)
+            spec.assert_eq(picturing.look_wide(k), 500, "as wide as it was tall")
+            near(k.scale, 0.5, "standing")
+            k = picturing.look_new(1000, 1000, 500.0, 500.0)
+            picturing.look_actual(k)
+            picturing.look_pan(k, 100.0, 0.0)
+            picturing.look_turn(k, 1)
+            near(k.x, 0.0, "what was to the right")
+            near(k.y, 100.0, "is below")
+        }
+    }
+    spec.describe(fw, "its pixels") {
+        spec.it("makes one half the size of four of each") callback {
+            p = malloc(32)
+            for (i = 0; i < 32; i++) { _s = mem.set_byte(p, i, 100) }
+            _r = mem.set_byte(p, 0, 200)
+            t = picturing.halved(p, 4, 2)
+            spec.assert_eq(mem.get_byte(t, 0), 125, "the average")
+            spec.assert_eq(mem.get_byte(t, 4), 100, "and of the next")
+            spec.assert_true(picturing.halved(p, 8, 1) == null, "too thin to halve")
+            free(p)
+            free(t)
+        }
+        spec.it("knows one that can be seen through") callback {
+            p = picturing.checks(3, 3)
+            spec.assert_eq(picturing.see_through(p, 3, 3), 0, "solid")
+            _s = mem.set_byte(p, 35, 254)
+            spec.assert_eq(picturing.see_through(p, 3, 3), 1, "not quite")
+            free(p)
+        }
+    }
+    return spec.run_summary(fw)
+}

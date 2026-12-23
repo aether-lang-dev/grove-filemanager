@@ -1,0 +1,70 @@
+// keynames — Grove's keys in the words GTK has for them. "Cmd+[" is
+// "<Super>bracketleft" there; a name it does not know is a key that does
+// nothing, and an "Option" it does not know is a key without one.
+
+exports(gtk_key, gtk_reads)
+
+import std.string
+
+// `cmd` is what Cmd is to be: "Super" or "Control". "" for a key with a part
+// nobody knows, which is better left out than taken for another.
+gtk_key(combo: string, cmd: string) -> string {
+    mods = ""
+    from = 0
+    n = string.length(combo)
+    for (i = 0; i < n; i++) {
+        // The last "+" may be the key itself: "Cmd++".
+        if string.char_at(combo, i) != 43 || i == n - 1 || i == from { continue }
+        part = string.to_lower(string.substring(combo, from, i))
+        from = i + 1
+        if string.equals(part, "cmd") == 1 { mods = "${mods}<${cmd}>" }
+        else if string.equals(part, "ctrl") == 1 { mods = "${mods}<Control>" }
+        else if string.equals(part, "shift") == 1 { mods = "${mods}<Shift>" }
+        else if string.equals(part, "alt") == 1 || string.equals(part, "option") == 1 { mods = "${mods}<Alt>" }
+        else { return "" }
+    }
+    key = string.substring(combo, from, n)
+    if string.length(key) == 0 { return "" }
+    return "${mods}${key_name(key)}"
+}
+
+key_name(key: string) -> string {
+    match key {
+        "[" -> { return "bracketleft" }
+        "]" -> { return "bracketright" }
+        "." -> { return "period" }
+        "," -> { return "comma" }
+        "/" -> { return "slash" }
+        "\\" -> { return "backslash" }
+        "-" -> { return "minus" }
+        "=" -> { return "equal" }
+        "+" -> { return "plus" }
+        ";" -> { return "semicolon" }
+        "'" -> { return "apostrophe" }
+        "`" -> { return "grave" }
+        "↑" -> { return "Up" }
+        "↓" -> { return "Down" }
+        "←" -> { return "Left" }
+        "→" -> { return "Right" }
+        "Space" -> { return "space" }
+        "Backspace" -> { return "BackSpace" }
+        "Page Up" -> { return "Page_Up" }
+        "Page Down" -> { return "Page_Down" }
+        _ -> { }
+    }
+    if string.length(key) == 1 { return string.to_lower(key) }
+    return string.concat(key, "")
+}
+
+// Would GTK read it right as it is written, given Cmd for Super? Only its
+// key can stop it, or an Option.
+gtk_reads(combo: string) -> int {
+    if string.contains(string.to_lower(combo), "option") == 1 { return 0 }
+    named = gtk_key(combo, "Super")
+    cut = -1
+    for (i = 0; i < string.length(named); i++) { if string.char_at(named, i) == 62 { cut = i } }
+    name = string.substring(named, cut + 1, string.length(named))
+    if string.length(name) == 1 { return 1 }
+    // A longer one is read only in GTK's own capitals.
+    return string.ends_with(combo, name)
+}

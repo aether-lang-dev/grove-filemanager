@@ -1,0 +1,34 @@
+// spec_keynames — keys in GTK's words.
+
+import std.spec
+import std.string
+import keynames
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "a key in GTK's words") {
+        spec.it("has the names GTK knows") callback {
+            spec.assert_str_eq(keynames.gtk_key("Cmd+[", "Super"), "<Super>bracketleft", "a sign")
+            spec.assert_str_eq(keynames.gtk_key("Cmd+↑", "Super"), "<Super>Up", "an arrow")
+            spec.assert_str_eq(keynames.gtk_key("Cmd+Shift+.", "Control"), "<Control><Shift>period", "with Shift")
+            spec.assert_str_eq(keynames.gtk_key("Space", "Control"), "space", "by itself")
+            spec.assert_str_eq(keynames.gtk_key("Cmd+T", "Control"), "<Control>t", "a letter")
+            spec.assert_str_eq(keynames.gtk_key("Ctrl+Tab", "Super"), "<Control>Tab", "Ctrl is Ctrl")
+            spec.assert_str_eq(keynames.gtk_key("Cmd++", "Control"), "<Control>plus", "plus")
+            spec.assert_str_eq(keynames.gtk_key("F5", "Control"), "F5", "as it is")
+        }
+        spec.it("never takes one for another") callback {
+            spec.assert_str_eq(keynames.gtk_key("Cmd+Backspace", "Control"), "<Control>BackSpace", "to the trash")
+            spec.assert_str_eq(keynames.gtk_key("Cmd+Option+Backspace", "Control"), "<Control><Alt>BackSpace", "gone for good")
+            spec.assert_str_eq(keynames.gtk_key("Hyper+Backspace", "Control"), "", "a part nobody knows")
+        }
+        spec.it("knows which need no help") callback {
+            for_it = "Cmd+T F5 Ctrl+Tab Alt+Down Cmd+backslash"
+            spec.assert_eq(keynames.gtk_reads("Cmd+T") + keynames.gtk_reads("F5") + keynames.gtk_reads("Ctrl+Tab") +
+                keynames.gtk_reads("Alt+Down") + keynames.gtk_reads("Cmd+backslash"), 5, for_it)
+            spec.assert_eq(keynames.gtk_reads("Space") + keynames.gtk_reads("Cmd+[") + keynames.gtk_reads("Cmd+Backspace") +
+                keynames.gtk_reads("Cmd+Option+P"), 0, "and which do")
+        }
+    }
+    return spec.run_summary(fw)
+}

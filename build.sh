@@ -19,7 +19,15 @@ set -e
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 UI="$ROOT/ext/aether-ui"
-. "$ROOT/toolchain.sh"
+
+# The first release with fs.setxattr, encoding.text_decode and
+# os.spawn_detached. An older one stops at a name it does not know.
+AETHER_PIN=0.1020.0
+have="$(ae version 2>/dev/null | sed -n '1s/^ae \([0-9.]*\).*/\1/p')"
+if [ "$(printf '%s\n' "$AETHER_PIN" "${have:-0}" | sort -V | head -1)" != "$AETHER_PIN" ]; then
+    echo "error: Grove needs Aether $AETHER_PIN or later; ${have:-no ae} is on PATH. Try: ae version install v$AETHER_PIN" >&2
+    exit 1
+fi
 
 if [ ! -d "$UI/ui" ]; then
     echo "error: ext/aether-ui is missing. Run: git submodule update --init" >&2

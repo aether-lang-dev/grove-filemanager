@@ -86,7 +86,7 @@ md_specs() {
     spec.describe(fw, "a Markdown file") {
         spec.it("is shown as a page") callback {
             pick("aaa.md")
-            uidriver.window_key("Cmd+Option+P")
+            uidriver.window_key("Cmd+Alt+P")
             sleep(600)
             spec.assert_eq(shows("Top"), 1, "its heading, without the mark")
             spec.assert_eq(shows("bold words"), 1, "the bold by itself")

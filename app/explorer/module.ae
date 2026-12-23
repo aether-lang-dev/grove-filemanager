@@ -77,6 +77,9 @@ import session
 import columns
 import inside
 import views
+import viewer
+import drives
+import keynames
 import typed
 import pathbar
 import looks
@@ -753,6 +756,8 @@ run_explorer(c: *Config) {
                 height(24)
                 text_bound(status_state, "", "")
                 spacer()
+                speck = hstack(0) { width(1) height(1) }
+                app.shared.idle = speck
             }
             looks.dress(plainbar, "bar")
         }
@@ -951,8 +956,7 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
             rfield = textfield_bound("New name", rs) {
                 onsubmit() callback |t: string| {
                     session.rename_path(app, app.rename_path, t)
-                    ui.set_hidden(app.rename_bar, 1)
-                    app.rename_path = ""
+                    close_rename(app)
                 }
             }
             app.rename_field = rfield
@@ -1248,12 +1252,18 @@ open_palette(c: *Config, shell: *session.Shell) {
     ui.focus(s.palette_field)
 }
 
+// The keys go back to the files once a row that had them is put away.
+to_the_list(app: *session.App) {
+    if app.grid != null { ui.focus(ui.datagrid_widget(app.grid)) }
+}
+
 close_palette(s: *session.Shared) {
     if s.palette_bar == ui.NO_WIDGET { return }
     ui.set_hidden(s.palette_bar, 1)
     ui.set_hidden(s.palette_list, 1)
     s.palette_open = 0
     _r = ui.ui_set_s(s.palette_state, "")
+    to_the_list(session.shell_active(s.shell as *session.Shell))
 }
 
 // One tick: narrow the list if what is typed has moved since the last
@@ -1338,7 +1348,13 @@ side_button(b: Widget) {
 
 // A row that goes somewhere, and takes files dropped on it.
 place_button(shell: *session.Shell, label: string, path: string) {
-    row = hstack(0) {
+    box = vstack(0) { }
+    _fw = ui.fill_width(box)
+    place_row(shell, box as int, label, path, session.SPOT_PLACE)
+}
+
+place_row(shell: *session.Shell, parent: int, label: string, path: string, kind: int) {
+    row = hstack(parent, 0) {
         height(SIDE_ROW)
         b = btn(label) callback { session.navigate(session.shell_active(shell), path) }
         side_button(b)
@@ -1347,7 +1363,7 @@ place_button(shell: *session.Shell, label: string, path: string) {
     }
     // As wide as the sidebar, whatever the bookmarks beside it do.
     _fw = ui.fill_width(row)
-    session.spot_add(shell.shared, session.SPOT_PLACE, null, 0, row, path)
+    session.spot_add(shell.shared, kind, null, 0, row, path)
 }
 
 // A name that fits the sidebar; the whole path is in the tooltip.
@@ -1424,36 +1440,70 @@ begin_bookmark_name(app: *session.App, i: int) {
 
 // ── The sidebar's volumes ────────────────────────────────────────────
 
-// The volumes, each with how much of it is gone. Read from the mount
-// table once: a drive coming and going while the app is open is a gap
-// (GAPS.md), not something to poll for.
-drives_section(s: *session.Shell) {
-    n, _merr = fs.mounts()
-    if n <= 0 { return }
-    for (i = 0; i < n; i++) {
-        pt = fs.mount_point(i)
-        if string.length(pt) == 0 { continue }
-        // The root, and the volumes under /Volumes — and nothing else the
-        // mount table lists, which is mostly system corners and asset
-        // mounts no one browses to.
-        root_only = string.equals(pt, "/") == 1
-        volume = string.starts_with(pt, "/Volumes/") == 1
-        if root_only == 0 && volume == 0 { continue }
-        // A volume mounted under another one is not a place of its own.
-        under = 0
-        for (j = 0; j < n; j++) {
-            other = fs.mount_point(j)
-            if string.equals(other, pt) == 1 { continue }
-            if string.starts_with(pt, "${other}/") == 1 { under = 1 }
-        }
-        if under == 1 { continue }
-        tot, fr, _av, serr = fs.statvfs(pt)
-        if string.length(serr) != 0 { continue }
-        long used = 0
-        if tot > 0 { used = (tot - fr) * 100 / tot }
-        place_button(s, pt, pt)
-        text("   ${model.format_size(fr, 1024)} free · ${used}% used") { font_size(11) }
+// The disks, each with how much of it is gone. Asked for every few seconds,
+// behind the window: what is drawn is touched only where it is different.
+struct Shown {
+    box: Widget
+    list: drives.Drive[]
+    notes: ui.Widget[]     // what each says of its room
+    asking: int
+}
+
+struct Asked { list: drives.Drive[] }
+
+const DRIVES_MS = 3000
+
+drives_section(shell: *session.Shell) {
+    d = heap.new(Shown)
+    d.box = vstack(3) { }
+    _fw = ui.fill_width(d.box)
+    d.list = make([]drives.Drive, 0)
+    d.notes = make([]ui.Widget, 0)
+    d.asking = 0
+    drives_draw(shell, d, drives.drives_now())
+    _t = ui.timer(DRIVES_MS, || { drives_ask(shell, d) })
+}
+
+drives_ask(shell: *session.Shell, d: *Shown) {
+    // Under a drag, a row it is over must not go.
+    if d.asking == 1 || session.dragging(shell.shared) == 1 { return }
+    d.asking = 1
+    _job = ui.background(|| {
+        got = heap.new(Asked)
+        got.list = drives.drives_now()
+        return got as ptr
+    }) callback |res: ptr| {
+        d.asking = 0
+        got = res as *Asked
+        if session.dragging(shell.shared) == 0 { drives_draw(shell, d, got.list) }
+        heap.free(got)
     }
+    if _job == 0 { d.asking = 0 }
+}
+
+drives_draw(shell: *session.Shell, d: *Shown, now: drives.Drive[]) {
+    if drives.drives_same(d.list, now) == 0 {
+        session.spot_clear(shell.shared, session.SPOT_DRIVE, null)
+        ui.clear_children(d.box)
+        d.notes = make([]ui.Widget, now.len)
+        for (i = 0; i < now.len; i++) {
+            place_row(shell, d.box as int, now[i].path, now[i].path, session.SPOT_DRIVE)
+            d.notes[i] = ui.text(d.box as int, drive_says(now[i]))
+            _s = ui.style_font_size(d.notes[i], 11.0)
+        }
+    } else {
+        for (i = 0; i < now.len; i++) {
+            says = drive_says(now[i])
+            if string.equals(says, drive_says(d.list[i])) == 0 { ui.set_text(d.notes[i], says) }
+        }
+    }
+    d.list = now
+}
+
+drive_says(v: drives.Drive) -> string {
+    long used = 0
+    if v.total > 0 { used = (v.total - v.free) * 100 / v.total }
+    return "   ${model.format_size(v.free, 1024)} free · ${used}% used"
 }
 
 // ── Keys in the window's own fields ──────────────────────────────────
@@ -1463,11 +1513,17 @@ drives_section(s: *session.Shell) {
 
 listen(shell: *session.Shell) {
     ui.window_on_key(|k: string, m: int| {
+        if viewer.viewer_key(shell.shared, k, m) == 1 { ui.key_claim(); return }
         for (i = 0; i < 2; i++) {
             app = session.shell_pane(shell, i)
             pb = app.path_bar as *pathbar.Bar
             if focused_widget() == pb.field {
                 if pathbar.path_bar_key(pb, k, m) == 1 { ui.key_claim() }
+                return
+            }
+            // The grids heard it first, having been made first.
+            if app.grid != null && focused_widget() == ui.datagrid_widget(app.grid) {
+                views.follow_key(app, k, m)
                 return
             }
         }
@@ -1485,6 +1541,7 @@ close_name(s: *session.Shared) {
     ui.set_hidden(s.name_bar, 1)
     s.name_action = 0
     s.name_row = -1
+    to_the_list(session.shell_active(s.shell as *session.Shell))
 }
 
 // What a place can be called when it is typed: the ones in the sidebar, and
@@ -1681,6 +1738,7 @@ begin_rename(app: *session.App) {
 close_rename(app: *session.App) {
     ui.set_hidden(app.rename_bar, 1)
     app.rename_path = ""
+    to_the_list(app)
 }
 
 // Which part of the name the highlight is on.
@@ -1895,6 +1953,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.icons")
     add_item(viewm, c, "view.gallery")
     add_item(viewm, c, "view.gallery_size")
+    add_item(viewm, c, "view.picture")
     add_item(viewm, c, "view.tree")
     add_item(viewm, c, "view.tree_depth")
     add_item(viewm, c, "view.tree_collapse")
@@ -1972,6 +2031,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "file.trash")
     add_item(filem, c, "file.put_back")
     add_item(filem, c, "file.delete")
+    add_item(filem, c, "file.clear_parts")
     ui.menu_separator(filem)
     add_item(filem, c, "edit.undo")
     add_item(filem, c, "edit.redo")
@@ -2161,6 +2221,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
                 session.set_view_mode(a, 3)
             }
         }))
+    register(c, "view.picture", "View Picture", "Space", "View",
+        ui.command("View Picture", "Space", || { viewer.view_picture(session.shell_active(shell)) }))
     register(c, "view.gallery_size", "Gallery: next size", "", "View",
         ui.command("Gallery: next size", "", || {
             session.cycle_gallery_size(session.shell_active(shell))
@@ -2197,6 +2259,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("New Folder", "Cmd+Shift+N", || { session.new_folder(session.shell_active(shell)) }))
     register(c, "file.trash", "Move to Trash", "Cmd+Backspace", "File",
         ui.command("Move to Trash", "Cmd+Backspace", || { session.trash_selected(session.shell_active(shell)) }))
+    register(c, "file.clear_parts", "Clear Unfinished Copies", "", "File",
+        ui.command("Clear Unfinished Copies", "", || { session.clear_parts(session.shell_active(shell)) }))
     register(c, "file.delete", "Delete permanently", "Cmd+Option+Backspace", "File",
         ui.command("Delete permanently", "Cmd+Option+Backspace", || {
             ask_delete(session.shell_active(shell))
@@ -2756,7 +2820,7 @@ render_waiting(s: *session.Shared, i: int, parent: Widget) {
 watch_tick(shell: *session.Shell) {
     s = shell.shared
     busy = 0
-    if s.job != null || s.carry != null { busy = 1 }
+    if s.job != null || session.dragging(s) == 1 { busy = 1 }
     f = ui.focused_widget()
     if f != ui.NO_WIDGET {
         if f == shell.left.rename_field || f == shell.right.rename_field { busy = 1 }
@@ -2798,11 +2862,25 @@ build_keymap(c: *Config, shell: *session.Shell) {
     ui.keymap_attach(km)
     for (i = 0; i < ui.keymap_count(keys); i++) {
         key = string.concat(ui.keymap_key_at(keys, i), "")
-        ui.shortcut_when(key, || {
-            if ui.keymap_command(km, key) == null { return 0 }
-            return key_is_ours(shell, key, ui.keymap_lookup(km, key))
-        }, || { _f = ui.keymap_fire(km, key) })
+        if string.equals(ui.backend_name(), "gtk4") == 0 { hear(shell, km, key, key); continue }
+        // GTK has its own names for keys, and there Cmd is Ctrl to most
+        // people: the desktop has many of the Super ones. Both do.
+        super_ = keynames.gtk_key(key, "Super")
+        ctrl = keynames.gtk_key(key, "Control")
+        // As it was written too, where GTK cannot read it, as that is how a
+        // spec presses it. Never with an Option: that is read as without one.
+        if keynames.gtk_reads(key) == 0 && string.contains(string.to_lower(key), "option") == 0 { hear(shell, km, key, key) }
+        if string.length(super_) > 0 { hear(shell, km, super_, key) }
+        if string.length(ctrl) > 0 && string.equals(ctrl, super_) == 0 { hear(shell, km, ctrl, key) }
     }
+}
+
+// Do what `key` is bound to when `combo`, the same in other words, is pressed.
+hear(shell: *session.Shell, km: ptr, combo: string, key: string) {
+    ui.shortcut_when(combo, || {
+        if ui.keymap_command(km, key) == null { return 0 }
+        return key_is_ours(shell, key, ui.keymap_lookup(km, key))
+    }, || { _f = ui.keymap_fire(km, key) })
 }
 
 // Keys are heard by the whole app, wherever the cursor is. While a sheet is
@@ -2816,6 +2894,8 @@ key_is_ours(shell: *session.Shell, key: string, id: string) -> int {
         return 0
     }
     if edits_text(key) == 0 { return 1 }
+    // Space presses whatever button has the cursor, but for a picture.
+    if string.equals(id, "view.picture") == 1 && string.length(viewer.picture_picked(session.shell_active(shell))) == 0 { return 0 }
     f = ui.focused_widget()
     if f == ui.NO_WIDGET { return 1 }
     if f == s.name_field || f == s.s_name_field || f == s.palette_field { return 0 }
