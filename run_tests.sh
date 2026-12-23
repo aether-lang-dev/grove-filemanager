@@ -80,8 +80,12 @@ ui_one() {     # spec, name, index
     export AETHER_UI_TEST_PORT=$port
     "$ROOT/tests/fixtures.sh" > /dev/null || { echo "fixture failed"; return 1; }
     local headless=1
+    # Most drive the app as shipped; one that says "drives my-explorer" has the
+    # sample configuration.
+    local run="$ROOT/build/grove"
+    grep -q "drives my-explorer" "$ROOT/tests/ui/$name.ae" && run="$ROOT/build/my-explorer"
     if [ "$(uname)" = Linux ] && grep -q "needs a window up" "$ROOT/tests/ui/$name.ae"; then headless=; fi
-    AETHER_UI_HEADLESS="$headless" "$ROOT/build/grove" > "$ROOT/build/.spec_$name.log" 2>&1 &
+    AETHER_UI_HEADLESS="$headless" "$run" > "$ROOT/build/.spec_$name.log" 2>&1 &
     app=$!
     # Wait for the driver to say it is listening, and no longer.
     for _ in $(seq 1 100); do
@@ -131,14 +135,25 @@ run_unit() {
 }
 
 run_ui() {
+    # What the app is made of besides app/: the toolkit moves with its pin.
+    local TOOLKIT=("$ROOT/ext/aether-ui/ui" "$ROOT/ext/aether-ui/vg" "$ROOT/ext/aether-ui/backend")
     # Build when the binary is missing OR any source is newer than it.
     # Only checking for its existence meant a changed app was tested as
     # the binary that was already there — green for the wrong reason.
     if [ ! -x "$ROOT/build/grove" ] ||
-       [ -n "$(find "$ROOT/app" -type f -newer "$ROOT/build/grove")" ]; then
+       [ -n "$(find "$ROOT/app" "${TOOLKIT[@]}" -type f -newer "$ROOT/build/grove")" ]; then
         echo "── ui    building"
         "$ROOT/build.sh" || { echo "build failed"; fails=$((fails + 1)); return 1; }
     fi
+    # And the sample configuration, when a spec that drives it is to run.
+    local spec
+    for spec in $(grep -l "drives my-explorer" "$ROOT"/tests/ui/spec_*.ae); do
+        case "$(basename "$spec" .ae)" in *"$ONLY"*) ;; *) continue ;; esac
+        [ -x "$ROOT/build/my-explorer" ] &&
+            [ -z "$(find "$ROOT/app" "${TOOLKIT[@]}" "$ROOT/my-explorer.ae" -type f -newer "$ROOT/build/my-explorer")" ] && break
+        "$ROOT/build.sh" "$ROOT/my-explorer.ae" || { echo "build failed"; fails=$((fails + 1)); return 1; }
+        break
+    done
     run_kind ui
 }
 

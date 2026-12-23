@@ -143,15 +143,27 @@ actions_specs() {
 
     spec.describe(fw, "the actions menu") {
         spec.it("it says so when nothing matches") callback {
-            // Nothing selected: every action in the shipped defaults has
-            // a condition, so the menu says so rather than opening on
+            // Two folders: every action in the shipped defaults has a
+            // condition, so the menu says so rather than opening on
             // nothing — and it says it in a disabled item of its own.
+            uidriver.click_widget(grid_up("Documents"))
+            uidriver.click_widget_mods(grid_up("Empty Folder"), 1)
+            sleep(400)
             h = actions_handle()
             spec.assert_true(h != 0, "the menu is there")
             v = menus_parsed()
             items = items_of(v, h)
             spec.assert_true(items_hold(items, "No actions match the selection"),
                 "and says so")
+            json.json_free(v)
+        }
+        spec.it("with nothing selected there is the folder's own") callback {
+            uidriver.window_key("Cmd+Shift+D")
+            sleep(400)
+            v = menus_parsed()
+            items = items_of(v, actions_handle())
+            spec.assert_true(items_hold(items, "Open in Terminal  Ctrl+Alt+T"), "a terminal here")
+            spec.assert_true(items_hold(items, "Drop a marker file") == 0, "and nothing about a file")
             json.json_free(v)
         }
         spec.it("selecting one file brings its actions") callback {

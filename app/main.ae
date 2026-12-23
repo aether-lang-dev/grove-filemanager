@@ -68,11 +68,11 @@ main() {
         // them while the selection lets them, and refills itself whenever
         // the selection moves. `my-explorer.ae` is a fuller sample.
 
-        // The terminal, in the folder under the cursor — shown only while
-        // exactly one thing is selected.
+        // The terminal, in the folder of what is selected, or the one on the
+        // screen.
         action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",
                "terminal", "cd \${sel.dir}")
-        action_when("tools.terminal", "one", "", "")
+        action_when("tools.terminal", "none one", "", "")
 
         // A program of the user's own: drop a marker file in the folder
         // under the cursor. Shown only while exactly one FILE is selected.

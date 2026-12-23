@@ -272,6 +272,19 @@ listen(m: *Map) {
         if i == weighing.NONE { return }
         go_towards(m, i)
     })
+    ui.on_secondary_click(ui.canvas_widget(c)) callback |x: float, y: float| {
+        clicked(m)
+        i = hit(m, x, y)
+        if i != weighing.NONE { choose(m, i) }
+        right(m, i, ui.canvas_widget(m.canvas))
+    }
+    ui.on_secondary_click(ui.datagrid_widget(m.outline)) callback |x: float, y: float| {
+        r, _c = ui.datagrid_cell_at(m.outline, x as int, y as int)
+        if r < 0 || r >= m.nrows { return }
+        clicked(m)
+        choose(m, m.rows[r])
+        right(m, m.rows[r], ui.datagrid_widget(m.outline))
+    }
     ui.canvas_on_move(c, |x: float, y: float| {
         i = hit(m, x, y)
         if i == m.over { return }
@@ -279,6 +292,14 @@ listen(m: *Map) {
         notes(m)
     })
     ui.canvas_on_key(c, |k: string| { _k = key(m, k) })
+}
+
+// What was picked is the pane's selection by now, wherever it is.
+right(m: *Map, i: int, on: ui.Widget) {
+    if m.app.shared.on_right == null { return }
+    r = m.app.cursel
+    if i == weighing.NONE { r = -1 }
+    call(m.app.shared.on_right, m.app, r, on)
 }
 
 hit(m: *Map, x: float, y: float) -> int {

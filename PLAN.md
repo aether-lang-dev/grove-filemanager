@@ -368,7 +368,7 @@ What step 10 landed, and what step 11 inherits from it:
   here — "the toolkit has no way to remove an item from a built menu" —
   was wrong: `menu_clear` exists and works on a menu bar menu. The other
   menus stay built once; only the selection-shaped one refills.
-- **Right-click menus are still a no-op stub on AppKit and Win32**
+- **(No longer so: see PROGRESS.md, the right click.) Right-click menus are still a no-op stub on AppKit and Win32**
   (GAPS.md), so the whole §8 surface arrives through the menu bar. The
   Actions menu sits between Edit and Tools for that reason.
 - **The palette is still the model for "any action by name"**, and it now

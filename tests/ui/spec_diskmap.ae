@@ -175,6 +175,12 @@ main() {
             key("Cmd+Z")
             spec.assert_eq(says("1.1 MB in 5 files"), 1, "and back")
         }
+        spec.it("by a right click is of what is under it") callback {
+            c = map_is("id")
+            r = uidriver.post_body("/widget/${c}/secondary_click?x=${map_is("w") * 30 / 100}&y=${map_is("h") * 75 / 100}")
+            spec.assert_eq(string.contains(r, "\"popup\":0"), 0, "a menu")
+            spec.assert_eq(says("song.mp3  350"), 1, "for the song, two folders down")
+        }
         spec.it("of name does not lose the rest") callback {
             press("click", 30, 75)
             key("F2")

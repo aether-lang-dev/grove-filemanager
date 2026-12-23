@@ -54,11 +54,11 @@ main() {
         // entry must be (file, folder, alias), and a wildcard every
         // selected name must match.
 
-        // The terminal, in the folder under the cursor — but only while
-        // exactly one thing is selected.
+        // The terminal, in the folder of what is selected, or the one on
+        // the screen when nothing is.
         action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",
                "terminal", "cd \${sel.dir}")
-        action_when("tools.terminal", "one", "", "")
+        action_when("tools.terminal", "none one", "", "")
 
         // A program of the user's own: open the selection in TextEdit.
         // Only for one file whose name ends .md or .txt — the wildcard
@@ -72,6 +72,32 @@ main() {
         // are selected. The built-in keeps its place in the File menu;
         // this is the Actions menu's own rule for it.
         action_when("file.trash", "many", "file", "")
+
+        // Once for every one that is selected, one after another. (Without
+        // `action_each` it runs once, and ${sel.path} is the first of
+        // them.)
+        action("tools.dated", "Keep a Dated Copy", "", "program",
+               "cp -Rp \${sel.path} \${sel.path}.$(date +%Y-%m-%d)")
+        action_when("tools.dated", "one many", "", "")
+        action_each("tools.dated")
+
+        // It asks first, and what is typed is ${answer}.
+        action("tools.link", "Make a Link…", "", "program",
+               "ln -s \${sel.path} \${sel.dir}/\${answer}")
+        action_when("tools.link", "one", "", "")
+        action_ask("tools.link", "What is the link to be called?", "\${sel.name} link")
+
+        // Once for all of them, ${sel.paths}; it says what it is about to do;
+        // and a right click offers it only with Shift held.
+        action("tools.read_only", "Make Read-Only", "", "program",
+               "chmod -R a-w \${sel.paths}")
+        action_when("tools.read_only", "one many", "", "")
+        action_confirm("tools.read_only", "Take away the right to change \${sel.names}?")
+        action_held("tools.read_only", "shift")
+
+        // What a right click offers, by id: on what is selected ("file"), on
+        // the empty part of a listing ("folder") and on a tab ("tab").
+        // right_click_at("file", "file.open | edit.copy edit.rename | actions | file.trash")
 
         // The modify layer, by the same ids: hide one of the app's own
         // from every menu, or rename it.

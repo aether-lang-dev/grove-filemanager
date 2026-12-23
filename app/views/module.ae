@@ -79,6 +79,9 @@ fill_gallery(app: *session.App) {
         im = ui.image(row as int, e.path)
         ui.image_size(im, px, px)
         see_on_click(app, im, e.path)
+        ui.on_secondary_click(im) callback |_x: float, _y: float| {
+            if app.shared.on_right != null { call(app.shared.on_right, app, i, im) }
+        }
         n = n + 1
         if n % GALLERY_PER_ROW == 0 { row = ui.NO_WIDGET }
     }

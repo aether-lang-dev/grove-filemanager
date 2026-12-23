@@ -905,6 +905,34 @@ no longer find the list's rows.
 `spec_weighing` (4), `spec_tiling` (3), `spec_diskmap` (10).
 Mac: 273 unit and 215 window tests; Linux: 273 and 213.
 
+## The right click, and actions that ask (2026-12-23)
+
+- A right click has a menu made as it opens: what can be done with what is
+  selected, and nothing that cannot. On the empty part it is about the folder,
+  on a tab about the tab, on the headers it is the columns; the gallery and the
+  disk map have it too. Shift adds Delete permanently.
+- `right_click_at` says what is in it; `action_held` puts an action behind a key.
+- An action of a person's own can run once for each file (`action_each`), be
+  given all of them (`${sel.paths}`), ask for a value (`action_ask`) and say
+  what it is about to do (`action_confirm`). `my-explorer.ae` has one of each,
+  and `spec_rightclick` drives it.
+- Open, Open in New Tab, Copy Path and Show in Its Folder are commands.
+
+Mended: an action ran on whatever was selected when it came by its key, the
+palette or the Tools menu, whatever its conditions said; "Open in Terminal"
+could only work on a Mac; Shift shortcuts and F2 work from a real keyboard on a
+Mac (aether-ui); and `run_tests.sh` tested the old build when only the toolkit
+had moved.
+
+And one that mattered most: **the selection could move to another file** when
+something else changed the open folder. The rows say which entry by number, the
+new listing was taken before the selection was noted by path, and a number was
+then another file's. What came next, Move to Trash too, was done to that one.
+It had been so since folders began to follow the disk; `spec_selection` has it
+now. Linux showed it, in a test that failed one time in a few.
+
+288 unit specs and 232 driver specs.
+
 ## Known shortfalls
 
 `GAPS.md` has every one, with the smallest API that would fix it. The two

@@ -1,0 +1,197 @@
+// spec_acting — from what is selected to a command line, and what a right
+// click offers. No window.
+
+import std.spec
+import std.string
+import std.list
+import std.fs
+import acting
+import explorer
+import session
+import model
+
+paths_of(a: string, b: string) -> ptr {
+    l = list.list_new()
+    if string.length(a) > 0 { list.list_add(l, a) }
+    if string.length(b) > 0 { list.list_add(l, b) }
+    return l
+}
+
+args_of(l: ptr) -> string {
+    out = ""
+    for (i = 0; i < list.list_size(l); i++) {
+        s, _e = list.get_string(l, i)
+        out = "${out}[${s}]"
+    }
+    return out
+}
+
+row_named(a: *session.App, name: string) -> int {
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        if string.equals(session.entry_at(a, i).name, name) == 1 { return i }
+    }
+    return -1
+}
+
+add_cmd(c: *explorer.Config, cm: explorer.Cmd) {
+    wider = make([]explorer.Cmd, c.ncmds + 1)
+    for (i = 0; i < c.ncmds; i++) { wider[i] = c.cmds[i] }
+    wider[c.ncmds] = cm
+    c.cmds = wider
+    c.ncmds = c.ncmds + 1
+}
+
+// The ids, "|" for a line and "(id)" for a grey one.
+offered(c: *explorer.Config, sh: *session.Shell, a: *session.App, place: string, mods: int) -> string {
+    ids = explorer.right_ids(c, sh, a, place, mods)
+    out = ""
+    for (i = 0; i < ids.len; i++) {
+        k = ids[i]
+        w = "|"
+        if k >= 0 { w = c.cmds[k].id }
+        if k < -1 { w = "(${c.cmds[-2 - k].id})" }
+        if i > 0 { out = "${out} " }
+        out = "${out}${w}"
+    }
+    return out
+}
+
+main() {
+    fw = spec.init()
+
+    spec.describe(fw, "a command line") {
+        spec.it("is once for all of them") callback {
+            spec.assert_str_eq(
+                acting.command_for("rm \${sel.paths} # \${sel.names} \${sel.count}", paths_of("/a/x y", "/a/it's"), "/a", 0, ""),
+                "rm '/a/x y' '/a/it'\\''s' # 'x y' 'it'\\''s' 2", "each a word")
+        }
+        spec.it("or once for each, in a shell of its own") callback {
+            spec.assert_str_eq(
+                acting.command_for("cp \${sel.path} \${sel.dir}/b", paths_of("/a/x", "/c/y"), "/z", 1, ""),
+                "(cp '/a/x' '/a'/b); (cp '/c/y' '/c'/b)", "in turn")
+            spec.assert_str_eq(acting.command_for("cd \${sel.dir}", paths_of("/a/x", ""), "/z", 1, ""),
+                "cd '/a'", "one needs none")
+        }
+        spec.it("has the folder on the screen when nothing is selected") callback {
+            spec.assert_str_eq(acting.command_for("cd \${sel.dir}; ls \${sel.paths}", paths_of("", ""), "/z", 0, ""),
+                "cd '/z'; ls ", "and no words for no files")
+        }
+        spec.it("has what was typed as one word, whatever that is") callback {
+            spec.assert_str_eq(acting.command_for("ln -s \${sel.path} \${answer}", paths_of("/a", ""), "/", 0, "b; rm \${sel.path}"),
+                "ln -s '/a' 'b; rm \${sel.path}'", "not a command, and not filled again")
+        }
+        spec.it("leaves the shell's own to the shell") callback {
+            spec.assert_str_eq(acting.command_for("\${HOME}/bin/x \${sel.what} \${", paths_of("/a", ""), "/", 0, ""),
+                "\${HOME}/bin/x \${sel.what} \${", "as it was")
+        }
+        spec.it("is refused when it is too long to be one") callback {
+            l = list.list_new()
+            for (i = 0; i < 4000; i++) { list.list_add(l, string.concat("/a/folder/with/a/long/name/number/${i}", "")) }
+            line = acting.command_for("true \${sel.paths}", l, "/", 0, "")
+            spec.assert_true(string.length(acting.start_program(line)) > 0, "and says so")
+        }
+        spec.it("reads without quotes in a question") callback {
+            spec.assert_str_eq(acting.template_say("Delete \${sel.names}?", paths_of("/a/x y", "/a/z"), "/a"),
+                "Delete x y, z?", "for a person")
+        }
+        spec.it("is put to a terminal as that one wants it") callback {
+            tail = "[sh][-c][ls; exec \"\${SHELL:-sh}\"]"
+            spec.assert_str_eq(args_of(acting.terminal_args("xterm", "ls")), "[-e]${tail}", "xterm")
+            spec.assert_str_eq(args_of(acting.terminal_args("gnome-terminal", "ls")), "[--]${tail}", "gnome-terminal")
+            spec.assert_str_eq(args_of(acting.terminal_args("kitty", "ls")), tail, "kitty")
+        }
+    }
+
+    dir, _de = fs.make_temp_dir("", "grove-right")
+    fs.write(model.join(dir, "a.txt"), "a")
+    fs.write(model.join(dir, "b.txt"), "b")
+    fs.write(model.join(dir, "pic.png"), "p")
+    fs.write(model.join(dir, "z.zip"), "z")
+    fs.create_dir(model.join(dir, "sub"))
+    shared = session.shared_new()
+    shared.state_file = ""
+    a = session.app_new(dir, shared)
+    a.folder = model.list_folder(dir)
+    a.rows = model.build_rows(a.folder.entries, a.folder.count, a.opts)
+    a.nrows = a.rows.len
+    a.sel = make([]int, a.nrows)
+    a.nsel = 0
+    sh = session.shell_new(dir)
+    sh.left = a
+
+    // The app's own as they are named in the shipped list, with nothing
+    // behind them.
+    c = explorer.cfg_new("t", 100, 100)
+    ids = string.split("${c.right_file} ${c.right_folder} ${c.right_tab}", " ")
+    for (i = 0; i < string.string_array_size(ids); i++) {
+        id = string.string_array_get(ids, i)
+        if string.equals(id, "|") == 1 || string.equals(id, "actions") == 1 { continue }
+        add_cmd(c, explorer.cmd_make(id, id, "", "builtin", "", "File"))
+    }
+    add_cmd(c, explorer.cmd_make("my.one", "One", "", "program", "", "Tools"))
+    add_cmd(c, explorer.cmd_make("my.held", "Held", "", "program", "", "Tools"))
+    explorer.action_when(c as ptr, "my.one", "one", "file", "")
+    explorer.action_held(c as ptr, "my.held", "shift option")
+    explorer.action_when(c as ptr, "file.trash", "many", "file", "")
+    explorer.apply_mods(c)
+
+    spec.describe(fw, "a right click") {
+        spec.it("on a file offers what can be done with one") callback {
+            session.set_selected(a, row_named(a, "a.txt"), 1)
+            spec.assert_str_eq(offered(c, sh, a, "file", 0),
+                "file.open | edit.cut edit.copy edit.duplicate edit.copy_path | edit.rename edit.tag stash.add | tools.zip tools.checksums | my.one | file.trash",
+                "no tab, no extracting, and one line between")
+        }
+        spec.it("offers more with a key held") callback {
+            spec.assert_true(string.ends_with(offered(c, sh, a, "file", 1), "| my.one | file.trash file.delete") == 1, "Shift")
+            spec.assert_eq(string.contains(offered(c, sh, a, "file", 4), "my.held"), 0, "one of two is not enough")
+            spec.assert_eq(string.contains(offered(c, sh, a, "file", 5), "my.one my.held"), 1, "both")
+            session.clear_selection(a)
+        }
+        spec.it("on several has what is for several") callback {
+            session.set_selected(a, row_named(a, "a.txt"), 1)
+            session.set_selected(a, row_named(a, "b.txt"), 1)
+            got = offered(c, sh, a, "file", 0)
+            spec.assert_eq(string.contains(got, "tools.rename edit.tag"), 1, "rename many, and not one")
+            spec.assert_eq(string.contains(got, "tools.compare"), 1, "two files")
+            spec.assert_eq(string.contains(got, "file.open"), 0, "which to open?")
+            spec.assert_eq(string.contains(got, "my.one"), 0, "its own conditions")
+            session.clear_selection(a)
+        }
+        spec.it("knows a folder, a picture and an archive") callback {
+            session.set_selected(a, row_named(a, "sub"), 1)
+            spec.assert_true(string.starts_with(offered(c, sh, a, "file", 0), "file.open file.open_tab |") == 1, "a folder")
+            session.clear_selection(a)
+            session.set_selected(a, row_named(a, "pic.png"), 1)
+            spec.assert_true(string.starts_with(offered(c, sh, a, "file", 0), "file.open view.picture |") == 1, "a picture")
+            session.clear_selection(a)
+            session.set_selected(a, row_named(a, "z.zip"), 1)
+            spec.assert_eq(string.contains(offered(c, sh, a, "file", 0), "tools.unpack tools.zip"), 1, "an archive")
+            session.clear_selection(a)
+        }
+        spec.it("on nothing is about the folder, with Paste grey until there is something") callback {
+            spec.assert_str_eq(offered(c, sh, a, "folder", 0),
+                "file.new_folder (edit.paste) | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path", "the folder's")
+            list.list_add(shared.clipboard, "/tmp/x")
+            spec.assert_true(string.starts_with(offered(c, sh, a, "folder", 0), "file.new_folder edit.paste |") == 1, "and now")
+        }
+        spec.it("is a person's own to say") callback {
+            explorer.right_click_at(c as ptr, "folder", "| nav.reload | | nope.none | file.new_folder |")
+            spec.assert_str_eq(offered(c, sh, a, "folder", 0), "nav.reload | file.new_folder", "no line at an end, or twice")
+            explorer.action_held(c as ptr, "file.delete", "")
+            explorer.apply_mods(c)
+            session.set_selected(a, row_named(a, "a.txt"), 1)
+            spec.assert_true(string.ends_with(offered(c, sh, a, "file", 0), "file.trash file.delete") == 1, "always there")
+            session.clear_selection(a)
+        }
+        spec.it("says what an action is for when it is not for this") callback {
+            cm = explorer.cmd_make_cond("x", "X", "", "program", "", "", 2, "file", "*.md")
+            spec.assert_str_eq(explorer.wants(cm), "for one file called *.md selected", "one")
+            cm = explorer.cmd_make_cond("x", "X", "", "program", "", "", 6, "", "")
+            spec.assert_str_eq(explorer.wants(cm), "for one or several items selected", "either")
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

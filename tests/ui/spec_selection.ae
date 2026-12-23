@@ -396,7 +396,54 @@ saved_specs() {
     return spec.run_summary(fw)
 }
 
+// What others do to the folder on the screen must not move the selection to
+// another file: it did, and the trash would have taken that one.
+others_specs() {
+    fw = spec.init()
+    spec.describe(fw, "the selection, while others change the folder") {
+        spec.it("stays on the files that were picked") callback {
+            uidriver.window_key("Cmd+Shift+D")
+            go_to_top()
+            for (round = 0; round < 4; round++) {
+                pick("README.md")
+                spec.assert_eq(shown("1 selected (35 B)"), 1, "README.md, before")
+                // Before it in any order there is.
+                for (i = 0; i < 4; i++) { fs.write(at("aa-${i}"), "1234567") }
+                spec.assert_true(grid_up("aa-3") != 0, "the new ones are shown")
+                sleep(400)
+                spec.assert_eq(shown("1 selected (35 B)"), 1, "README.md, with more")
+                for (i = 0; i < 4; i++) { _s, _k, _m = fs.unlink(at("aa-${i}")) }
+                spec.assert_eq(unseen("aa-3"), 1, "they are gone again")
+                sleep(400)
+                spec.assert_eq(shown("1 selected (35 B)"), 1, "README.md, with fewer")
+            }
+        }
+        spec.it("so what is thrown away is what was picked") callback {
+            pick("README.md")
+            for (i = 0; i < 4; i++) { fs.write(at("ab-${i}"), "1234567") }
+            spec.assert_true(grid_up("ab-3") != 0, "the new ones are shown")
+            sleep(500)
+            uidriver.window_key("Cmd+Backspace")
+            spec.assert_eq(settled(at("README.md"), 0), 1, "that file")
+            l, _e = fs.list_dir(os_getenv("EXPLORER_START"))
+            n = 0
+            for (i = 0; i < fs.dir_list_count(l); i++) {
+                if string.starts_with(fs.dir_list_get(l, i), "ab-") == 1 { n = n + 1 }
+            }
+            fs.dir_list_free(l)
+            spec.assert_eq(n, 4, "and no other")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+go_to_top() {
+    press("grove-fixture")
+    _d = seen("Documents")
+}
+
 main() {
     rc = right_file_specs()
-    return rc + saved_specs()
+    rc = rc + saved_specs()
+    return rc + others_specs()
 }

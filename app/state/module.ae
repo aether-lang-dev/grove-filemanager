@@ -158,6 +158,9 @@ struct Shared {
     name_label: ui.Widget  // what the row is asking for, so the question
                            // is on the screen and not only in the menu
     name_state: int        // a ui_state_s handle
+    right_menu: int        // what a right click opens, made when it first is
+    on_right: fn           // (pane, row or -1, widget): a right click
+    on_right_tab: fn       // (pane, tab)
     name_action: int       // 1 rename the tab, 2 save a set of tabs,
                            // 3 save the search that last ran
     name_row: int          // the tab being renamed, -1 for none
@@ -425,6 +428,9 @@ shared_new() -> *Shared {
     s.name_field = ui.NO_WIDGET
     s.name_label = ui.NO_WIDGET
     s.name_state = 0
+    s.right_menu = 0
+    s.on_right = null
+    s.on_right_tab = null
     s.name_action = 0
     s.name_row = -1
     s.sbar = ui.NO_WIDGET

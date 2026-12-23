@@ -34,11 +34,11 @@ looked at, a `PROGRESS.md` entry and a commit:
 
 What is left, in the plan's order:
 
-- **The §8 second pass** over the actions data: submenus,
-  modifier-revealed items, run-once-per-item, ask-and-confirm, icons,
-  check marks. Submenus are blocked on the toolkit — a menu cannot hold a
-  menu today, and `GAPS_reply1.md` names `menu_item_menu(parent, child)`
-  as the smallest API that would do it.
+- **The §8 second pass** landed on 2026-12-23: a right click on files, the
+  empty part of a listing, a tab, a picture or the disk map; actions run once
+  for each, that ask for a value or say what they will do first, and items
+  shown only with a key held. Left: submenus, which wait on the toolkit (a menu
+  cannot hold a menu), pictures and check marks beside items.
 - **Step 11 — power tools**. Three landed on 2026-12-23, in the Tools menu,
   each one job and one step to undo: **Rename many** (a pattern of tokens,
   find and replace with expressions, case, a live preview, presets),
@@ -91,7 +91,7 @@ Aether: 0.1020.0 or later, as released: it is the first with
 uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was
 built here from its commit, before the release.)
 
-Toolkit state: aether-ui pinned at `df613acd`, which has `ui.markdown`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
+Toolkit state: aether-ui pinned at `c858e203`, which has `ui.markdown`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
 because the toolkit's build now leaves the driver out unless asked for it.
 Measured along the way: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, builds its sorted view in 168 ms; the same folder searches end to
@@ -106,8 +106,7 @@ Open threads with aether-ui, all in `GAPS_reply1.md`:
    "Edit" — until then the text fields have no platform Command-C/-V/-X/-A.
 
 And two facts the reply settled, recorded so they are not re-litigated:
-`context_menu_item` is real on macOS (and real-but-unrun on Win32), so
-right-click menus are next-pass work rather than blocked work; and the
+the right click is in use (`on_secondary_click`); and the
 grid's two `datagrid_fit_height` calls were Grove's own bug, now gone.
 
 ## 2. What was pulled from each MIT input
@@ -223,9 +222,12 @@ built-ins exist; **command kinds** "terminal" (AppleScript on macOS) and
 `${sel.name}`, `${sel.ext}` and `${sel.dir}` filled from the selection;
 user actions in the palette, the keymap and the menus like any built-in.
 
-Not landed: **modifier-revealed items**; **run-once-per-item vs once for
-all**; **ask-first and confirm-first**; **icons**; **multi-column menus**;
-**conditional imports**.
+Landed on 2026-12-23: **modifier-revealed items** (`action_held`),
+**run-once-per-item** (`action_each`, or `${sel.paths}` for all at once), and
+**ask-first and confirm-first** (`action_ask`, `action_confirm`), in a right
+click whose contents a configuration can say (`right_click_at`).
+
+Not landed: **icons**; **multi-column menus**; **conditional imports**.
 
 Where Grove diverged from the plan's §5 sketch, and why: the sketch wrote
 the language as nested trailing blocks — `actions { menu("Copy path") {

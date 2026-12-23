@@ -170,26 +170,16 @@ Smallest API: a third argument on the cell and widget click callbacks —
 Where it would be called: `views.click_cell`. Until then Cmd/Ctrl-click
 does the job, and a folder already open in a tab goes to that tab.
 
-### Right-click menus: real on macOS, real but unrun on Windows
+### Right-click menus — in use since 2026-12-23
 
-The "no-op stubs" sentence this row used to quote — from
-`examples/context_menu/context_menu.ae` and `aether_ui_backend.h` — was
-stale documentation, not code. aether-ui's reply (`GAPS_response1.md`,
-2026-12-21) measures `ui.context_menu_item` working on AppKit: an `NSMenu`
-attached to the widget, shown at the pointer, with the toolkit's own
-`context_menu` spec green on macOS. Win32 has a real implementation too —
-a `TrackPopupMenu` from `WM_CONTEXTMENU` — whose code was read but not run
-for the reply. Both comments were corrected in 6c5d9bbe.
+`on_secondary_click` and `menu_popup`, with the menu filled as it opens. Two
+small things are missing:
 
-So this row is no longer a blocker: on macOS the tab strip can have its
-right-click menu today, and the next pass can put the selection's actions
-where a right-click expects them, leaving the menu bar for the keyboard
-and for discoverability. What remains unverified is Windows, by reading
-rather than by running.
-
-Smallest API: none on macOS. On Windows, a run of the implementation —
-and nothing more, since the driver's `/popup` already records the menu a
-right-click pops.
+- **The driver's `/widget/{id}/secondary_click` takes no `mods`**, as `/click`
+  does, so no spec can hold Shift while it right-clicks. What Shift adds is
+  tested without a window (`spec_acting`).
+- **`menu_popup` opens at the pointer only**, so a key cannot open the menu
+  beside the row the cursor is on.
 
 ### A menu cannot hold a menu
 
@@ -342,21 +332,16 @@ grouping and a key running *down* a column of text, so "Name, descending"
 on a huge folder goes through the slower path — 379 ms against 121 ms for
 the same folder ascending. Both are on a worker, so neither blocks the
 window; the slower one is simply slower.
+
 ### A user action waits on the UI thread — closed by aether#4171
 
 `os.spawn_detached` starts it and lets it go. The other side of that: the
 app can say it started, not how it ended.
 
-### The terminal kind is macOS only
+### The terminal kind — on Windows still to come
 
-`"terminal"` tells Terminal.app to run the line, through AppleScript.
-PROMPT.md builds for macOS first, and that is where it is; on Linux the
-same word would want `$TERMINAL -e` (or `xdg-terminal-exec`), on Windows
-a console of its own. Neither is here yet.
-
-What the app does meanwhile: nothing portable to fall back to, so on
-those platforms the kind fails with whatever the shell says and the status
-bar carries it. The kind's name stays; only its body is per-platform.
+Terminal.app through AppleScript on a Mac. On Linux `$TERMINAL`, or the first
+that is there of `xdg-terminal-exec` and eight more. Nothing on Windows yet.
 
 ### A bar with an Edit menu keeps it — and loses the standard Edit menu
 
@@ -487,15 +472,8 @@ a page cannot be selected and a long page is slow to add to. It is F2.5's
 
 ### What the picture viewer waits on, and the keyboard (2026-12-23)
 
-- **On a Mac a shortcut with Shift and a letter fires the one without it, and
-  F2 does nothing.** `event_to_combo` in `aether_ui_macos.m` drops Shift for
-  any key that is not one of six it names, and does not name the function
-  keys: a person's Cmd+Shift+Z arrives as `cmd+z` and undoes instead of
-  redoing; Cmd+Shift+P reaches nothing. The driver's `/window/key` goes
-  another way unless it is given `real=1`, so specs pass. The cure is there:
-  name every key as `aeui_key_name_for_event` does, and drop Shift only for
-  characters that are not letters.
-  aether-ui-m6 has this one in hand.
+- **On a Mac a shortcut with Shift and a letter fired the one without it, and
+  F2 did nothing** — mended by aether-ui `3dbe27d8`, which the pin now has.
 - **GTK does not know half of the keys as they are written.** `Space`,
   `Cmd+[`, `Cmd+↑`, `Cmd+Shift+.` and `Cmd+Backspace` are refused with a line
   on stderr; `Cmd+Option+P` is taken for `Cmd+P`, without a word. The same

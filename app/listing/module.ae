@@ -1156,6 +1156,9 @@ look_again(a: *App) {
             if gone == 1 { reload(a) }
             return
         }
+        // By path, and before the entries change: the rows still say which
+        // entry by its number, and that number is another file's now.
+        hold(a)
         take_listing(a, got)
         if a.sized_gen == a.gen { a.sized_gen = 0 - a.gen }
         rebuild(a)
