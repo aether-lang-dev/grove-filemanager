@@ -79,6 +79,7 @@ import inside
 import views
 import viewer
 import drives
+import diskmap
 import keynames
 import typed
 import pathbar
@@ -773,8 +774,12 @@ run_explorer(c: *Config) {
         app.on_tabs = |x: ptr| { rebuild_tabs(x as *session.App) }
         app2.on_tabs = |x: ptr| { rebuild_tabs(x as *session.App) }
         // The gallery is the views' to fill; the session says when.
-        app.after_rebuild = |x: ptr| { views.fill_gallery(x as *session.App) }
-        app2.after_rebuild = |x: ptr| { views.fill_gallery(x as *session.App) }
+        app.after_rebuild = |x: ptr| { draw_view(x as *session.App) }
+        app2.after_rebuild = |x: ptr| { draw_view(x as *session.App) }
+        app.shared.on_done = |dirs: ptr| {
+            diskmap.map_touched(shell.left, dirs)
+            diskmap.map_touched(shell.right, dirs)
+        }
         app.shared.on_clash = |x: ptr| { clash_sheet(x as *session.App) }
         app.shared.on_shelves = |x: ptr| {
             refresh_shelves(shell)
@@ -966,9 +971,15 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
         ui.set_hidden(rbar, 1)
         app.rename_bar = rbar
 
-        g = views.details_grid(app)
-        app.grid = g
+        // Hidden by this box: the grid's own is inside another, which would
+        // go on taking its room.
+        gbox = vstack(0) {
+            weight(1)
+            app.grid = views.details_grid(app)
+        }
+        app.grid_box = gbox
         gl = views.build_gallery(app)
+        mb = diskmap.map_build(app)
     }
     app.pane = p
     return p
@@ -1254,6 +1265,7 @@ open_palette(c: *Config, shell: *session.Shell) {
 
 // The keys go back to the files once a row that had them is put away.
 to_the_list(app: *session.App) {
+    if diskmap.map_focus(app) == 1 { return }
     if app.grid != null { ui.focus(ui.datagrid_widget(app.grid)) }
 }
 
@@ -1516,6 +1528,7 @@ listen(shell: *session.Shell) {
         if viewer.viewer_key(shell.shared, k, m) == 1 { ui.key_claim(); return }
         for (i = 0; i < 2; i++) {
             app = session.shell_pane(shell, i)
+            if diskmap.map_key(app, k, m) == 1 { ui.key_claim(); return }
             pb = app.path_bar as *pathbar.Bar
             if focused_widget() == pb.field {
                 if pathbar.path_bar_key(pb, k, m) == 1 { ui.key_claim() }
@@ -1951,6 +1964,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.details")
     add_item(viewm, c, "view.list")
     add_item(viewm, c, "view.icons")
+    add_item(viewm, c, "view.map")
     add_item(viewm, c, "view.gallery")
     add_item(viewm, c, "view.gallery_size")
     add_item(viewm, c, "view.picture")
@@ -2104,7 +2118,10 @@ declare_commands(c: *Config, shell: *session.Shell) {
             pathbar.path_bar_open(session.shell_active(shell).path_bar as *pathbar.Bar)
         }))
     register(c, "nav.reload", "Reload", "Cmd+R", "Go",
-        ui.command("Reload", "Cmd+R", || { session.navigate(session.shell_active(shell), session.shell_active(shell).path) }))
+        ui.command("Reload", "Cmd+R", || {
+            diskmap.map_reload(session.shell_active(shell))
+            session.navigate(session.shell_active(shell), session.shell_active(shell).path)
+        }))
 
     // Tab. Every one of them is a command with an id, so a user's config
     // can hide, rename or re-key it without rewriting it.
@@ -2212,6 +2229,13 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("List View", "Cmd+Shift+L", || { session.set_view_mode(session.shell_active(shell), 1) }))
     register(c, "view.icons", "Icon View", "Cmd+Shift+I", "View",
         ui.command("Icon View", "Cmd+Shift+I", || { session.set_view_mode(session.shell_active(shell), 2) }))
+    register(c, "view.map", "Disk Map", "Cmd+Shift+M", "View",
+        ui.command("Disk Map", "Cmd+Shift+M", || {
+            a = session.shell_active(shell)
+            to = 4
+            if a.view_mode == 4 { to = 0 }
+            session.set_view_mode(a, to)
+        }))
     register(c, "view.gallery", "Gallery", "Cmd+Shift+K", "View",
         ui.command("Gallery", "Cmd+Shift+K", || {
             a = session.shell_active(shell)
@@ -2673,7 +2697,7 @@ fill_columns_menu(c: *Config, shell: *session.Shell) {
 
 // One for the window: its buttons are commands, and a command acts on the
 // pane being looked at.
-const TOOLS = "nav.back nav.forward nav.up nav.reload | file.new_folder | edit.cut edit.copy edit.paste edit.rename file.trash | edit.undo edit.redo | view.details view.list view.icons view.gallery | view.toggle_panes view.toggle_preview ~ search.open"
+const TOOLS = "nav.back nav.forward nav.up nav.reload | file.new_folder | edit.cut edit.copy edit.paste edit.rename file.trash | edit.undo edit.redo | view.details view.list view.icons view.gallery view.map | view.toggle_panes view.toggle_preview ~ search.open"
 const TOOL_PX = 20
 
 toolbar_row(c: *Config, s: *session.Shared) {
@@ -2756,6 +2780,11 @@ choose_look(shell: *session.Shell, mode: int, name: string) {
     session.tab_save(session.shell_active(shell))
 }
 
+// The views that are drawn, and not rows.
+draw_view(a: *session.App) {
+    if a.view_mode == 4 { diskmap.map_fill(a) } else { views.fill_gallery(a) }
+}
+
 // Grids draw their own words, so they are asked to again.
 redraw_all(shell: *session.Shell) {
     s = shell.shared
@@ -2764,6 +2793,8 @@ redraw_all(shell: *session.Shell) {
     }
     if shell.left.grid != null { _l = ui.datagrid_refresh(shell.left.grid) }
     if shell.right.grid != null { _r = ui.datagrid_refresh(shell.right.grid) }
+    diskmap.map_look(shell.left)
+    diskmap.map_look(shell.right)
     // A page has its colours put on as it is drawn.
     a = session.shell_active(shell)
     if a.show_preview == 1 { views.refresh_preview(a) }

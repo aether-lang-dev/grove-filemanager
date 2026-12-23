@@ -876,6 +876,35 @@ tree kept a note of the selection that the next listing went back to.
 
 `spec_drives` (3), `spec_disks` (3).
 
+## The disk map (2026-12-23)
+
+What fills a folder, as Disk Inventory X shows it: an outline, a cushioned
+treemap and the kinds of file, side by side. The button is beside the
+gallery's, and Cmd+Shift+M.
+
+- `weighing` reads the folder and all below it, on a worker, into flat arrays;
+  `tiling` lays it out and paints it; `diskmap` is the view.
+- What is picked in one part is shown in the others and is the pane's
+  selection, however far down: trash, rename, copy and the preview act on it.
+- Going into a folder is going there: double click, Zoom In, the path, back
+  and up, tabs. Nothing is read again until it goes above where it was read.
+- A kind that is clicked is lit, and the rest go dark. The eight that take
+  most have colours, which they keep; the others are grey.
+- What Grove does is on the map at once: only the folders touched are read.
+- On the map: arrows, Return and `-`. In the outline: Left and Right.
+
+314,000 files, 68 GB: read in 4.5 s, painted in 10 ms.
+
+Found on the way: the gallery had half the pane, and the list, hidden, the
+other half; and it was filled by the count of the rows before.
+
+The map's widgets are made when it is first shown. Made with the pane, its
+two grids were in every window, and nineteen of the Mac's window suites could
+no longer find the list's rows.
+
+`spec_weighing` (4), `spec_tiling` (3), `spec_diskmap` (10).
+Mac: 273 unit and 215 window tests; Linux: 273 and 213.
+
 ## Known shortfalls
 
 `GAPS.md` has every one, with the smallest API that would fix it. The two

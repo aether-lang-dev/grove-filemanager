@@ -1,0 +1,98 @@
+// spec_tiling — the map of a weighed folder: that every tile is as big as
+// its file, that what is asked for is what is painted, and the light on it.
+
+import std.spec
+import std.string
+import std.fs
+import std.mem
+import std.time
+import weighing
+import tiling
+
+file(p: string, n: int) {
+    s = ""
+    for (i = 0; i < n; i++) { s = "${s}x" }
+    _w = fs.write(p, s)
+}
+
+area(b: tiling.Box) -> int { return (b.w * b.h + 0.5) as int }
+
+near(a: int, b: int) -> int {
+    if a - b > 2 || b - a > 2 { return 0 }
+    return 1
+}
+
+// Red, green and blue of a pixel, together.
+bright(px: ptr, w: int, x: int, y: int) -> int {
+    at = (y * w + x) * 4
+    return mem.get_byte_unchecked(px, at) + mem.get_byte_unchecked(px, at + 1) + mem.get_byte_unchecked(px, at + 2)
+}
+
+main() {
+    fw = spec.init()
+    raw, _e = fs.make_temp_dir("", "grove-tile")
+    d, _k, _e2 = fs.realpath(raw)
+    _m = fs.mkdir_p("${d}/in/ner")
+    _m2 = fs.mkdir_p("${d}/empty")
+    file("${d}/half.mov", 600)
+    file("${d}/in/a.txt", 300)
+    for (i = 0; i < 10; i++) { file("${d}/in/ner/${i}.jpg", 30) }
+    file("${d}/zero", 0)
+    t = weighing.tree_new(d)
+    while weighing.tree_walk(t, 1000) == 1 { }
+    weighing.tree_settle(t, tiling.COLOURS)
+    half = weighing.tree_find(t, "${d}/half.mov")
+    inn = weighing.tree_find(t, "${d}/in")
+    ner = weighing.tree_find(t, "${d}/in/ner")
+
+    spec.describe(fw, "the map") {
+        spec.it("gives each as much as it weighs") callback {
+            spec.assert_eq(near(area(tiling.map_box(t, 0, 400.0, 300.0, half)), 60000), 1, "half of it")
+            spec.assert_eq(near(area(tiling.map_box(t, 0, 400.0, 300.0, inn)), 60000), 1, "a folder")
+            spec.assert_eq(near(area(tiling.map_box(t, 0, 400.0, 300.0, ner)), 30000), 1, "one in that")
+            one = weighing.tree_find(t, "${d}/in/ner/7.jpg")
+            b = tiling.map_box(t, 0, 400.0, 300.0, one)
+            spec.assert_eq(near(area(b), 3000), 1, "a file at the bottom")
+            spec.assert_true(b.w < b.h * 3.0 && b.h < b.w * 3.0, "and near to square")
+            spec.assert_eq(area(tiling.map_box(t, 0, 400.0, 300.0, weighing.tree_find(t, "${d}/zero"))), 0, "nothing for nothing")
+            spec.assert_eq(area(tiling.map_box(t, inn, 400.0, 300.0, half)), 0, "nor for what is not below")
+            spec.assert_eq(near(area(tiling.map_box(t, inn, 400.0, 300.0, ner)), 60000), 1, "gone into, all has more room")
+        }
+        spec.it("has at each point what is there") callback {
+            wrong = 0
+            for (i = 0; i < t.n; i++) {
+                if t.dir[i] == 1 || t.size[i] == 0 { continue }
+                b = tiling.map_box(t, 0, 400.0, 300.0, i)
+                if tiling.map_at(t, 0, 400.0, 300.0, b.x + b.w / 2.0, b.y + b.h / 2.0) != i { wrong = wrong + 1 }
+                if tiling.map_at(t, 0, 400.0, 300.0, b.x + 0.2, b.y + b.h - 0.2) != i { wrong = wrong + 1 }
+            }
+            spec.assert_eq(wrong, 0, "in the middle and in a corner of each")
+            spec.assert_eq(tiling.map_at(t, 0, 400.0, 300.0, 401.0, 5.0), weighing.NONE, "nothing outside")
+            spec.assert_eq(tiling.map_at(t, weighing.tree_find(t, "${d}/empty"), 400.0, 300.0, 5.0, 5.0), weighing.NONE, "nor in an empty one")
+        }
+        spec.it("is painted with the light on it, and one kind can be lit") callback {
+            px = tiling.map_paint(t, 0, 400, 300, weighing.NONE)
+            b = tiling.map_box(t, 0, 400.0, 300.0, half)
+            x = (b.x + b.w / 2.0) as int
+            y = (b.y + b.h / 2.0) as int
+            spec.assert_true(bright(px, 400, x, y) > bright(px, 400, (b.x + b.w) as int - 3, (b.y + b.h) as int - 3) + 60, "it swells")
+            bare = 0
+            for (i = 0; i < 400 * 300; i++) { if mem.get_int_unchecked(px, i * 4) == 0x2b2724 - 16777216 { bare = bare + 1 } }
+            spec.assert_eq(bare, 0, "with no gaps")
+            lit = tiling.map_paint(t, 0, 400, 300, t.kind[ner])
+            spec.assert_true(bright(lit, 400, x, y) * 2 < bright(px, 400, x, y), "the others are dark")
+            j = tiling.map_box(t, 0, 400.0, 300.0, weighing.tree_find(t, "${d}/in/ner/3.jpg"))
+            jx = (j.x + j.w / 2.0) as int
+            jy = (j.y + j.h / 2.0) as int
+            spec.assert_eq(bright(lit, 400, jx, jy), bright(px, 400, jx, jy), "and it is not")
+            mem_free(px)
+            mem_free(lit)
+        }
+    }
+    weighing.tree_free(t)
+    _rm = fs.remove_tree(d)
+    return spec.run_summary(fw)
+}
+
+extern free(p: ptr)
+mem_free(p: ptr) { free(p) }

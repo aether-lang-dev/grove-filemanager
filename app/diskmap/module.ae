@@ -1,0 +1,840 @@
+// diskmap — a folder as a map of what fills it.
+//
+// One of a pane's views, and three things side by side: what is in the
+// folder as an outline, the map, and the kinds of file with their colours.
+// What is picked in one is shown in the others, and is the pane's selection,
+// so all that can be done to a file in a list can be done to it here.
+//
+// To go into a folder is to go there: the path, back and up, and the tabs
+// are the pane's own. The disk is read once for all of that. Only on going
+// above where it was read from is it read again.
+//
+// The arrangement is Disk Inventory X's, from pictures of it.
+
+exports(map_focus, map_build, map_fill, map_reload, map_touched, map_key, map_look)
+
+import std.string
+import std.list
+import std.fs
+import ui
+import ui (vstack, hstack, splitview, text, btn, spacer, height, width, weight, min_width, font_size, font_bold, split_set_position)
+import session
+import model
+import looks
+import weighing
+import tiling
+
+extern free(p: ptr)
+
+const SLICE = 200          // ms of reading at a time
+const MANY = 200           // so many folders changed, all of it is read again
+
+struct Map {
+    app: *session.App
+    tree: ptr              // a *weighing.Tree, or null
+    root: int              // the folder the pane is in
+    pick: int              // what is picked, or NONE
+    lit: string            // the kind that is lit, or ""
+    open: int[]            // by number: 1 for a folder that is open
+    rows: int[]            // the outline: what is in each row, and how deep
+    deep: int[]
+    nrows: int
+    kinds: weighing.KindSum[]
+    turn: int              // goes up when what is being read is not wanted
+    reading: string        // the folder that is being read, or ""
+    all: int               // 1 when it is to be, though it is known
+    looking: int           // 1 while a copy is brought up to date
+    due: ptr               // the folders to look at after that
+    seen: string           // where the pane was, and which listing of it
+    listed: int
+    quiet: int             // 1 while the outline is moved from here
+    px: ptr
+    pw: int
+    ph: int
+    w: float
+    h: float
+    outline: ptr
+    legend: ptr
+    legend_box: ui.Widget
+    outline_box: ui.Widget
+    canvas: int
+    halves: ui.Widget
+    placed: int            // 1 once the outline has been given its room
+    title: ui.Widget
+    note: ui.Widget
+    over: int              // what the pointer is on
+}
+
+// What a worker is given, and gives back.
+struct Work {
+    tree: *weighing.Tree
+    dirs: string[]
+    more: int
+    turn: int
+}
+
+of(a: *session.App) -> *Map { return a.map as *Map }
+tree_of(m: *Map) -> *weighing.Tree { return m.tree as *weighing.Tree }
+
+up(a: *session.App) -> int {
+    if a.view_mode == 4 && a.map != null && of(a).canvas != 0 { return 1 }
+    return 0
+}
+
+// ── Building it ──────────────────────────────────────────────────────
+
+map_build(app: *session.App) -> ui.Widget {
+    m = heap.new(Map)
+    m.app = app
+    m.tree = null
+    m.root = weighing.NONE
+    m.pick = weighing.NONE
+    m.lit = ""
+    m.open = make([]int, 0)
+    m.rows = make([]int, 0)
+    m.deep = make([]int, 0)
+    m.nrows = 0
+    m.kinds = make([]weighing.KindSum, 0)
+    m.turn = 0
+    m.reading = ""
+    m.all = 0
+    m.looking = 0
+    m.due = list.list_new()
+    m.seen = ""
+    m.listed = 0
+    m.quiet = 0
+    m.px = null
+    m.pw = 0
+    m.ph = 0
+    m.w = 0.0
+    m.h = 0.0
+    m.over = weighing.NONE
+    m.placed = 0
+    m.canvas = 0
+    m.outline = null
+    m.legend = null
+    m.title = ui.NO_WIDGET
+    m.note = ui.NO_WIDGET
+    app.map = m as ptr
+    box = vstack(0) { weight(1) }
+    app.map_box = box
+    ui.set_hidden(box, 1)
+    return box
+}
+
+// What is in it, made when it is first asked for: a pane that never shows a
+// map has none.
+furnish(m: *Map) {
+    if m.canvas != 0 { return }
+    app = m.app
+    box = app.map_box
+    bar = hstack(box as int, 6) {
+        height(34)
+        btn("Zoom In") callback { zoom_in(m) }
+        btn("Zoom Out") callback { session.go_up(app) }
+        btn("Show in List") callback { show_in_list(m) }
+        tt = text("") { font_bold() }
+        m.title = tt
+        spacer()
+    }
+    looks.dress(bar, "bar")
+    halves = splitview(box as int, "h") {
+        weight(1)
+        left = vstack(0) {
+            min_width(140)
+            m.outline = outline_grid(m)
+        }
+        m.outline_box = left
+        rest = hstack(0) {
+            weight(1)
+            cv = ui.canvas_create(100, 80)
+            m.canvas = cv
+            right = vstack(0) {
+                width(280)
+                m.legend = legend_grid(m)
+            }
+            m.legend_box = right
+        }
+    }
+    m.halves = halves
+    _nb = hstack(box as int, 6) {
+        height(22)
+        tn = text("") { font_size(11) }
+        m.note = tn
+        spacer()
+    }
+    looks.dress(_nb, "bar")
+    ui.weight(ui.canvas_widget(m.canvas) as int, 1)
+    // In half a window there is no room for all three.
+    ui.on_layout(box, |w: int, _h: int| {
+        no_kinds = 0
+        no_outline = 0
+        if w < 720 { no_kinds = 1 }
+        if w < 440 { no_outline = 1 }
+        ui.set_hidden(m.legend_box, no_kinds)
+        ui.set_hidden(m.outline_box, no_outline)
+        // A split has no size to be divided until it has been laid out.
+        if m.placed == 0 && no_outline == 0 { m.placed = 1; split_set_position(m.halves, 270) }
+    })
+    listen(m)
+    looks.dress(box, "panel")
+    looks.look_refresh(app.shared.look, box)
+}
+
+outline_grid(m: *Map) -> ptr {
+    g = ui.datagrid(0, 2, 0, 0, 0) {
+        ui.cells() callback |r: int, c: int| { return outline_text(m, r, c) }
+        ui.headers() callback |c: int| {
+            if c == 0 { return "Name" }
+            return "Size"
+        }
+        ui.cell_style() callback |r: int, _c: int| {
+            k = m.app.shared.look
+            if r < m.nrows && m.rows[r] == m.pick { return "${looks.cell_plain(k)}; ${looks.cell_selected(k)}" }
+            return looks.cell_plain(k)
+        }
+        ui.on_cell_activate() callback |_r: int, _c: int| { session.activate_row(m.app, m.app.cursel) }
+        ui.on_cell_double_click() callback |r: int, _c: int| { fold(m, r) }
+    }
+    _v = ui.datagrid_set_view_only(g, 1)
+    _w = ui.datagrid_set_col_width(g, 0, 168)
+    _w2 = ui.datagrid_set_col_width(g, 1, 76)
+    _s = ui.datagrid_on_select(g, |r: int, _c: int| {
+        if m.quiet == 1 || r < 0 || r >= m.nrows || m.rows[r] == m.pick { return }
+        clicked(m)
+        choose(m, m.rows[r])
+    })
+    return g
+}
+
+legend_grid(m: *Map) -> ptr {
+    g = ui.datagrid(0, 4, 0, 0, 0) {
+        ui.cells() callback |r: int, c: int| {
+            if m.tree == null || r >= m.kinds.len || c == 0 { return "" }
+            k = m.kinds[r]
+            if c == 1 { return string.concat(tree_of(m).kinds[k.kind], "") }
+            if c == 2 { return model.format_size(k.size, m.app.shared.size_units) }
+            return "${k.files}"
+        }
+        ui.headers() callback |c: int| {
+            if c == 0 { return "" }
+            if c == 1 { return "Kind" }
+            if c == 2 { return "Size" }
+            return "Files"
+        }
+        ui.cell_style() callback |r: int, c: int| {
+            k = m.app.shared.look
+            plain = looks.cell_plain(k)
+            if m.tree == null || r >= m.kinds.len { return plain }
+            t = tree_of(m)
+            at = m.kinds[r].kind
+            if c == 0 { return "${plain}; background: ${looks.hex(tiling.colour_rgb(t.colour[at]))}" }
+            if string.equals(t.kinds[at], m.lit) == 1 { return "${plain}; ${looks.cell_selected(k)}; font-weight: bold" }
+            if m.pick != weighing.NONE && t.dir[m.pick] == 0 && t.kind[m.pick] == at { return "${plain}; ${looks.cell_selected(k)}" }
+            return plain
+        }
+        ui.on_cell_click() callback |r: int, _c: int| {
+            if m.tree == null || r < 0 || r >= m.kinds.len { return }
+            clicked(m)
+            word = tree_of(m).kinds[m.kinds[r].kind]
+            if string.equals(word, m.lit) == 1 { light(m, "") } else { light(m, word) }
+        }
+    }
+    _v = ui.datagrid_set_view_only(g, 1)
+    _w0 = ui.datagrid_set_col_width(g, 0, 26)
+    _w1 = ui.datagrid_set_col_width(g, 1, 96)
+    _w2 = ui.datagrid_set_col_width(g, 2, 72)
+    _w3 = ui.datagrid_set_col_width(g, 3, 54)
+    return g
+}
+
+// The commands act on the pane that was touched last.
+clicked(m: *Map) {
+    if m.app.on_pane_click != null { call(m.app.on_pane_click, m.app) }
+}
+
+listen(m: *Map) {
+    c = m.canvas
+    ui.canvas_on_resize(c, |w: float, h: float| {
+        if w < 1.0 || h < 1.0 || (w == m.w && h == m.h) { return }
+        m.w = w
+        m.h = h
+        if up(m.app) == 1 { paint(m) }
+    })
+    ui.canvas_on_click(c, |x: float, y: float| {
+        clicked(m)
+        ui.focus(ui.canvas_widget(m.canvas))
+        i = hit(m, x, y)
+        if i != weighing.NONE { choose(m, i) }
+    })
+    ui.canvas_on_double_click(c, |x: float, y: float| {
+        i = hit(m, x, y)
+        if i == weighing.NONE { return }
+        go_towards(m, i)
+    })
+    ui.canvas_on_move(c, |x: float, y: float| {
+        i = hit(m, x, y)
+        if i == m.over { return }
+        m.over = i
+        notes(m)
+    })
+    ui.canvas_on_key(c, |k: string| { _k = key(m, k) })
+}
+
+hit(m: *Map, x: float, y: float) -> int {
+    if m.tree == null || m.root == weighing.NONE { return weighing.NONE }
+    return tiling.map_at(tree_of(m), m.root, m.w, m.h, x, y)
+}
+
+// ── What the pane shows ──────────────────────────────────────────────
+
+// The pane's rows are new: it went somewhere, or its folder was read again.
+map_fill(a: *session.App) {
+    m = of(a)
+    if m == null { return }
+    furnish(m)
+    if session.stash_up(a) == 1 || a.in_results == 1 || session.in_archive(a) == 1 {
+        m.turn = m.turn + 1
+        m.reading = ""
+        m.seen = ""
+        blank(m, "The map is of folders on the disk")
+        return
+    }
+    same = string.equals(m.seen, a.path)
+    m.seen = string.concat(a.path, "")
+    at = weighing.NONE
+    if m.tree != null { at = weighing.tree_find(tree_of(m), a.path) }
+    if at == weighing.NONE || tree_of(m).dir[at] == 0 {
+        if string.equals(m.reading, a.path) == 0 { read_all(m, a.path) }
+        m.listed = a.listed
+        return
+    }
+    if m.all == 1 {
+        m.all = 0
+        read_all(m, string.concat(tree_of(m).path, ""))
+    } else if string.length(m.reading) > 0 && string.equals(m.reading, tree_of(m).path) == 0 {
+        // It was on its way to somewhere else, and came back.
+        m.turn = m.turn + 1
+        m.reading = ""
+    }
+    if same == 1 && m.listed != a.listed && a.loading == 0 && string.length(m.reading) == 0 {
+        list.list_add(m.due, a.path)
+        look(m)
+    }
+    m.listed = a.listed
+    if at != m.root {
+        m.root = at
+        if m.pick != weighing.NONE && (m.pick == at || weighing.tree_under(tree_of(m), m.pick, at) == 0) { m.pick = weighing.NONE }
+        show(m)
+    }
+    // The rows are new, and what was picked is not in them. While a change is
+    // being looked at, what is picked may be what has gone.
+    if a.loading == 0 && m.looking == 0 { tell_pane(m) }
+}
+
+// Read everything again, with what is known on the screen until then.
+map_reload(a: *session.App) {
+    if up(a) == 1 { of(a).all = 1 }
+}
+
+// Something was done in these folders.
+map_touched(a: *session.App, dirs: ptr) {
+    m = of(a)
+    if m == null || m.tree == null { return }
+    if list.list_size(dirs) > MANY {
+        if up(a) == 1 { read_all(m, string.concat(tree_of(m).path, "")) } else { forget(m) }
+        return
+    }
+    for (i = 0; i < list.list_size(dirs); i++) {
+        d, _e = list.get_string(dirs, i)
+        list.list_add(m.due, d)
+    }
+    look(m)
+}
+
+forget(m: *Map) {
+    m.turn = m.turn + 1
+    m.reading = ""
+    list.list_clear(m.due)
+    blank(m, "")
+}
+
+blank(m: *Map, why: string) {
+    t = tree_of(m)
+    m.tree = null
+    m.root = weighing.NONE
+    m.pick = weighing.NONE
+    m.over = weighing.NONE
+    m.nrows = 0
+    m.kinds = make([]weighing.KindSum, 0)
+    if t != null { weighing.tree_free(t) }
+    grids(m)
+    paint(m)
+    ui.set_text(m.title, why)
+    ui.set_text(m.note, "")
+}
+
+// ── Reading the disk ─────────────────────────────────────────────────
+
+read_all(m: *Map, path: string) {
+    m.turn = m.turn + 1
+    m.reading = string.concat(path, "")
+    list.list_clear(m.due)
+    if m.tree != null && string.equals(tree_of(m).path, path) == 0 { blank(m, "") }
+    ui.set_text(m.title, "Reading ${path}…")
+    w = heap.new(Work)
+    w.tree = null
+    w.dirs = make([]string, 1)
+    w.dirs[0] = string.concat(path, "")
+    w.more = 1
+    w.turn = m.turn
+    post(m as ptr, w as ptr)
+}
+
+post(mp: @keep ptr, wp: @keep ptr) {
+    job = ui.background(|| { walk(wp as *Work); return null }) callback |_r: ptr| { walked(mp, wp) }
+    if job == 0 {
+        m = mp as *Map
+        m.reading = ""
+        ui.set_text(m.title, "This folder could not be read now")
+        heap.free(wp as *Work)
+    }
+}
+
+walk(w: *Work) {
+    if w.tree == null { w.tree = weighing.tree_new(w.dirs[0]) }
+    w.more = weighing.tree_walk(w.tree, SLICE)
+    if w.more == 0 { weighing.tree_settle(w.tree, tiling.COLOURS) }
+}
+
+walked(mp: @keep ptr, wp: @keep ptr) {
+    m = mp as *Map
+    w = wp as *Work
+    if w.turn != m.turn || up(m.app) == 0 {
+        // It went elsewhere, or to another view, and this is no use now.
+        if w.turn == m.turn { m.reading = ""; m.turn = m.turn + 1 }
+        weighing.tree_free(w.tree)
+        heap.free(w)
+        return
+    }
+    if w.more == 1 {
+        ui.set_text(m.title, "Reading ${m.reading}…  ${w.tree.items} items, ${model.format_size(w.tree.bytes, m.app.shared.size_units)}")
+        post(mp, wp)
+        return
+    }
+    m.reading = ""
+    t = w.tree
+    heap.free(w)
+    adopt(m, t)
+    look(m)
+}
+
+// Bring a copy up to date with what was done, one at a time.
+look(m: *Map) {
+    if m.looking == 1 || m.tree == null || list.list_size(m.due) == 0 || string.length(m.reading) > 0 { return }
+    w = heap.new(Work)
+    w.tree = weighing.tree_copy(tree_of(m))
+    n = list.list_size(m.due)
+    w.dirs = make([]string, n)
+    for (i = 0; i < n; i++) {
+        d, _e = list.get_string(m.due, i)
+        w.dirs[i] = string.concat(d, "")
+    }
+    list.list_clear(m.due)
+    w.more = 0
+    w.turn = m.turn
+    m.looking = 1
+    mp = m as ptr
+    wp = w as ptr
+    job = ui.background(|| {
+        x = wp as *Work
+        x.more = weighing.tree_again(x.tree, x.dirs)
+        if x.more == 1 { weighing.tree_settle(x.tree, tiling.COLOURS) }
+        return null
+    }) callback |_r: ptr| { looked(mp, wp) }
+    if job == 0 { m.looking = 0; weighing.tree_free(w.tree); heap.free(w) }
+}
+
+looked(mp: @keep ptr, wp: @keep ptr) {
+    m = mp as *Map
+    w = wp as *Work
+    m.looking = 0
+    if w.turn == m.turn && w.more == 1 && m.tree != null { adopt(m, w.tree) } else {
+        weighing.tree_free(w.tree)
+        if up(m.app) == 1 && m.app.loading == 0 { tell_pane(m) }
+    }
+    heap.free(w)
+    look(m)
+}
+
+// Another tree in place of the one there was. The numbers are not the same,
+// so what was open and picked is found again by path.
+adopt(m: *Map, t: *weighing.Tree) {
+    was = tree_of(m)
+    open = make([]int, t.n)
+    pick = weighing.NONE
+    if was != null {
+        for (i = 0; i < m.open.len && i < was.n; i++) {
+            if m.open[i] == 0 { continue }
+            j = weighing.tree_find(t, weighing.tree_path(was, i))
+            if j != weighing.NONE { open[j] = 1 }
+        }
+        if m.pick != weighing.NONE { pick = weighing.tree_find(t, weighing.tree_path(was, m.pick)) }
+    }
+    m.tree = t as ptr
+    m.open = open
+    m.pick = pick
+    m.over = weighing.NONE
+    if was != null { weighing.tree_free(was) }
+    if m.pick == weighing.NONE { session.clear_selection(m.app) }
+    m.root = weighing.tree_find(t, m.app.path)
+    // The folder the pane is in has gone; it will find out by itself.
+    if m.root == weighing.NONE { m.root = 0 }
+    show(m)
+    if m.app.loading == 0 { tell_pane(m) }
+}
+
+// ── Drawing ──────────────────────────────────────────────────────────
+
+show(m: *Map) {
+    m.kinds = weighing.tree_kinds(tree_of(m), m.root)
+    m.over = weighing.NONE
+    lay_rows(m)
+    grids(m)
+    paint(m)
+    words(m)
+}
+
+grids(m: *Map) {
+    if m.outline == null || m.legend == null { return }
+    m.quiet = 1
+    _r = ui.datagrid_set_rows(m.outline, m.nrows)
+    _r2 = ui.datagrid_set_rows(m.legend, m.kinds.len)
+    _f = ui.datagrid_refresh(m.outline)
+    _f2 = ui.datagrid_refresh(m.legend)
+    m.quiet = 0
+}
+
+// The keys, back to it: 1 when it is what the pane shows.
+map_focus(a: *session.App) -> int {
+    if up(a) == 0 { return 0 }
+    ui.focus(ui.datagrid_widget(of(a).outline))
+    return 1
+}
+
+map_look(a: *session.App) {
+    m = of(a)
+    if m == null { return }
+    grids(m)
+}
+
+lay_rows(m: *Map) {
+    m.nrows = 0
+    if m.tree != null && m.root != weighing.NONE { lay(m, m.root, 0) }
+}
+
+lay(m: *Map, d: int, deep: int) {
+    t = tree_of(m)
+    n = m.nrows + t.count[d]
+    if n > m.rows.len {
+        rows = make([]int, n * 2)
+        depths = make([]int, n * 2)
+        for (i = 0; i < m.nrows; i++) { rows[i] = m.rows[i]; depths[i] = m.deep[i] }
+        m.rows = rows
+        m.deep = depths
+    }
+    for (k = t.first[d]; k < t.first[d] + t.count[d]; k++) {
+        i = t.order[k]
+        if m.nrows == m.rows.len {
+            rows = make([]int, m.nrows * 2)
+            depths = make([]int, m.nrows * 2)
+            for (q = 0; q < m.nrows; q++) { rows[q] = m.rows[q]; depths[q] = m.deep[q] }
+            m.rows = rows
+            m.deep = depths
+        }
+        m.rows[m.nrows] = i
+        m.deep[m.nrows] = deep
+        m.nrows = m.nrows + 1
+        if t.dir[i] == 1 && m.open[i] == 1 { lay(m, i, deep + 1) }
+    }
+}
+
+outline_text(m: *Map, r: int, c: int) -> string {
+    if m.tree == null || r < 0 || r >= m.nrows { return "" }
+    t = tree_of(m)
+    i = m.rows[r]
+    if c == 1 { return model.format_size(t.size[i], m.app.shared.size_units) }
+    pre = ""
+    for (k = 0; k < m.deep[r]; k++) { pre = "${pre}   " }
+    mark = "   "
+    if t.dir[i] == 1 && t.count[i] > 0 {
+        mark = "▸ "
+        if m.open[i] == 1 { mark = "▾ " }
+    }
+    return "${pre}${mark}${weighing.tree_name(t, i)}"
+}
+
+// The pixels, two to a point: there is no asking what a screen has (GAPS.md).
+paint(m: *Map) {
+    if m.w < 1.0 || m.h < 1.0 { return }
+    if m.canvas == 0 { return }
+    // The canvas has the old ones until it is cleared.
+    ui.canvas_clear(m.canvas)
+    if m.px != null { free(m.px); m.px = null }
+    if m.tree != null && m.root != weighing.NONE {
+        m.pw = (m.w * 2.0) as int
+        m.ph = (m.h * 2.0) as int
+        m.px = tiling.map_paint(tree_of(m), m.root, m.pw, m.ph, lit_kind(m))
+    }
+    draw(m)
+}
+
+lit_kind(m: *Map) -> int {
+    if string.length(m.lit) == 0 { return weighing.NONE }
+    t = tree_of(m)
+    for (k = 0; k < t.nkinds; k++) { if string.equals(t.kinds[k], m.lit) == 1 { return k } }
+    return weighing.NONE
+}
+
+draw(m: *Map) {
+    c = m.canvas
+    ui.canvas_clear(c)
+    if m.px == null {
+        ui.canvas_fill_rect(c, 0.0, 0.0, m.w, m.h, 0.14, 0.15, 0.17, 1.0)
+        ui.canvas_redraw(c)
+        return
+    }
+    ui.canvas_draw_image_scaled_borrowed_ptr(c, 0.0, 0.0, m.w, m.h, m.pw, m.ph, m.px, m.pw * m.ph * 4)
+    if m.pick != weighing.NONE && m.pick != m.root {
+        b = tiling.map_box(tree_of(m), m.root, m.w, m.h, m.pick)
+        if b.w > 0.0 {
+            // One too small to see is shown by what is round it.
+            if b.w < 5.0 { b.x = b.x - 2.5; b.w = b.w + 5.0 }
+            if b.h < 5.0 { b.y = b.y - 2.5; b.h = b.h + 5.0 }
+            frame(c, b.x, b.y, b.w, b.h, 0.0, 0.0, 0.0, 4.0)
+            frame(c, b.x, b.y, b.w, b.h, 1.0, 0.92, 0.1, 2.0)
+        }
+    }
+    ui.canvas_redraw(c)
+}
+
+// Inside its edge, where the next tile does not hide it.
+frame(c: int, x: float, y: float, w: float, h: float, r: float, g: float, b: float, thick: float) {
+    t = thick
+    if t > w { t = w }
+    if t > h { t = h }
+    ui.canvas_fill_rect(c, x, y, w, t, r, g, b, 1.0)
+    ui.canvas_fill_rect(c, x, y + h - t, w, t, r, g, b, 1.0)
+    ui.canvas_fill_rect(c, x, y, t, h, r, g, b, 1.0)
+    ui.canvas_fill_rect(c, x + w - t, y, t, h, r, g, b, 1.0)
+}
+
+// ── In words ─────────────────────────────────────────────────────────
+
+words(m: *Map) {
+    if m.tree == null { return }
+    t = tree_of(m)
+    i = m.pick
+    if i == weighing.NONE { i = m.root }
+    ui.set_text(m.title, says(m, i))
+    notes(m)
+}
+
+says(m: *Map, i: int) -> string {
+    t = tree_of(m)
+    size = model.format_size(t.size[i], m.app.shared.size_units)
+    out = "${weighing.tree_name(t, i)}  ${size}"
+    if t.dir[i] == 1 { out = "${out} in ${files(t.files[i])}" }
+    else { out = "${out} · ${t.kinds[t.kind[i]]}" }
+    if i != m.root && t.size[m.root] > 0 {
+        share = t.size[i] * 1000 / t.size[m.root]
+        if share == 0 { out = "${out} · under 0.1%" } else { out = "${out} · ${share / 10}.${share % 10}%" }
+    }
+    return out
+}
+
+files(n: int) -> string {
+    if n == 1 { return "1 file" }
+    return "${n} files"
+}
+
+// Under the map: what the pointer is on, or what is picked, and where.
+notes(m: *Map) {
+    if m.tree == null { return }
+    t = tree_of(m)
+    if m.over != weighing.NONE && m.over != m.pick {
+        ui.set_text(m.note, "${says(m, m.over)}   ${weighing.tree_path(t, m.over)}")
+        return
+    }
+    if m.pick != weighing.NONE && m.pick != m.root {
+        ui.set_text(m.note, weighing.tree_path(t, m.pick))
+        return
+    }
+    if t.unread > 0 {
+        what = "folders"
+        if t.unread == 1 { what = "folder" }
+        ui.set_text(m.note, "${t.unread} ${what} could not be read, and not counted")
+        return
+    }
+    ui.set_text(m.note, "")
+}
+
+// ── Picking and going ────────────────────────────────────────────────
+
+// This one, wherever it was picked: seen in the outline, framed on the map,
+// and the pane's selection.
+choose(m: *Map, i: int) {
+    if m.tree == null || i == weighing.NONE { return }
+    t = tree_of(m)
+    m.pick = i
+    opened = 0
+    for (p = t.parent[i]; p != m.root && p != weighing.NONE; p = t.parent[p]) {
+        if m.open[p] == 0 { m.open[p] = 1; opened = 1 }
+    }
+    if opened == 1 { lay_rows(m) }
+    grids(m)
+    to_row(m)
+    draw(m)
+    words(m)
+    tell_pane(m)
+}
+
+to_row(m: *Map) {
+    for (r = 0; r < m.nrows; r++) {
+        if m.rows[r] != m.pick { continue }
+        m.quiet = 1
+        // Out of sight, it comes to be seen with a few above it.
+        top = ui.datagrid_first_row(m.outline)
+        if r < top || r > top + 12 {
+            over = r - 5
+            if over < 0 { over = 0 }
+            _t = ui.datagrid_scroll_to(m.outline, over, 0)
+        }
+        _s = ui.datagrid_select(m.outline, r, 0)
+        m.quiet = 0
+        return
+    }
+}
+
+// The selection of the pane is what is picked here.
+tell_pane(m: *Map) {
+    a = m.app
+    if m.tree == null || m.pick == weighing.NONE || m.pick == m.root { return }
+    t = tree_of(m)
+    path = weighing.tree_path(t, m.pick)
+    if t.parent[m.pick] == m.root {
+        one = make([]string, 1)
+        one[0] = path
+        if session.select_paths(a, one) == 1 { return }
+    }
+    st, k, _e = fs.stat(path, 0)
+    if k != fs.KIND_OK {
+        session.clear_selection(a)
+        session.set_message(a, "${weighing.tree_name(t, m.pick)} is not there now")
+        list.list_add(m.due, fs.path_dirname(path))
+        look(m)
+        return
+    }
+    e = model.entry_blank()
+    e.name = weighing.tree_name(t, m.pick)
+    e.path = path
+    e.kind = st.kind
+    e.size = t.size[m.pick]
+    e.mtime = st.mtime_ns / 1000000000
+    e.mode = st.mode
+    e.sized = 1
+    session.pick_below(a, e)
+}
+
+light(m: *Map, word: string) {
+    m.lit = string.concat(word, "")
+    _f = ui.datagrid_refresh(m.legend)
+    paint(m)
+}
+
+// A folder in the outline opened, or shut.
+fold(m: *Map, r: int) {
+    if m.tree == null || r < 0 || r >= m.nrows { return }
+    t = tree_of(m)
+    i = m.rows[r]
+    if t.dir[i] == 0 { session.activate_row(m.app, m.app.cursel); return }
+    m.open[i] = 1 - m.open[i]
+    lay_rows(m)
+    grids(m)
+    to_row(m)
+}
+
+// One folder nearer to it.
+go_towards(m: *Map, i: int) {
+    t = tree_of(m)
+    if t == null || i == weighing.NONE || i == m.root { return }
+    at = i
+    while t.parent[at] != m.root {
+        at = t.parent[at]
+        if at == weighing.NONE { return }
+    }
+    if t.dir[at] == 0 { return }
+    session.navigate(m.app, weighing.tree_path(t, at))
+}
+
+zoom_in(m: *Map) {
+    if m.tree == null { return }
+    if m.pick == weighing.NONE { session.set_message(m.app, "Pick something on the map to go nearer to it"); return }
+    go_towards(m, m.pick)
+}
+
+show_in_list(m: *Map) {
+    if m.tree == null { return }
+    a = m.app
+    path = ""
+    if m.pick != weighing.NONE && m.pick != m.root { path = weighing.tree_path(tree_of(m), m.pick) }
+    session.set_view_mode(a, 0)
+    if string.length(path) > 0 { session.reveal(a, path) }
+}
+
+// ── Keys ─────────────────────────────────────────────────────────────
+
+// 1 when it was for the map, or the outline beside it.
+map_key(a: *session.App, k: string, mods: int) -> int {
+    if up(a) == 0 || mods > 1 { return 0 }
+    m = of(a)
+    f = ui.focused_widget()
+    if f == ui.datagrid_widget(m.outline) && m.pick != weighing.NONE && m.tree != null {
+        t = tree_of(m)
+        if string.equals(k, "Right") == 1 || string.equals(k, "Left") == 1 {
+            want = string.equals(k, "Right")
+            i = m.pick
+            if t.dir[i] == 1 && m.open[i] != want { fold_pick(m); return 1 }
+            // From one that is shut, or a file, to the folder it is in.
+            if want == 0 && t.parent[i] != m.root { choose(m, t.parent[i]) }
+            return 1
+        }
+    }
+    if string.equals(k, "Escape") == 1 && string.length(m.lit) > 0 { light(m, ""); return 1 }
+    return 0
+}
+
+fold_pick(m: *Map) {
+    for (r = 0; r < m.nrows; r++) { if m.rows[r] == m.pick { fold(m, r); return } }
+}
+
+// On the map: to the tile next to this one, or nearer.
+key(m: *Map, k: string) -> int {
+    if m.tree == null { return 0 }
+    if string.equals(k, "Return") == 1 || string.equals(k, "plus") == 1 || string.equals(k, "equal") == 1 { zoom_in(m); return 1 }
+    if string.equals(k, "minus") == 1 { session.go_up(m.app); return 1 }
+    dx = 0.0
+    dy = 0.0
+    if string.equals(k, "Left") == 1 { dx = -1.0 }
+    if string.equals(k, "Right") == 1 { dx = 1.0 }
+    if string.equals(k, "Up") == 1 { dy = -1.0 }
+    if string.equals(k, "Down") == 1 { dy = 1.0 }
+    if dx == 0.0 && dy == 0.0 { return 0 }
+    if m.pick == weighing.NONE { choose(m, hit(m, m.w / 2.0, m.h / 2.0)); return 1 }
+    b = tiling.map_box(tree_of(m), m.root, m.w, m.h, m.pick)
+    x = b.x + b.w / 2.0 + dx * (b.w / 2.0 + 0.5)
+    y = b.y + b.h / 2.0 + dy * (b.h / 2.0 + 0.5)
+    i = hit(m, x, y)
+    if i != weighing.NONE && i != m.pick { choose(m, i) }
+    return 1
+}

@@ -510,6 +510,16 @@ a page cannot be selected and a long page is slow to add to. It is F2.5's
 - **A canvas in a sheet does not get the arrows on a Mac** from the driver's
   real keys: something in AppKit has them first. The viewer takes its keys
   from `window_on_key`, and claims them.
+- **No size on the disk in `fs.Stat`** (Aether): `size` is how long a file is,
+  and there are no blocks. So the disk map shows a sparse file, a virtual
+  machine's disk say, far bigger than it is. OpenDisk-ae has C for this.
+- **There is no asking how many pixels a point has.** The disk map is painted
+  two to a point everywhere.
+- **Hiding `datagrid_widget(g)` does not give up its room**: it is inside
+  another box, which stays. Grove puts the grid in a box and hides that.
+- **The disk map hears of changes in the folder that is shown**, and of what
+  Grove does anywhere. What others do further down waits for Reload:
+  `fs.watch_open` watches one folder.
 - **No pinch.** `canvas_on_scroll` has no fellow for a trackpad's magnify.
 - **On GTK a window that is `AETHER_UI_HEADLESS` is never put up**, so
   `widget_shown_rect` is empty and no drop lands; `run_tests.sh` uses a

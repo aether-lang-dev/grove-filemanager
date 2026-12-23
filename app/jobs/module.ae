@@ -511,6 +511,17 @@ job_done(s: *Shared, j: *Job) {
         }
     }
 
+    if s.on_done != null && p.n > 0 {
+        dirs = list.list_new()
+        for (i = 0; i < p.n; i++) {
+            c = p.changes[i]
+            if c.done == 0 { continue }
+            list.list_add(dirs, fs.path_dirname(c.src))
+            if string.length(c.dst) > 0 { list.list_add(dirs, fs.path_dirname(c.dst)) }
+        }
+        call(s.on_done, dirs)
+    }
+
     // Both panes, when what is on the screen is where something changed.
     sh = s.shell as *Shell
     if sh != null {
@@ -759,6 +770,12 @@ note_undo(a: *App, op: int, src: string, dst: string) {
     q = fsops.plan_new()
     fsops.plan_add(q, op, string.concat(src, ""), string.concat(dst, ""), fsops.CLASH_NONE)
     push_undo(a, q, 0)
+    // It was done already, and by no job.
+    if a.shared.on_done == null { return }
+    dirs = list.list_new()
+    list.list_add(dirs, fs.path_dirname(src))
+    if string.length(dst) > 0 { list.list_add(dirs, fs.path_dirname(dst)) }
+    call(a.shared.on_done, dirs)
 }
 
 // A text of the app's own making, as a new file in `dir`, under `name` or

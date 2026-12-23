@@ -1,0 +1,209 @@
+// spec_diskmap — the disk map: a folder and all below it as tiles, with an
+// outline and the kinds beside it, and what is picked there is picked in the
+// pane. How the tiles lie is in the unit specs.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+fixture() -> string { return os_getenv("GROVE_FIXTURE") }
+top() -> string { return "${fixture()}/map" }
+
+// The last widget whose text has `t` in it: its id, or 0.
+having(t: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    if v == null { return 0 }
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.contains(uidriver.field_str(w, "text"), t) == 1 { found = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return found
+}
+
+says(t: string) -> int {
+    for (i = 0; i < 40; i++) {
+        if having(t) != 0 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+gone(t: string) -> int {
+    for (i = 0; i < 40; i++) {
+        if having(t) == 0 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+pick(name: string) {
+    for (i = 0; i < 40 && uidriver.widget_id_by_text(name) == 0; i++) { sleep(100) }
+    uidriver.click_widget(uidriver.widget_id_by_text(name))
+    sleep(300)
+}
+
+big(p: string, kb: int) {
+    s = ""
+    for (i = 0; i < 1024; i++) { s = "${s}x" }
+    out = ""
+    for (i = 0; i < kb; i++) { out = string.concat(out, s) }
+    _w = fs.write(p, out)
+}
+
+hidden(w: ptr) -> int {
+    // One in a box that is hidden does not say so itself.
+    id = uidriver.field_int(w, "id")
+    while id > 0 {
+        if string.contains(uidriver.get_body("/widget/${id}"), "\"visible\":false") == 1 { return 1 }
+        id = uidriver.widget_int_field_by_id(id, "parent")
+    }
+    return 0
+}
+
+// The map's canvas: its number, or how wide or high it is.
+map_is(f: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "canvas") == 0 { continue }
+        if hidden(w) == 1 { continue }
+        if uidriver.field_int(w, "w") > 200 && uidriver.field_int(w, "h") > 200 { n = uidriver.field_int(w, f) }
+    }
+    json.json_free(v)
+    return n
+}
+
+// At so many hundredths across and down it.
+press(what: string, x: int, y: int) {
+    uidriver.post_ok("/canvas/${map_is("canvas")}/${what}?x=${map_is("w") * x / 100}&y=${map_is("h") * y / 100}", what)
+    sleep(250)
+}
+
+bright(x: int, y: int) -> int {
+    w = map_is("w")
+    h = map_is("h")
+    v, _e = json.parse(uidriver.get_body("/canvas/${map_is("canvas")}/pixel?x=${w * x / 100}&y=${h * y / 100}&w=${w}&h=${h}"))
+    p = uidriver.field_int(v, "pixel")
+    json.json_free(v)
+    return (p & 255) + ((p >> 8) & 255) + ((p >> 16) & 255)
+}
+
+key(combo: string) { _k = uidriver.window_key(combo); sleep(300) }
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    // Half of it one film; most of the rest in one folder, two down.
+    _m = fs.mkdir_p("${top()}/deep/down")
+    big("${top()}/film.mov", 600)
+    big("${top()}/deep/down/song.mp3", 350)
+    big("${top()}/deep/down/tune.mp3", 120)
+    big("${top()}/deep/page.txt", 90)
+    big("${top()}/last.txt", 40)
+    key("Cmd+R")
+    for (i = 0; i < 40 && uidriver.widget_id_by_text("map") == 0; i++) { sleep(100) }
+    uidriver.post_ok("/widget/${uidriver.widget_id_by_text("map")}/double_click", "open it")
+
+    spec.describe(fw, "the disk map") {
+        spec.it("shows a folder, what is in it and the kinds") callback {
+            spec.assert_eq(says("film.mov"), 1, "in the folder")
+            key("Cmd+Shift+M")
+            spec.assert_eq(says("1.1 MB in 5 files"), 1, "all of it added up")
+            spec.assert_true(map_is("h") > 300, "the map has the room the list had")
+            spec.assert_eq(says("Mov"), 1, "a kind")
+            spec.assert_eq(says("▸ deep"), 1, "a folder in the outline")
+        }
+        spec.it("picks what is clicked, for the pane and in the outline") callback {
+            press("click", 50, 25)
+            spec.assert_eq(says("film.mov  600.0 KB · Mov · 50.0%"), 1, "the film is the upper half")
+            spec.assert_eq(says("3 items, 1 selected (600.0 KB)"), 1, "and selected")
+        }
+        spec.it("picks what is further down, and opens the outline to it") callback {
+            press("click", 30, 75)
+            spec.assert_eq(says("song.mp3  350.0 KB"), 1, "two folders down")
+            spec.assert_eq(says("▾ down"), 1, "its folder is open")
+            spec.assert_eq(says("${top()}/deep/down/song.mp3"), 1, "and where it is, is said")
+            spec.assert_eq(says("1 selected (350.0 KB)"), 1, "the pane has it")
+        }
+        spec.it("lights one kind") callback {
+            before = bright(50, 25)
+            pick("Mp3")
+            sleep(300)
+            spec.assert_true(bright(50, 25) * 2 < before, "the film is dark")
+            pick("Mp3")
+            sleep(300)
+            spec.assert_eq(bright(50, 25), before, "and as it was")
+        }
+    }
+    spec.describe(fw, "going about in it") {
+        spec.it("goes nearer, and back, as the pane does") callback {
+            press("dblclick", 30, 75)
+            spec.assert_eq(says("song.mp3  350.0 KB · Mp3 · 62.5%"), 1, "in deep, of which it is more")
+            spec.assert_eq(gone("film.mov"), 1, "which has no film")
+            pick("Zoom In")
+            spec.assert_eq(says("song.mp3  350.0 KB · Mp3 · 74.4%"), 1, "and in down")
+            pick("Zoom Out")
+            spec.assert_eq(says("Mp3 · 62.5%"), 1, "out one")
+            key("Cmd+[")
+            spec.assert_eq(says("Mp3 · 74.4%"), 1, "back to where it was")
+            pick("Zoom Out")
+            spec.assert_eq(says("Mp3 · 62.5%"), 1, "out")
+            pick("Zoom Out")
+            spec.assert_eq(says("Mp3 · 29.1%"), 1, "and out")
+        }
+        spec.it("moves over the map by the arrows") callback {
+            press("click", 50, 25)
+            uidriver.canvas_key_down(map_is("canvas"), "Down", 1)
+            spec.assert_eq(gone("film.mov  600"), 1, "off the film")
+            uidriver.canvas_key_down(map_is("canvas"), "Up", 1)
+            spec.assert_eq(says("film.mov  600"), 1, "and on to it")
+        }
+    }
+    spec.describe(fw, "a change") {
+        spec.it("made here is on the map at once, and so is undoing it") callback {
+            press("click", 30, 75)
+            spec.assert_eq(says("song.mp3  350.0 KB"), 1, "this one")
+            key("Cmd+Backspace")
+            spec.assert_eq(says("850.0 KB in 4 files"), 1, "is gone, two folders down")
+            spec.assert_eq(fs.exists("${top()}/deep/down/song.mp3"), 0, "and on the disk")
+            key("Cmd+Z")
+            spec.assert_eq(says("1.1 MB in 5 files"), 1, "and back")
+        }
+        spec.it("of name does not lose the rest") callback {
+            press("click", 30, 75)
+            key("F2")
+            field = uidriver.widget_id_of("textfield", "song.mp3")
+            uidriver.post_ok("/widget/${field}/set_text?v=sung.mp3", "another name")
+            uidriver.post_ok("/widget/${field}/submit", "Return")
+            spec.assert_eq(says("Renamed") + says("sung.mp3") > 0, true, "it says so")
+            spec.assert_eq(having("not there now"), 0, "and does not look for the old one")
+            spec.assert_eq(fs.exists("${top()}/deep/down/sung.mp3"), 1, "on the disk")
+            key("Cmd+Z")
+            spec.assert_eq(says("song.mp3"), 1, "and back")
+        }
+        spec.it("made by others is there, too") callback {
+            big("${top()}/new.wav", 200)
+            spec.assert_eq(says("1.3 MB in 6 files"), 1, "in the folder it is watching")
+            _u = fs.unlink("${top()}/new.wav")
+            spec.assert_eq(says("1.1 MB in 5 files"), 1, "and gone")
+            big("${top()}/deep/down/far.wav", 200)
+            key("Cmd+R")
+            spec.assert_eq(says("1.3 MB in 6 files"), 1, "further down once it is asked to look")
+        }
+        spec.it("of view leaves the file picked in the list") callback {
+            // The folder is the bigger now, and above it.
+            press("click", 40, 80)
+            pick("Show in List")
+            sleep(300)
+            spec.assert_eq(map_is("h"), 0, "no map")
+            spec.assert_eq(says("1 selected (600.0 KB)"), 1, "the film")
+        }
+    }
+    return spec.run_summary(fw)
+}

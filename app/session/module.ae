@@ -14,7 +14,7 @@
 // here is the pair of panes, which needs them all.
 
 exports(
-    size_pane, size_label, sizes_toggle, C_MODE, reveal,
+    size_pane, size_label, sizes_toggle, C_MODE, reveal, pick_below,
     App, Shared, shared_new, shared_free, app_new, app_free, Shell,
     shell_new, shell_free, shell_active, shell_pane, shell_active_index,
     shell_set_active, shell_toggle, shell_swap, shell_other,
@@ -79,7 +79,7 @@ import listing (
     set_filter, set_folders_first, set_fold_case, set_fuzzy,
     toggle_selected, select_all, select_paths, select_matching, invert_selection,
     selected_kind, all_selected_match, activate_row,
-    open_cursor, reload, look_again, watch_pane, reveal
+    open_cursor, reload, look_again, watch_pane, reveal, pick_below
 )
 import tabbing (
     save_layout, clear_layout, tab_put_away, tab_install, tab_take_out,

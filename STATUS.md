@@ -26,7 +26,7 @@ looked at, a `PROGRESS.md` entry and a commit:
 8. The command palette: every command by name, keys rebindable at runtime.
 9. The views package: flat view, tags as chips, tree-in-grid with
    expand-to-depth, saved layouts per folder with inheritance, list and
-   icon views, the gallery.
+   icon views, the gallery, the disk map (outline, cushioned treemap, kinds).
 10. Context actions, first slice: conditions as data on the command, the
     modify layer fixed and applied after the built-ins exist, the user's
     own actions firing for real, the Actions menu refilled on every

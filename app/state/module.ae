@@ -194,6 +194,7 @@ struct Shared {
     picks_menu: int        // the menu they are in
     picks_shown: string    // the names it was last filled with
     pick_last: string      // the one last saved or restored
+    on_done: fn            // the chrome's hook: a job has written in these folders
     on_shelves: fn         // the chrome's hook: one of them changed
     marks_strip: ptr       // the `each` the bookmarks are drawn by
     stash_btn: ui.Widget
@@ -337,7 +338,11 @@ struct App {
     // others are, put away. The chrome reads `tab_active` and follows.
     // Two panes each have their own strip and their own collection.
     flat: int              // 1 when the view shows every file below, flat
-    view_mode: int         // 0 details, 1 list, 2 icons, 3 gallery
+    view_mode: int         // 0 details, 1 list, 2 icons, 3 gallery, 4 disk map
+    grid_box: ui.Widget    // what the rows are in, to hide it by
+    map: ptr               // the *diskmap.Map the last draws, or null
+    map_box: ui.Widget     // and what it is in
+    listed: int            // how many times its folder has been read
     gallery: ui.Widget     // the pane of thumbnails the gallery fills
     gallery_size: int      // which of the four thumbnail sizes
     after_rebuild: fn      // the views' hook: the rows changed, refill
@@ -446,6 +451,7 @@ shared_new() -> *Shared {
     s.picks_menu = 0
     s.picks_shown = ""
     s.pick_last = ""
+    s.on_done = null
     s.on_shelves = null
     s.marks_strip = null
     s.stash_btn = ui.NO_WIDGET
@@ -538,6 +544,10 @@ app_new(path: string, shared: *Shared) -> *App {
     // one listing and one owner of it from the first moment.
     a.flat = 0
     a.view_mode = 0
+    a.map = null
+    a.grid_box = ui.NO_WIDGET
+    a.map_box = ui.NO_WIDGET
+    a.listed = 0
     a.gallery = ui.NO_WIDGET
     a.gallery_size = 0
     a.after_rebuild = null

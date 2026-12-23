@@ -1,0 +1,115 @@
+// spec_weighing — a folder weighed: what each comes to, the kinds, and how a
+// change is taken in without reading it all again.
+
+import std.spec
+import std.string
+import std.fs
+import weighing
+
+file(p: string, n: int) {
+    s = ""
+    for (i = 0; i < n; i++) { s = "${s}x" }
+    _w = fs.write(p, s)
+}
+
+weigh(d: string) -> *weighing.Tree {
+    t = weighing.tree_new(d)
+    while weighing.tree_walk(t, 1000) == 1 { }
+    weighing.tree_settle(t, 8)
+    return t
+}
+
+names(t: *weighing.Tree, d: int) -> string {
+    out = ""
+    for (i = 0; i < t.count[d]; i++) { out = "${out}${weighing.tree_name(t, t.order[t.first[d] + i])} " }
+    return out
+}
+
+main() {
+    fw = spec.init()
+    raw, _e = fs.make_temp_dir("", "grove-weigh")
+    d, _k, _e2 = fs.realpath(raw)
+    _m = fs.mkdir_p("${d}/deep/er")
+    _m2 = fs.mkdir_p("${d}/none")
+    file("${d}/big.JPG", 500)
+    file("${d}/deep/a.txt", 30)
+    file("${d}/deep/er/b.txt", 40)
+    file("${d}/deep/er/c.jpg", 70)
+    file("${d}/noend", 5)
+    _l = fs.symlink("${d}/big.JPG", "${d}/link")
+    _h = fs.hard_link("${d}/deep/a.txt", "${d}/deep/er/again.txt")
+    t = weigh(d)
+    spec.describe(fw, "a folder weighed") {
+        spec.it("adds up, with the biggest first") callback {
+            deep = weighing.tree_find(t, "${d}/deep")
+            er = weighing.tree_find(t, "${d}/deep/er")
+            spec.assert_eq(t.size[deep] as int, 140, "all that is below it, and one with two names once")
+            spec.assert_eq(t.files[deep], 4, "files")
+            spec.assert_true(string.starts_with(names(t, er), "c.jpg b.txt ") == 1, names(t, er))
+            spec.assert_true(string.starts_with(names(t, 0), "big.JPG deep ") == 1, names(t, 0))
+            spec.assert_str_eq(weighing.tree_path(t, er), "${d}/deep/er", "and knows where they are")
+            spec.assert_eq(weighing.tree_find(t, "${d}/deep/nothing"), weighing.NONE, "not one that is not there")
+            spec.assert_eq(weighing.tree_find(t, "${d}x"), weighing.NONE, "nor beside it")
+            spec.assert_eq(weighing.tree_under(t, er, deep), 1, "below")
+            spec.assert_eq(weighing.tree_under(t, deep, er), 0, "and not the other way")
+        }
+        spec.it("sums the kinds, of all of it or of a part") callback {
+            all = weighing.tree_kinds(t, 0)
+            spec.assert_str_eq(t.kinds[all[0].kind], "Jpg", "however it is written")
+            spec.assert_eq(all[0].size as int, 570, "their size")
+            spec.assert_eq(all[0].files, 2, "and number")
+            spec.assert_eq(t.colour[all[0].kind], 0, "which has the first colour")
+            er = weighing.tree_kinds(t, weighing.tree_find(t, "${d}/deep/er"))
+            spec.assert_eq(er.len, 2, "two there")
+            spec.assert_eq(er[0].size as int, 70, "only what is there")
+        }
+    }
+    spec.describe(fw, "a change") {
+        spec.it("is taken in by a copy, and the first one is as it was") callback {
+            c = weighing.tree_copy(t)
+            before = c.colour[c.kind[weighing.tree_find(c, "${d}/big.JPG")]]
+            _x = fs.unlink("${d}/big.JPG")
+            file("${d}/deep/er/new.mov", 900)
+            _m3 = fs.mkdir_p("${d}/fresh/one")
+            file("${d}/fresh/one/f.txt", 11)
+            dirs = make([]string, 3)
+            dirs[0] = d
+            dirs[1] = "${d}/deep/er"
+            dirs[2] = "${d}/fresh/one"
+            spec.assert_eq(weighing.tree_again(c, dirs), 1, "something is different")
+            weighing.tree_settle(c, 8)
+            spec.assert_eq(weighing.tree_find(c, "${d}/big.JPG"), weighing.NONE, "gone")
+            spec.assert_eq(c.size[weighing.tree_find(c, "${d}/deep")] as int, 1040, "and come")
+            spec.assert_eq(c.size[weighing.tree_find(c, "${d}/fresh")] as int, 11, "a folder with what is in it")
+            spec.assert_eq(c.colour[c.kind[weighing.tree_find(c, "${d}/deep/er/c.jpg")]], before, "a kind keeps its colour")
+            spec.assert_eq(t.size[weighing.tree_find(t, "${d}/deep")] as int, 140, "the first one")
+            spec.assert_true(weighing.tree_find(t, "${d}/big.JPG") > 0, "still has it")
+            // And a copy of that has nothing of what went.
+            e = weighing.tree_copy(c)
+            spec.assert_eq(weighing.tree_again(e, dirs), 0, "nothing is different now")
+            weighing.tree_settle(e, 8)
+            spec.assert_eq(e.size[0] as int, c.size[0] as int, "the same")
+            spec.assert_true(e.n < c.n, "and shorter")
+            _r = fs.remove_tree("${d}/deep")
+            one = make([]string, 1)
+            one[0] = "${d}/deep/er"
+            _a = weighing.tree_again(e, one)
+            weighing.tree_settle(e, 8)
+            weighing.tree_free(c)
+            weighing.tree_free(e)
+        }
+        spec.it("in a folder that has gone is found from the one above") callback {
+            c = weighing.tree_copy(t)
+            up = make([]string, 1)
+            up[0] = d
+            _a = weighing.tree_again(c, up)
+            weighing.tree_settle(c, 8)
+            spec.assert_eq(weighing.tree_find(c, "${d}/deep"), weighing.NONE, "with all there was in it")
+            spec.assert_eq(c.files[0], 3, "what is left: noend, the link and f.txt")
+            weighing.tree_free(c)
+        }
+    }
+    weighing.tree_free(t)
+    _rm = fs.remove_tree(d)
+    return spec.run_summary(fw)
+}

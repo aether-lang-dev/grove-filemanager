@@ -1,0 +1,302 @@
+// tiling — a weighed tree as a map: every file a tile as big as it is, those
+// of a folder together.
+//
+// Two methods, each from its authors' paper: the tiles are laid in rows that
+// keep them near to square (Bruls, Huizing and van Wijk, "Squarified
+// Treemaps", 2000), and each folder and file swells a little out of the one
+// it is in, so the light on them shows what belongs to what (van Wijk and van
+// de Wetering, "Cushion Treemaps", 1999).
+//
+// Where a tile is, is worked out again whenever it is asked: from the top
+// down, only what is on the way has to be laid out.
+
+exports(Box, map_paint, map_at, map_box, COLOURS, colour_rgb)
+
+import std.mem
+import std.math
+import weighing
+
+extern malloc(size: int) -> ptr
+
+struct Box {
+    x: float
+    y: float
+    w: float
+    h: float
+}
+
+// ── Colours ──────────────────────────────────────────────────────────
+
+const COLOURS = 8
+const OTHER = 0x8a9097
+
+// Told apart by those who do not see red or green as others do. The kinds
+// with none of these are all the one grey.
+colour_rgb(c: int) -> int {
+    if c == 0 { return 0x338ced }
+    if c == 1 { return 0xe76624 }
+    if c == 2 { return 0x00a888 }
+    if c == 3 { return 0xd28e05 }
+    if c == 4 { return 0xe24d8b }
+    if c == 5 { return 0x0aac23 }
+    if c == 6 { return 0x9887ef }
+    if c == 7 { return 0xeb6263 }
+    return OTHER
+}
+
+// ── Rows of tiles ────────────────────────────────────────────────────
+
+struct Rows {
+    left: Box          // the room there still is
+    weight: float      // of what has still to be put in it
+    at: int            // in the order, and where that ends
+    end: int
+    to: int            // the row in hand is at..to
+    row: Box
+    heavy: float
+    tall: int          // 1 when it goes down and not across
+}
+
+rows_new(t: *weighing.Tree, d: int, b: Box) -> Rows {
+    f = t.first[d]
+    return Rows { left: b, weight: t.size[d] as float, at: f, end: f + t.count[d], to: f, row: b, heavy: 0.0, tall: 0 }
+}
+
+// The next row: 1, or 0 when there is nothing more that takes any room.
+rows_next(t: *weighing.Tree, r: *Rows) -> int {
+    r.at = r.to
+    if r.at >= r.end || r.weight <= 0.0 || r.left.w <= 0.0 || r.left.h <= 0.0 { return 0 }
+    if t.size[t.order[r.at]] <= 0 { return 0 }
+    side = r.left.h
+    r.tall = 1
+    if r.left.w < r.left.h { side = r.left.w; r.tall = 0 }
+    per = r.left.w * r.left.h / r.weight
+    most = (t.size[t.order[r.at]] as float) * per
+    sum = 0.0
+    worst = 0.0
+    i = r.at
+    while i < r.end {
+        one = (t.size[t.order[i]] as float) * per
+        if one <= 0.0 { break }
+        with = sum + one
+        // The longest of them by its breadth: the first is the biggest, and
+        // this the smallest.
+        a = side * side * most / (with * with)
+        b = with * with / (side * side * one)
+        if b > a { a = b }
+        if i > r.at && a > worst { break }
+        worst = a
+        sum = with
+        i = i + 1
+    }
+    r.to = i
+    thick = sum / side
+    r.heavy = sum / per
+    if r.tall == 1 {
+        if thick > r.left.w { thick = r.left.w }
+        r.row = Box { x: r.left.x, y: r.left.y, w: thick, h: r.left.h }
+        r.left = Box { x: r.left.x + thick, y: r.left.y, w: r.left.w - thick, h: r.left.h }
+    } else {
+        if thick > r.left.h { thick = r.left.h }
+        r.row = Box { x: r.left.x, y: r.left.y, w: r.left.w, h: thick }
+        r.left = Box { x: r.left.x, y: r.left.y + thick, w: r.left.w, h: r.left.h - thick }
+    }
+    r.weight = r.weight - r.heavy
+    return 1
+}
+
+// The next tile along the row, which is cut from what is left of it.
+tile_next(t: *weighing.Tree, r: *Rows) -> Box {
+    size = t.size[t.order[r.at]] as float
+    share = 1.0
+    if r.at + 1 < r.to && r.heavy > 0.0 { share = size / r.heavy }
+    if share > 1.0 { share = 1.0 }
+    b = r.row
+    if r.tall == 1 {
+        cut = r.row.h * share
+        b.h = cut
+        r.row.y = r.row.y + cut
+        r.row.h = r.row.h - cut
+    } else {
+        cut = r.row.w * share
+        b.w = cut
+        r.row.x = r.row.x + cut
+        r.row.w = r.row.w - cut
+    }
+    r.heavy = r.heavy - size
+    r.at = r.at + 1
+    return b
+}
+
+// ── Asking ───────────────────────────────────────────────────────────
+
+within(b: Box, x: float, y: float) -> bool {
+    return x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h
+}
+
+// What is at (x, y) of a map of `top` that is w by h: a file, or a folder
+// with nothing in it to show; or NONE.
+map_at(t: *weighing.Tree, top: int, w: float, h: float, x: float, y: float) -> int {
+    b = Box { x: 0.0, y: 0.0, w: w, h: h }
+    if top < 0 || top >= t.n || !within(b, x, y) || t.size[top] <= 0 { return weighing.NONE }
+    d = top
+    while t.dir[d] == 1 {
+        r = rows_new(t, d, b)
+        hit = weighing.NONE
+        while hit == weighing.NONE && rows_next(t, &r) == 1 {
+            if !within(r.row, x, y) { continue }
+            while r.at < r.to {
+                i = t.order[r.at]
+                c = tile_next(t, &r)
+                if within(c, x, y) { hit = i; b = c; break }
+            }
+        }
+        if hit == weighing.NONE { return d }
+        d = hit
+    }
+    return d
+}
+
+// Where `i` is on it; nothing by nothing when it is not.
+map_box(t: *weighing.Tree, top: int, w: float, h: float, i: int) -> Box {
+    b = Box { x: 0.0, y: 0.0, w: w, h: h }
+    nowhere = Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    if i < 0 || i >= t.n || top < 0 { return nowhere }
+    deep = 0
+    for (p = i; p != top; p = t.parent[p]) {
+        if p < 0 { return nowhere }
+        deep = deep + 1
+    }
+    way = make([]int, deep + 1)
+    p = i
+    for (k = deep; k >= 0; k--) { way[k] = p; p = t.parent[p] }
+    for (k = 0; k < deep; k++) {
+        r = rows_new(t, way[k], b)
+        found = 0
+        while found == 0 && rows_next(t, &r) == 1 {
+            while r.at < r.to {
+                j = t.order[r.at]
+                c = tile_next(t, &r)
+                if j == way[k + 1] { b = c; found = 1; break }
+            }
+        }
+        if found == 0 { return nowhere }
+    }
+    return b
+}
+
+// ── Painting ─────────────────────────────────────────────────────────
+
+struct Paint {
+    t: *weighing.Tree
+    px: ptr
+    w: int
+    h: int
+    only: int          // the kind that is lit, or NONE for all
+}
+
+// How the ground lies: a*x*x + b*x one way and c*y*y + d*y the other.
+struct Ground {
+    a: float
+    b: float
+    c: float
+    d: float
+}
+
+const SWELL = 0.36         // how far the first folders stand out
+const FADE = 0.75          // and each below by so much of that
+const LX = -0.0976         // where the light is: up, and to the left
+const LY = -0.1952
+const LZ = 0.9759
+const DARK = 0.34          // what there is of it where it does not reach
+
+// The map of `top`, w by h pixels of four bytes, for the caller to free; or
+// null when there is no memory for it.
+map_paint(t: *weighing.Tree, top: int, w: int, h: int, only: int) -> ptr {
+    if w < 1 || h < 1 { return null }
+    px = malloc(w * h * 4)
+    if px == null { return null }
+    bare = solid(0x24, 0x27, 0x2b)
+    for (i = 0; i < w * h; i++) { _s = mem.set_int_unchecked(px, i * 4, bare) }
+    if top < 0 || top >= t.n { return px }
+    p = Paint { t: t, px: px, w: w, h: h, only: only }
+    folder(&p, top, Box { x: 0.0, y: 0.0, w: w as float, h: h as float }, Ground { a: 0.0, b: 0.0, c: 0.0, d: 0.0 }, SWELL)
+    return px
+}
+
+solid(r: int, g: int, b: int) -> int { return b * 65536 + g * 256 + r - 16777216 }
+
+folder(p: *Paint, d: int, b: Box, g: Ground, swell: float) {
+    t = p.t
+    r = rows_new(t, d, b)
+    while rows_next(t, &r) == 1 {
+        // A row too thin for a line of pixels, and all after it are lighter.
+        while r.at < r.to {
+            i = t.order[r.at]
+            c = tile_next(t, &r)
+            x0 = (c.x + 0.5) as int
+            y0 = (c.y + 0.5) as int
+            x1 = (c.x + c.w + 0.5) as int
+            y1 = (c.y + c.h + 0.5) as int
+            if x1 <= x0 || y1 <= y0 { continue }
+            g2 = g
+            g2.a = g.a - 4.0 * swell / c.w
+            g2.b = g.b + 4.0 * swell * (c.x + c.x + c.w) / c.w
+            g2.c = g.c - 4.0 * swell / c.h
+            g2.d = g.d + 4.0 * swell * (c.y + c.y + c.h) / c.h
+            // A folder of a few pixels is one tile, of what it has most of.
+            if t.dir[i] == 1 && t.count[i] > 0 && (x1 - x0) * (y1 - y0) > 6 {
+                folder(p, i, c, g2, swell * FADE)
+                continue
+            }
+            tile(p, i, x0, y0, x1, y1, g2)
+        }
+    }
+}
+
+tile(p: *Paint, i: int, x0: int, y0: int, x1: int, y1: int, g: Ground) {
+    t = p.t
+    k = t.kind[i]
+    c = OTHER
+    if t.nkinds > 0 { c = colour_rgb(t.colour[k]) }
+    cr = ((c / 65536) % 256) as float
+    cg = ((c / 256) % 256) as float
+    cb = (c % 256) as float
+    shine = 1100.0
+    if p.only != weighing.NONE && k != p.only {
+        shine = 300.0
+        // Out of the light: dark, and nearly grey.
+        mid = (cr + cg + cb) / 3.0
+        cr = (mid * 0.8 + cr * 0.2) * 0.32
+        cg = (mid * 0.8 + cg * 0.2) * 0.32
+        cb = (mid * 0.8 + cb * 0.2) * 0.32
+    }
+    if x1 > p.w { x1 = p.w }
+    if y1 > p.h { y1 = p.h }
+    px = p.px
+    for (y = y0; y < y1; y++) {
+        ny = 0.0 - (2.0 * g.c * ((y as float) + 0.5) + g.d)
+        at = (y * p.w + x0) * 4
+        lean = ny * LY + LZ
+        rest = ny * ny + 1.0
+        nx = 0.0 - (2.0 * g.a * ((x0 as float) + 0.5) + g.b)
+        by = 0.0 - 2.0 * g.a
+        for (x = x0; x < x1; x++) {
+            lit = (nx * LX + lean) / math.math_sqrt(nx * nx + rest)
+            if lit < 0.0 { lit = 0.0 }
+            l = DARK + lit * 0.76
+            // The top of it shines.
+            s = 0.0
+            if lit > 0.95 { s = (lit - 0.95) * shine }
+            r = (cr * l + s) as int
+            q = (cg * l + s) as int
+            b = (cb * l + s) as int
+            if r > 255 { r = 255 }
+            if q > 255 { q = 255 }
+            if b > 255 { b = 255 }
+            _s = mem.set_int_unchecked(px, at, b * 65536 + q * 256 + r - 16777216)
+            at = at + 4
+            nx = nx + by
+        }
+    }
+}

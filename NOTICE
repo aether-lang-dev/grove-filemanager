@@ -4,8 +4,8 @@ Notice
 Grove is MIT licensed (see LICENSE). This file names what was carried over
 from the projects in `inputs/`, as aether-ui does for its own apps.
 
-Nothing below is code taken from an input. Every line of Grove is written
-here, in Aether, against aether-ui. What the inputs gave is the list of
+Except for OpenDisk-ae, nothing below is code taken from an input: Grove is
+written here, in Aether, against aether-ui. What the inputs gave is the list of
 behaviours worth having and, in a few cases, an algorithm's shape — named
 so that anyone comparing the two can see what came from where.
 
@@ -38,6 +38,23 @@ Shell / Nilesoft (https://github.com/moudey/Shell), MIT
   revealed only while a modifier key is held, and command kinds (a program
   with arguments built from the selection, a command in a terminal, once
   per item or once for all). Grove writes it as Aether trailing blocks.
+
+OpenDisk-ae (https://github.com/aether-lang-dev/OpenDisk-ae), MIT
+  Copyright (c) 2026 137137137 (OpenDisk, https://github.com/137137137/OpenDisk)
+  Copyright (c) 2026 Paul Hammant (the Aether UI port)
+  Portions of `app/weighing` are from its `od_scan.ae` and `od_tree.ae`: the
+  rules of the walk (a file with several names counted where it is first met,
+  by device and file id; links not followed; another disk there but not gone
+  into; folders that cannot be read counted), and taking a change in by
+  reading the nearest folder that is known. The MIT permission notice in
+  LICENSE is theirs too, word for word.
+
+Disk Inventory X (https://www.derlien.com), GPL
+  Its picture only, for how the disk map is arranged: an outline, a cushioned
+  treemap and the kinds of file. Its source was not read, nor that of
+  aether-ui's GrandPerspective port. The map in `app/tiling` is written from
+  two papers: Bruls, Huizing and van Wijk, "Squarified Treemaps" (2000), and
+  van Wijk and van de Wetering, "Cushion Treemaps" (1999).
 
 Double Commander and Explorer++ are GPL. Their source is not in this
 folder and was not read. `inputs/gpl-pictures/` holds pictures and

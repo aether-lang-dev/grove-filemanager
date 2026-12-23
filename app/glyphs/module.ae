@@ -39,6 +39,7 @@ glyph_path(id: string) -> string {
     if is(id, "view.gallery") {
         return "M3.5 5H20.5V19H3.5ZM4 17L9 11.5L13 15.5L15.5 13L20 17.5M17 9A1.2 1.2 0 1 1 14.6 9A1.2 1.2 0 1 1 17 9"
     }
+    if is(id, "view.map") { return "M3.5 5H20.5V19H3.5ZM11 5V19M3.5 13.5H11M11 11H20.5M16 11V19M16 15H20.5" }
     if is(id, "view.tree") { return "M5 4V18.5H12M5 8.5H12M14 6H20V11H14ZM14 16H20V21H14Z" }
     if is(id, "view.toggle_panes") { return "M3.5 5H20.5V19H3.5ZM12 5V19" }
     if is(id, "view.toggle_preview") {

@@ -1,0 +1,544 @@
+// weighing — a folder and everything below it, weighed.
+//
+// Every file and folder is a number, and what is known of it is in arrays
+// under that number, a folder's always lower than what is in it. So a tree of
+// half a million files is a few blocks of memory: quick to add up, and quick
+// to copy, which is how it is changed. The window reads one tree while a
+// worker brings a copy of it up to date, and then has the copy.
+//
+// The rules of the walk are OpenDisk-ae's (NOTICE): a file with several names
+// is counted where it is first met, a link is not followed, and another disk
+// below is there but not gone into. So is the way a change is taken in, by
+// reading the nearest folder that is known and not the disk again.
+
+exports(
+    Tree, tree_new, tree_walk, tree_settle, tree_copy, tree_free, tree_again,
+    tree_name, tree_path, tree_find, tree_near, tree_kinds, tree_under,
+    KindSum, NONE
+)
+
+import std.string
+import std.fs
+import std.mem
+import std.map
+import std.set
+import std.time
+import std.bytes
+import model
+
+extern malloc(size: int) -> ptr
+
+const NONE = -1
+const DATA = "/System/Volumes/Data"    // where a Mac has all but its system
+
+struct Tree {
+    path: string
+    dev: long
+    dev2: long         // another that counts as the same, or 0
+    n: int
+    parent: int[]      // NONE for the top, and for one that has gone
+    size: long[]       // a folder's is what is in it, once settled
+    files: int[]       // how many files it is, or has
+    dir: int[]
+    kind: int[]        // of a file; and a folder's is its biggest file's
+    from: int[]        // its name in `names`
+    len: int[]
+    names: ptr
+    nnames: int
+    room: int
+    // Settled: what is in folder i is order[first[i]] on, count[i] of them,
+    // the biggest first.
+    first: int[]
+    count: int[]
+    order: int[]
+    kinds: string[]
+    nkinds: int
+    colour: int[]      // which colour a kind has, or NONE
+    todo: int[]
+    ntodo: int
+    links: ptr         // those with several names that were met
+    unread: int        // folders that would not be read
+    items: int
+    bytes: long
+    changed: int
+}
+
+struct KindSum {
+    kind: int
+    size: long
+    files: int
+}
+
+wider(a: int[], n: int) -> int[] {
+    b = make([]int, n)
+    for (i = 0; i < a.len; i++) { b[i] = a[i] }
+    return b
+}
+
+wider_long(a: long[], n: int) -> long[] {
+    b = make([]long, n)
+    for (i = 0; i < a.len; i++) { b[i] = a[i] }
+    return b
+}
+
+tree_new(path: string) -> *Tree {
+    t = heap.new(Tree)
+    t.path = string.concat(path, "")
+    t.dev = 0
+    t.dev2 = 0
+    t.n = 0
+    t.parent = make([]int, 256)
+    t.size = make([]long, 256)
+    t.files = make([]int, 256)
+    t.dir = make([]int, 256)
+    t.kind = make([]int, 256)
+    t.from = make([]int, 256)
+    t.len = make([]int, 256)
+    t.room = 8192
+    t.names = malloc(t.room)
+    t.nnames = 0
+    t.first = make([]int, 0)
+    t.count = make([]int, 0)
+    t.order = make([]int, 0)
+    t.kinds = make([]string, 64)
+    t.nkinds = 0
+    t.colour = make([]int, 64)
+    t.todo = make([]int, 64)
+    t.ntodo = 0
+    t.links = set.new()
+    t.unread = 0
+    t.items = 0
+    t.bytes = 0
+    t.changed = 0
+    st, k, _e = fs.stat(path, 1)
+    top = put(t, NONE, fs.path_basename(path), 1, 0, 0)
+    if k != fs.KIND_OK { t.unread = 1; return t }
+    t.dev = st.dev
+    if string.equals(path, "/") == 1 {
+        st2, k2, _e2 = fs.stat(DATA, 0)
+        if k2 == fs.KIND_OK { t.dev2 = st2.dev }
+    }
+    push(t, top)
+    return t
+}
+
+tree_free(t: *Tree) {
+    if t == null { return }
+    if t.names != null { free(t.names) }
+    if t.links != null { set.free(t.links) }
+    heap.free(t)
+}
+
+put(t: *Tree, parent: int, name: string, dir: int, size: long, kind: int) -> int {
+    i = t.n
+    if i == t.parent.len {
+        m = i * 2
+        t.parent = wider(t.parent, m)
+        t.size = wider_long(t.size, m)
+        t.files = wider(t.files, m)
+        t.dir = wider(t.dir, m)
+        t.kind = wider(t.kind, m)
+        t.from = wider(t.from, m)
+        t.len = wider(t.len, m)
+    }
+    ln = string.length(name)
+    if t.nnames + ln > t.room {
+        room = (t.nnames + ln) * 2
+        more = malloc(room)
+        _c = mem.copy(more, t.names, t.nnames as long)
+        free(t.names)
+        t.names = more
+        t.room = room
+    }
+    for (k = 0; k < ln; k++) { _b = mem.set_byte_unchecked(t.names, t.nnames + k, string.char_at(name, k)) }
+    t.parent[i] = parent
+    t.size[i] = size
+    t.files[i] = 1 - dir
+    t.dir[i] = dir
+    t.kind[i] = kind
+    t.from[i] = t.nnames
+    t.len[i] = ln
+    t.nnames = t.nnames + ln
+    t.n = i + 1
+    return i
+}
+
+push(t: *Tree, i: int) {
+    if t.ntodo == t.todo.len { t.todo = wider(t.todo, t.ntodo * 2) }
+    t.todo[t.ntodo] = i
+    t.ntodo = t.ntodo + 1
+}
+
+tree_name(t: *Tree, i: int) -> string {
+    if i < 0 || i >= t.n { return "" }
+    if i == 0 && t.len[0] == 0 { return "/" }
+    return bytes.string_from_ptr(mem.long_to_ptr(mem.ptr_to_long(t.names) + t.from[i]), t.len[i])
+}
+
+tree_path(t: *Tree, i: int) -> string {
+    if i <= 0 { return string.concat(t.path, "") }
+    out = tree_name(t, i)
+    for (p = t.parent[i]; p > 0; p = t.parent[p]) { out = "${tree_name(t, p)}/${out}" }
+    return model.join(t.path, out)
+}
+
+// ── Reading ──────────────────────────────────────────────────────────
+
+// What kinds of file there are goes by how their names end.
+kind_of(t: *Tree, seen: ptr, name: string, link: int) -> int {
+    word = "File"
+    if link == 1 { word = "Alias" } else {
+        dot = model.index_of_last(name, ".")
+        if dot > 0 && dot < string.length(name) - 1 {
+            word = model.upper_first(string.to_lower(string.substring(name, dot + 1, string.length(name))))
+        }
+    }
+    if map.map_has(seen, word) == 1 {
+        was, _e = map.get_string(seen, word)
+        i, _e2 = string.to_int(was)
+        return i
+    }
+    if t.nkinds == t.kinds.len {
+        more = make([]string, t.nkinds * 2)
+        for (i = 0; i < t.nkinds; i++) { more[i] = string.concat(t.kinds[i], "") }
+        t.kinds = more
+        t.colour = wider(t.colour, t.nkinds * 2)
+    }
+    k = t.nkinds
+    t.kinds[k] = string.concat(word, "")
+    t.colour[k] = NONE
+    t.nkinds = k + 1
+    map.map_put(seen, word, string.from_int(k))
+    return k
+}
+
+kinds_seen(t: *Tree) -> ptr {
+    seen = map.map_new()
+    for (i = 0; i < t.nkinds; i++) { map.map_put(seen, t.kinds[i], string.from_int(i)) }
+    return seen
+}
+
+// Read folders for so many milliseconds. 1 while there are more.
+tree_walk(t: *Tree, ms: int) -> int {
+    start = time.now_ms()
+    seen = kinds_seen(t)
+    while t.ntodo > 0 {
+        t.ntodo = t.ntodo - 1
+        read(t, seen, t.todo[t.ntodo], null)
+        if time.now_ms() - start > ms { break }
+    }
+    map.map_free(seen)
+    if t.ntodo > 0 { return 1 }
+    return 0
+}
+
+// One folder. `known` has the names that are in the tree already, each with
+// its number: those are only looked at for how big they are, and are taken
+// out of it, so that what is left in it has gone.
+read(t: *Tree, seen: ptr, d: int, known: ptr) {
+    dir = tree_path(t, d)
+    lst, err = fs.list_dir(dir)
+    if string.length(err) != 0 { t.unread = t.unread + 1; return }
+    for (i = 0; i < fs.dir_list_count(lst); i++) {
+        name = fs.dir_list_get(lst, i)
+        if string.equals(name, ".") == 1 || string.equals(name, "..") == 1 { continue }
+        p = model.join(dir, name)
+        st, k, _e = fs.stat(p, 0)
+        if k != fs.KIND_OK { continue }
+        isdir = 0
+        if st.kind == model.KIND_DIR { isdir = 1 }
+        if known != null && map.map_has(known, name) == 1 {
+            was, _e2 = map.get_string(known, name)
+            j, _e3 = string.to_int(was)
+            if t.dir[j] == isdir {
+                map.map_remove(known, name)
+                // One counted by another name stays at nothing.
+                if isdir == 0 && st.nlink <= 1 && t.size[j] != st.size { t.size[j] = st.size; t.changed = 1 }
+                continue
+            }
+        }
+        t.changed = 1
+        if isdir == 1 {
+            at = put(t, d, name, 1, 0, 0)
+            t.items = t.items + 1
+            // Another disk is there, and empty.
+            if st.dev != t.dev && (t.dev2 == 0 || st.dev != t.dev2) { continue }
+            // Its files are where a Mac shows them, and there too.
+            if t.dev2 != 0 && string.equals(p, "/System/Volumes") == 1 { continue }
+            push(t, at)
+            continue
+        }
+        link = 0
+        if st.kind == model.KIND_SYMLINK { link = 1 }
+        size = st.size
+        if size < 0 { size = 0 }
+        if st.nlink > 1 && !set.add(t.links, "${st.dev}:${st.ino}") { size = 0 }
+        _f = put(t, d, name, 0, size, kind_of(t, seen, name, link))
+        t.items = t.items + 1
+        t.bytes = t.bytes + size
+    }
+    fs.dir_list_free(lst)
+}
+
+// These folders have had something done in them: read them again, or the
+// nearest there is, and all of what is new. 1 when anything is different.
+tree_again(t: *Tree, dirs: string[]) -> int {
+    t.changed = 0
+    seen = kinds_seen(t)
+    done = map.map_new()
+    for (k = 0; k < dirs.len; k++) {
+        d = tree_near(t, dirs[k])
+        if d == NONE || map.map_has(done, "${d}") == 1 { continue }
+        map.map_put(done, "${d}", "1")
+        known = map.map_new()
+        for (i = d + 1; i < t.n; i++) { if t.parent[i] == d { map.map_put(known, tree_name(t, i), "${i}") } }
+        was = t.unread
+        read(t, seen, d, known)
+        if t.unread == was && map.map_size(known) > 0 {
+            t.changed = 1
+            for (i = d + 1; i < t.n; i++) {
+                if t.parent[i] != d { continue }
+                v, e = map.get_string(known, tree_name(t, i))
+                if string.length(e) == 0 && string.equals(v, "${i}") == 1 { t.parent[i] = NONE }
+            }
+        }
+        map.map_free(known)
+        // The next may be in what is new here.
+        while t.ntodo > 0 {
+            t.ntodo = t.ntodo - 1
+            read(t, seen, t.todo[t.ntodo], null)
+        }
+    }
+    map.map_free(done)
+    map.map_free(seen)
+    return t.changed
+}
+
+// ── Adding up ────────────────────────────────────────────────────────
+
+// Once it is all read, or read again: what each folder comes to, what is in
+// each with the biggest first, and which kinds have a colour.
+tree_settle(t: *Tree, colours: int) {
+    n = t.n
+    // What was in one that has gone has gone too.
+    for (i = 1; i < n; i++) {
+        p = t.parent[i]
+        if p != NONE && p != 0 && t.parent[p] == NONE { t.parent[i] = NONE }
+    }
+    big = make([]long, n)          // a folder's biggest file, for its kind
+    for (i = 0; i < n; i++) {
+        if t.dir[i] == 1 { t.size[i] = 0; t.files[i] = 0 } else { big[i] = t.size[i] }
+    }
+    t.count = make([]int, n)
+    for (i = n - 1; i > 0; i--) {
+        p = t.parent[i]
+        if p == NONE { continue }
+        t.size[p] = t.size[p] + t.size[i]
+        t.files[p] = t.files[p] + t.files[i]
+        t.count[p] = t.count[p] + 1
+        if big[i] > big[p] { big[p] = big[i]; t.kind[p] = t.kind[i] }
+    }
+    t.first = make([]int, n)
+    at = 0
+    for (i = 0; i < n; i++) { t.first[i] = at; at = at + t.count[i] }
+    t.order = make([]int, at + 1)
+    fill = make([]int, n)
+    for (i = 1; i < n; i++) {
+        p = t.parent[i]
+        if p == NONE { continue }
+        t.order[t.first[p] + fill[p]] = i
+        fill[p] = fill[p] + 1
+    }
+    tmp = make([]int, at + 1)
+    for (i = 0; i < n; i++) { if t.count[i] > 1 { sort(t, tmp, t.first[i], t.first[i] + t.count[i]) } }
+    paint(t, colours)
+}
+
+// The biggest first, and of two as big the one that was read first.
+sort(t: *Tree, tmp: int[], lo: int, hi: int) {
+    if hi - lo < 12 {
+        for (i = lo + 1; i < hi; i++) {
+            v = t.order[i]
+            j = i
+            while j > lo && t.size[t.order[j - 1]] < t.size[v] { t.order[j] = t.order[j - 1]; j = j - 1 }
+            t.order[j] = v
+        }
+        return
+    }
+    mid = (lo + hi) / 2
+    sort(t, tmp, lo, mid)
+    sort(t, tmp, mid, hi)
+    for (i = lo; i < mid; i++) { tmp[i] = t.order[i] }
+    a = lo
+    b = mid
+    for (k = lo; a < mid; k++) {
+        if b < hi && t.size[t.order[b]] > t.size[tmp[a]] { t.order[k] = t.order[b]; b = b + 1 }
+        else { t.order[k] = tmp[a]; a = a + 1 }
+    }
+}
+
+// The colours go to the kinds that take most room in all of it, and stay
+// with them, whatever part is looked at and whatever is thrown away since.
+paint(t: *Tree, colours: int) {
+    free_ = make([]int, colours)
+    left = colours
+    for (k = 0; k < t.nkinds; k++) {
+        if t.colour[k] >= 0 { free_[t.colour[k]] = 1; left = left - 1 }
+    }
+    if left <= 0 { return }
+    all = tree_kinds(t, 0)
+    c = 0
+    for (i = 0; i < all.len && left > 0; i++) {
+        k = all[i].kind
+        if t.colour[k] >= 0 || all[i].size == 0 { continue }
+        while free_[c] == 1 { c = c + 1 }
+        t.colour[k] = c
+        free_[c] = 1
+        left = left - 1
+    }
+}
+
+// The kinds of file at or below one, the most room first.
+tree_kinds(t: *Tree, top: int) -> KindSum[] {
+    size = make([]long, t.nkinds + 1)
+    files = make([]int, t.nkinds + 1)
+    under = make([]int, t.n + 1)
+    if top >= 0 && top < t.n { under[top] = 1 }
+    n = 0
+    for (i = top; i < t.n && i >= 0; i++) {
+        p = t.parent[i]
+        if p >= 0 && under[p] == 1 { under[i] = 1 }
+        if under[i] == 0 || t.dir[i] == 1 { continue }
+        k = t.kind[i]
+        if files[k] == 0 { n = n + 1 }
+        files[k] = files[k] + 1
+        size[k] = size[k] + t.size[i]
+    }
+    out = make([]KindSum, n)
+    m = 0
+    for (k = 0; k < t.nkinds; k++) {
+        if files[k] == 0 { continue }
+        one = KindSum { kind: k, size: size[k], files: files[k] }
+        j = m
+        while j > 0 && (out[j - 1].size < one.size || (out[j - 1].size == one.size && out[j - 1].files < one.files)) {
+            out[j] = out[j - 1]
+            j = j - 1
+        }
+        out[j] = one
+        m = m + 1
+    }
+    return out
+}
+
+// ── Finding ──────────────────────────────────────────────────────────
+
+child(t: *Tree, d: int, name: string) -> int {
+    ln = string.length(name)
+    if t.first.len == t.n {
+        for (k = t.first[d]; k < t.first[d] + t.count[d]; k++) {
+            i = t.order[k]
+            if t.len[i] == ln && t.parent[i] == d && string.equals(tree_name(t, i), name) == 1 { return i }
+        }
+        return NONE
+    }
+    // Not in order yet.
+    for (i = d + 1; i < t.n; i++) {
+        if t.parent[i] == d && t.len[i] == ln && string.equals(tree_name(t, i), name) == 1 { return i }
+    }
+    return NONE
+}
+
+// The number of a path, or NONE.
+tree_find(t: *Tree, path: string) -> int {
+    i, rest = down(t, path)
+    if string.length(rest) > 0 { return NONE }
+    return i
+}
+
+// The nearest folder there is to a path below the top.
+tree_near(t: *Tree, path: string) -> int {
+    i, _rest = down(t, path)
+    if i != NONE && t.dir[i] == 0 { return t.parent[i] }
+    return i
+}
+
+down(t: *Tree, path: string) -> (int, string) {
+    if string.equals(path, t.path) == 1 { return 0, "" }
+    base = t.path
+    if string.ends_with(base, "/") == 0 { base = "${base}/" }
+    if string.starts_with(path, base) == 0 { return NONE, path }
+    rest = string.substring(path, string.length(base), string.length(path))
+    at = 0
+    while string.length(rest) > 0 {
+        slash = string.index_of(rest, "/")
+        name = rest
+        after = ""
+        if slash >= 0 {
+            name = string.substring(rest, 0, slash)
+            after = string.substring(rest, slash + 1, string.length(rest))
+        }
+        next = child(t, at, name)
+        if next == NONE { return at, rest }
+        at = next
+        rest = after
+    }
+    return at, ""
+}
+
+// Is this one below that, or it?
+tree_under(t: *Tree, i: int, top: int) -> int {
+    for (p = i; p >= top && p >= 0; p = t.parent[p]) { if p == top { return 1 } }
+    return 0
+}
+
+// ── Another of it ────────────────────────────────────────────────────
+
+// Without what has gone since it was read, so the numbers are not the same.
+tree_copy(t: *Tree) -> *Tree {
+    c = tree_new("")
+    c.path = string.concat(t.path, "")
+    c.dev = t.dev
+    c.dev2 = t.dev2
+    c.unread = t.unread
+    c.items = t.items
+    c.bytes = t.bytes
+    c.kinds = make([]string, t.kinds.len)
+    c.colour = make([]int, t.kinds.len)
+    c.nkinds = t.nkinds
+    for (i = 0; i < t.nkinds; i++) {
+        c.kinds[i] = string.concat(t.kinds[i], "")
+        c.colour[i] = t.colour[i]
+    }
+    m = t.n + 256
+    c.parent = make([]int, m)
+    c.size = make([]long, m)
+    c.files = make([]int, m)
+    c.dir = make([]int, m)
+    c.kind = make([]int, m)
+    c.from = make([]int, m)
+    c.len = make([]int, m)
+    to = make([]int, t.n + 1)
+    n = 0
+    for (i = 0; i < t.n; i++) {
+        p = t.parent[i]
+        if i > 0 && (p == NONE || to[p] == NONE) { to[i] = NONE; continue }
+        to[i] = n
+        c.parent[n] = NONE
+        if i > 0 { c.parent[n] = to[p] }
+        c.size[n] = t.size[i]
+        c.files[n] = t.files[i]
+        c.dir[n] = t.dir[i]
+        c.kind[n] = t.kind[i]
+        c.from[n] = t.from[i]
+        c.len[n] = t.len[i]
+        n = n + 1
+    }
+    c.n = n
+    free(c.names)
+    c.room = t.nnames + 4096
+    c.names = malloc(c.room)
+    _c = mem.copy(c.names, t.names, t.nnames as long)
+    c.nnames = t.nnames
+    c.ntodo = 0
+    return c
+}

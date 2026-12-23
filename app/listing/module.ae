@@ -19,7 +19,7 @@ exports(
     set_filter, set_folders_first, set_fold_case, set_fuzzy,
     toggle_selected, select_all, select_matching, invert_selection,
     selected_kind, all_selected_match, activate_row,
-    open_cursor, reload, end_results, select_paths, take_due, reveal, look_again, watch_pane, left_parts
+    open_cursor, reload, end_results, select_paths, take_due, reveal, look_again, watch_pane, left_parts, pick_below
 )
 
 import std.string
@@ -179,6 +179,8 @@ struct Listed {
 
 // Into the pane's own folder, which a tab may be holding too.
 take_listing(a: *App, got: *Listed) {
+    a.listed = a.listed + 1
+    drop_below(a)
     a.folder.entries = got.folder.entries
     a.folder.count = got.folder.count
     a.folder.listed = got.folder.listed
@@ -409,14 +411,11 @@ rebuild(a: *App) {
     // The gallery shows pictures and not rows: the grid steps aside and
     // the views refill the thumbnails. Every other view puts the grid
     // back and the thumbnails away.
-    if a.view_mode == 3 {
-        if a.grid != null { ui.set_hidden(ui.datagrid_widget(a.grid), 1) }
-        if a.gallery != ui.NO_WIDGET { ui.set_hidden(a.gallery, 0) }
-        if a.after_rebuild != null { call(a.after_rebuild, a) }
-    } else {
-        if a.grid != null { ui.set_hidden(ui.datagrid_widget(a.grid), 0) }
-        if a.gallery != ui.NO_WIDGET { ui.set_hidden(a.gallery, 1) }
-    }
+    drawn = 0
+    if a.view_mode >= 3 { drawn = 1 }
+    if a.grid_box != ui.NO_WIDGET { ui.set_hidden(a.grid_box, drawn) }
+    if a.gallery != ui.NO_WIDGET { ui.set_hidden(a.gallery, not_view(a, 3)) }
+    if a.map_box != ui.NO_WIDGET { ui.set_hidden(a.map_box, not_view(a, 4)) }
     a.nrows = a.rows.len
     count_visible(a)
     a.unfinished = 0
@@ -425,6 +424,60 @@ rebuild(a: *App) {
     put_back(a)
     refresh(a)
     set_status(a, status_text(a))
+    if drawn == 1 && a.after_rebuild != null { call(a.after_rebuild, a) }
+}
+
+not_view(a: *App, mode: int) -> int {
+    if a.view_mode == mode { return 0 }
+    return 1
+}
+
+// ── What is picked further down ──────────────────────────────────────
+//
+// The disk map shows what is below the folder too. What is picked there goes
+// on the end of the rows, which it has no place of its own in, and is the
+// selection as any row is: to be thrown away, copied, looked at.
+
+pick_below(a: *App, e: model.Entry) {
+    drop_below(a)
+    f = model.folder_new(fs.path_dirname(e.path))
+    f.entries = make([]model.Entry, 1)
+    e.idx = 0
+    f.entries[0] = e
+    f.count = 1
+    f.listed = 1
+    f.statted = 1
+    a.tree_kids = tree_push_kid(a.tree_kids, model.Kid { path: "", folder: f })
+    n = a.nrows
+    rows = make([]model.Row, n + 1)
+    sel = make([]int, n + 1)
+    for (i = 0; i < n; i++) { rows[i] = a.rows[i] }
+    rows[n] = model.row_new(model.ROW_ENTRY, 0, "")
+    rows[n].kid = a.tree_kids.len - 1
+    a.rows = rows
+    a.sel = sel
+    a.nsel = 0
+    a.nrows = n + 1
+    set_selected(a, n, 1)
+    a.cursel = n
+    a.anchor = n
+    set_status(a, status_text(a))
+}
+
+// Its row is always the last one, and so are the folder it is in.
+drop_below(a: *App) {
+    k = a.tree_kids.len - 1
+    if k < 0 || string.length(a.tree_kids[k].path) > 0 { return }
+    if a.nrows > 0 && a.nrows <= a.rows.len && a.rows[a.nrows - 1].kid == k {
+        clear_selection(a)
+        a.nrows = a.nrows - 1
+        a.cursel = -1
+        a.anchor = -1
+    }
+    fresh = make([]model.Kid, k)
+    for (i = 0; i < k; i++) { fresh[i] = a.tree_kids[i] }
+    heap.free(a.tree_kids[k].folder)
+    a.tree_kids = fresh
 }
 
 // What is selected is files, and a rebuild changes which rows they are on.
@@ -535,7 +588,7 @@ set_group(a: *App, mode: int) {
 // either way, and rebuilding the grid would throw away the scroll.
 
 set_view_mode(a: *App, mode: int) {
-    if mode < 0 || mode > 3 { return }
+    if mode < 0 || mode > 4 { return }
     a.view_mode = mode
     // A rebuild, not only a repaint: the columns came and went, the grid
     // and the gallery swapped places, and a view that is only half applied
@@ -548,6 +601,7 @@ view_mode_name(a: *App) -> string {
     if a.view_mode == 1 { return "List view" }
     if a.view_mode == 2 { return "Icon view" }
     if a.view_mode == 3 { return "Gallery" }
+    if a.view_mode == 4 { return "Disk map" }
     return "Details view"
 }
 
