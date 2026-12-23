@@ -28,7 +28,7 @@ exports(
     Change, change_new,
     Clash, clash_new,
     Plan, plan_new, plan_add, plan_clashes, plan_resolve,
-    apply, run_slice, plan_close, plan_finished, plan_rest, inverse, plan_target,
+    apply, run_slice, plan_close, plan_copied, plan_total, plan_finished, plan_rest, inverse, plan_target,
     do_rename, do_new_folder, do_new_file, do_copy, do_move, do_trash,
     do_duplicate, do_link, do_delete_permanent,
     unique_name, trash_dir, put_back,
@@ -44,6 +44,7 @@ import std.os (os_getenv)
 import model
 import packing
 import inside
+import copying
 
 // ── What a change does, and what happens on a clash ──────────────────
 
@@ -116,6 +117,12 @@ struct Plan {
     title: string          // what it did, in words, when a step count would mislead
     unstash: int           // 1 when what it moves is to leave the stash
     source: ptr            // the archive it is copying out of, held open
+    copier: ptr            // the copy in hand, when it is not done in one go
+    measuring: ptr         // the one being measured, when it takes a while
+    counted: int           // how many changes have been measured
+    total: long            // bytes to copy, once all of them have
+    copied: long           // bytes copied by the changes before this one
+    copy_err: string       // how the last copy ended
 }
 
 plan_new() -> *Plan {
@@ -135,6 +142,12 @@ plan_new() -> *Plan {
     p.title = ""
     p.unstash = 0
     p.source = null
+    p.copier = null
+    p.measuring = null
+    p.counted = 0
+    p.total = 0
+    p.copied = 0
+    p.copy_err = ""
     return p
 }
 
@@ -278,6 +291,8 @@ apply(p: *Plan, on_error: fn) -> (int, string) {
 
 // Is there nothing left for this plan to do?
 plan_finished(p: *Plan) -> int {
+    // Told to stop in the middle of one, it has something to take away yet.
+    if p.copier != null { return 0 }
     if p.at >= p.n || p.stop == 1 || p.failed == 1 { return 1 }
     return 0
 }
@@ -288,12 +303,30 @@ plan_finished(p: *Plan) -> int {
 // not go is no reason to keep the others.
 run_slice(p: *Plan, budget_ms: int) {
     start = time.now_ms()
+    if budget_ms > 0 {
+        while p.counted < p.n && p.stop == 0 {
+            measure(p, budget_ms)
+            if time.now_ms() - start > budget_ms { return }
+        }
+    }
     while plan_finished(p) == 0 {
         i = p.at
         c = p.changes[i]
+        if c.clashed == 1 && c.clash == CLASH_SKIP { p.at = i + 1; continue }
+        if p.copier == null {
+            err = apply_one(p, i)
+        }
+        if p.copier != null {
+            left = 0
+            if budget_ms > 0 {
+                left = budget_ms - ((time.now_ms() - start) as int)
+                if left < 1 { left = 1 }
+            }
+            if copy_on(p, i, left) == 0 { return }
+            if p.stop == 1 && p.changes[i].done == 0 && string.length(p.copy_err) == 0 { continue }
+            err = p.copy_err
+        }
         p.at = i + 1
-        if c.clashed == 1 && c.clash == CLASH_SKIP { continue }
-        err = apply_one(p, i)
         if string.length(err) == 0 {
             p.changes[i].done = 1
             p.written = p.written + 1
@@ -312,9 +345,92 @@ run_slice(p: *Plan, budget_ms: int) {
 // Let go of the archive it was copying out of, if there was one. For a plan
 // that was stopped between two slices; one that ends by itself does it.
 plan_close(p: *Plan) {
+    if p.copier != null {
+        copying.copier_drop(p.copier as *copying.Copier)
+        copying.copier_free(p.copier as *copying.Copier)
+        p.copier = null
+    }
+    if p.measuring != null {
+        copying.copier_free(p.measuring as *copying.Copier)
+        p.measuring = null
+    }
     if p.source == null { return }
     inside.source_close(p.source as *inside.Source)
     p.source = null
+}
+
+// ── Copying, which takes time ────────────────────────────────────────
+
+// How many bytes there are to copy in all, and how many have been. The first
+// is 0 until everything has been looked at, and when nothing is copied.
+plan_total(p: *Plan) -> long {
+    if p.counted < p.n { return 0 }
+    return p.total
+}
+
+plan_copied(p: *Plan) -> long {
+    if p.copier == null { return p.copied }
+    c = p.copier as *copying.Copier
+    return p.copied + c.done
+}
+
+// Will this change copy bytes? A move within a volume is only a new name.
+copies(c: Change) -> int {
+    if c.clashed == 1 && c.clash == CLASH_SKIP { return 0 }
+    if c.op == OP_COPY { return 1 - inside.is_inside(c.src) }
+    if c.op == OP_MOVE { return other_volume(c.src, c.dst) }
+    if c.op == OP_TRASH { return other_volume(c.src, model.join(trash_dir(), "x")) }
+    return 0
+}
+
+other_volume(src: string, dst: string) -> int {
+    a, k, _e = fs.stat(src, 0)
+    if k != fs.KIND_OK { return 0 }
+    b, k2, _e2 = fs.stat(fs.path_dirname(dst), 1)
+    if k2 != fs.KIND_OK { return 0 }
+    if a.dev == b.dev { return 0 }
+    return 1
+}
+
+// Add up some more of what there is to copy. A folder is walked here and
+// again when its turn comes, which is little beside copying it.
+measure(p: *Plan, budget_ms: int) {
+    if p.measuring == null {
+        ch = p.changes[p.counted]
+        if copies(ch) == 0 { p.counted = p.counted + 1; return }
+        p.measuring = copying.copier_new(ch.src, ch.dst, 0) as ptr
+    }
+    c = p.measuring as *copying.Copier
+    if copying.copier_measure(c, budget_ms) == 0 { return }
+    p.total = p.total + c.total
+    p.counted = p.counted + 1
+    copying.copier_free(c)
+    p.measuring = null
+}
+
+// Some more of the copy in hand. Returns 1 when it is over, with why it
+// failed in `copy_err`.
+copy_on(p: *Plan, i: int, budget_ms: int) -> int {
+    c = p.copier as *copying.Copier
+    p.copy_err = ""
+    if p.stop == 1 {
+        copying.copier_drop(c)
+        copying.copier_free(c)
+        p.copier = null
+        return 1
+    }
+    if copying.copier_run(c, budget_ms) == 0 { return 0 }
+    p.copied = p.copied + c.done
+    p.copy_err = string.concat(c.err, "")
+    if c.kept == 1 { p.changes[i].op = OP_COPY }
+    if c.whole == 1 {
+        p.changes[i].dst = string.concat(c.steps[0].dst, "")
+        // Written, though what it leaves behind is an error as well.
+        if string.length(c.err) > 0 { p.changes[i].done = 1; p.written = p.written + 1 }
+    }
+    copying.copier_free(c)
+    p.copier = null
+    return 1
 }
 
 // Copy one thing out of an archive. The archive stays open for the next.
@@ -335,6 +451,12 @@ apply_one(p: *Plan, i: int) -> string {
     err = refusal(c, dst)
     if string.length(err) != 0 { return err }
     if c.op == OP_TRASH {
+        room, re = trash_place(c.src)
+        if string.length(re) != 0 { return re }
+        if other_volume(c.src, room) == 1 {
+            p.copier = copying.copier_new(c.src, room, 1) as ptr
+            return ""
+        }
         landed, te = trash_one(c.src)
         if string.length(te) == 0 { p.changes[i].dst = landed }
         return te
@@ -345,49 +467,43 @@ apply_one(p: *Plan, i: int) -> string {
     else if c.op == OP_NEW_DIR { err = fs.mkdir_p(dst) }
     else if c.op == OP_NEW_FILE { err = fs.write(dst, "") }
     else if c.op == OP_COPY && inside.is_inside(c.src) == 1 { err = copy_out(p, c.src, dst) }
-    else if c.op == OP_COPY { err = copy_one(c.src, dst) }
+    else if c.op == OP_COPY {
+        p.copier = copying.copier_new(c.src, dst, 0) as ptr
+        return ""
+    }
     else if c.op == OP_LINK {
         // Symbolic first, and a hard link where the filesystem will not
         // take one.
         err = fs.symlink(c.src, dst)
         if string.length(err) != 0 { err = fs.hard_link(c.src, dst) }
     }
-    else { err = move_one(c.src, dst) }
+    else if c.op == OP_MOVE && other_volume(c.src, dst) == 1 {
+        if fs.exists(dst) == 1 && fs.dir_exists(dst) == 1 {
+            return "${fs.path_basename(dst)} is a folder that is already there"
+        }
+        p.copier = copying.copier_new(c.src, dst, 1) as ptr
+        return ""
+    }
+    else { err = fs.rename(c.src, dst) }
     if string.length(err) == 0 { p.changes[i].dst = dst }
     return err
 }
 
-copy_one(src: string, dst: string) -> string {
-    k, size, _mt, _se = fs.file_stat(src)
-    if k == model.KIND_DIR { return fs.copy_tree(src, dst) }
-    _n, _kind, err = fs.copy(src, dst)
-    if string.length(err) != 0 { return err }
-    // A copy is not a copy until it is all there.
-    if k == model.KIND_FILE {
-        _dk, got, _dm, _de = fs.file_stat(dst)
-        if got != size {
-            return "${fs.path_basename(dst)} came out at ${got} bytes, not ${size}"
-        }
-        // The system's copy leaves the tags behind.
-        tags = model.tag_read(src)
-        if string.length(tags) > 0 { _t = model.tag_write(dst, tags) }
-    }
-    return ""
+// Copied, to the end.
+copy_one(src: string, dst: string) -> string { return run_copy(src, dst, 0) }
+
+run_copy(src: string, dst: string, away: int) -> string {
+    c = copying.copier_new(src, dst, away)
+    _over = copying.copier_run(c, 0)
+    err = string.concat(c.err, "")
+    copying.copier_free(c)
+    return err
 }
 
-// A file moves to another volume by copy and delete, which fs.move does.
-// A folder does not: it is renamed or it is refused, and stays put.
+// A new name, on the same volume. On another one it is a copy, and the
+// original taken away.
 move_one(src: string, dst: string) -> string {
-    k, _sz, _mt, _se = fs.file_stat(src)
-    if k == model.KIND_FILE {
-        // Another volume means a copy, and a copy need not carry the tags.
-        tags = model.tag_read(src)
-        _n, _kind, err = fs.move(src, dst)
-        if string.length(err) == 0 && string.length(tags) > 0 {
-            if string.length(model.tag_read(dst)) == 0 { _t = model.tag_write(dst, tags) }
-        }
-        return err
-    }
+    if other_volume(src, dst) == 1 { return run_copy(src, dst, 1) }
     return fs.rename(src, dst)
 }
 
@@ -592,17 +708,22 @@ os_home() -> string {
 
 // Move one file to the trash. Returns (where it landed, "") on success.
 trash_one(path: string) -> (string, string) {
+    target, terr = trash_place(path)
+    if string.length(terr) != 0 { return "", terr }
+    err = move_one(path, target)
+    if string.length(err) != 0 { return "", err }
+    return target, ""
+}
+
+// Where in the trash this would go: under its own name, or the next free one.
+trash_place(path: string) -> (string, string) {
     dir = trash_dir()
     if string.length(dir) == 0 { return "", "no trash to move it to" }
     if fs.exists(dir) == 0 {
         err = fs.mkdir_p(dir)
         if string.length(err) != 0 { return "", err }
     }
-    name = fs.path_basename(path)
-    target = model.join(dir, unique_name(dir, name))
-    err = move_one(path, target)
-    if string.length(err) != 0 { return "", err }
-    return target, ""
+    return model.join(dir, unique_name(dir, fs.path_basename(path))), ""
 }
 
 // Put a trashed file back where it came from. Returns (where it is now,
@@ -619,7 +740,7 @@ put_back(trashname: string, trashed: ptr) -> (string, string) {
     }
     name = fs.path_basename(origin)
     target = model.join(dir, unique_name(dir, name))
-    err = fs.rename(trashname, target)
+    err = move_one(trashname, target)
     if string.length(err) != 0 { return "", err }
     map.map_remove(trashed, trashname)
     return target, ""

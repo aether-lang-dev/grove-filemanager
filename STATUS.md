@@ -61,20 +61,21 @@ What is left, in the plan's order:
   moved, or copied with Option held. **Bookmarks go in groups** that shut.
   Archives are read, made and extracted, which is what PROMPT.md asks;
   changing one in place is not in it.
-- **Step 12 — the job queue and operations panel**. Its first slice landed
-  on 2026-12-23, ahead of step 11 because the power tools want it: every
-  batch runs off the UI thread, one at a time, with a panel to pause and
-  stop it; Undo (Cmd+Z) takes back the last fifty changes, whichever pane
-  made them; copies are checked by size; user actions no longer hold the
-  window. Left: speed and time left, progress *inside* a big file or a
-  folder (each is one step, so a stop waits for it), reordering and
-  numbered queues, a guard on quitting mid-job, redo, drag and drop in,
-  folder watching. A folder still cannot be moved to another volume: it is
-  refused and stays put.
+- **Step 12 — the job queue and operations panel** — done on 2026-12-23
+  but for one thing. Every batch runs off the UI thread, one after another.
+  The panel says how much of how much, how fast and how long still; a pause
+  or a stop is noticed in the middle of a file, and what is stopped leaves
+  nothing of itself; what waits has a row, and can go sooner or not at all.
+  Undo (Cmd+Z) and Redo (Cmd+Shift+Z), across both panes. A folder moves to
+  another volume. Files dropped in from other apps are copied into the pane
+  in use. The folder on the screen is watched, and follows what others do.
+  Closing the window on a job ends it cleanly. Left: being *asked* before
+  that (the toolkit cannot hold a window open, GAPS.md), and numbered queues
+  side by side: there is one queue, so nothing fights over a disk.
 - **Step 13 — look and polish**: dark/light, the theme editor, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **222 unit specs and 155 driver specs** (154 green, one
+Suite at wrap-up: **233 unit specs and 161 driver specs** (160 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.

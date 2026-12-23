@@ -11,6 +11,7 @@
 // Over anything else, letting go does nothing.
 
 exports(
+    take_dropped,
     spot_add, spot_clear, spot_count, carry, drop_verb,
     SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB, SPOT_PLACE
 )
@@ -27,7 +28,7 @@ import fsops
 import state (
     App, Shared, Shell, clear_selection, set_selected, is_selected,
     set_message, set_status, status_text, plural, selected_paths, entry_at,
-    stash_up, tab_path_at, tab_count
+    stash_up, tab_path_at, tab_count, keep_out
 )
 import listing (refresh)
 import jobs (trash_paths)
@@ -320,4 +321,18 @@ let_go(a: *App, d: *Carry) {
         return
     }
     _n = bring(a, verb(d), d.dest, d.paths, 0)
+}
+
+// ── From another app ─────────────────────────────────────────────────
+
+// Files let go over the window by another app: copied here, never moved,
+// for the app they came from was not asked. Where in the window they were
+// let go is not said (GAPS.md), so they go in the pane that is in use.
+take_dropped(a: *App, paths: ptr) {
+    if keep_out(a) == 1 { return }
+    if a.in_results == 1 || stash_up(a) == 1 {
+        set_message(a, "Open a folder to drop files into")
+        return
+    }
+    _n = bring(a, fsops.OP_COPY, a.path, paths, 0)
 }

@@ -59,6 +59,16 @@ What is still not there: `on_file_drop` says which files came from another
 app and not where they were let go, so a drop from Finder cannot be on a
 bookmark.
 
+### Asking before the window closes
+
+Closing the window or quitting ends the run loop, and nothing asks the app
+first. A copy half way through deserves a question. Grove ends the job
+cleanly once the window has gone, which is the next best thing.
+
+Smallest API: `ui.on_close_request(|win: int| -> int { ... })`, where 0 keeps
+the window. AppKit has `windowShouldClose:` and `applicationShouldTerminate:`,
+GTK `close-request`, Win32 `WM_CLOSE`; the driver needs a way to ask too.
+
 ### Dragging files out to other apps
 
 `on_file_drop` takes files in. `draggable(widget, path)` sends one file from
@@ -378,6 +388,12 @@ or the keys handled by the text views themselves on focus. The driver
 already sends the keys (`window_key`); what it cannot do yet is read back
 what landed on the clipboard, so proving the merge needs that route or a
 spec that watches a field rather than the clipboard.
+
+### `fs.copy_tree` stumbles on links
+
+A link to a file is copied as the file, and a link to a folder stops the
+whole copy with "src is a directory". Extended attributes stay behind. Grove
+copies folders itself now (`copying`), for this and to be able to stop.
 
 ### A file's date cannot be set
 

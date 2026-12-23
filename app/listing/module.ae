@@ -19,7 +19,7 @@ exports(
     set_filter, set_folders_first, set_fold_case, set_fuzzy,
     toggle_selected, select_all, select_matching, invert_selection,
     selected_kind, all_selected_match, move_cursor, activate_row,
-    open_cursor, reload, end_results, select_paths, take_due
+    open_cursor, reload, end_results, select_paths, take_due, look_again, watch_pane
 )
 
 import std.string
@@ -34,7 +34,7 @@ import inside
 import state (
     NCOLS, App, entry_at, is_selected, set_selected, clear_selection,
     set_message, set_status, status_text, count_visible, active_tab,
-    tab_label_at, stash_up
+    tab_label_at, stash_up, in_archive
 )
 
 // ── Loading ──────────────────────────────────────────────────────────
@@ -996,4 +996,77 @@ end_results(a: *App) {
         t.search_folder = null
         t.search = null
     }
+}
+
+// ── What others do to it ─────────────────────────────────────────────
+//
+// The folder on the screen is watched, and listed again when something in it
+// changes. Unlike a reload this leaves everything where it was: the rows
+// stay up until the new ones are there, and what was picked stays picked.
+
+const SETTLE_MS = 3000     // something that never stops changing is shown so often
+
+// Called about once a second for a pane that is on the screen. `busy` is 1
+// when this is no moment to change the rows.
+watch_pane(a: *App, busy: int) {
+    want = a.path
+    if a.in_results == 1 || in_archive(a) == 1 || stash_up(a) == 1 { want = "" }
+    now = time.now_ms()
+    if string.equals(a.watch_path, want) == 0 {
+        if a.watch != null { fs.watch_close(a.watch) }
+        a.watch = null
+        a.watch_path = string.concat(want, "")
+        a.stale = 0
+        if string.length(want) > 0 {
+            w, err = fs.watch_open(want)
+            if string.length(err) == 0 { a.watch = w }
+            // Between the listing and now nobody was watching.
+            st, k, _e = fs.stat(want, 1)
+            if k == fs.KIND_OK && now - st.mtime_ns / 1000000 < SETTLE_MS {
+                a.stale = 1
+                a.stale_since = now
+            }
+        }
+        return
+    }
+    if a.watch == null { return }
+    fresh = 0
+    if fs.watch_wait(a.watch, 0) == 1 {
+        fresh = 1
+        if a.stale == 0 { a.stale = 1; a.stale_since = now }
+    }
+    if a.stale == 0 || busy == 1 || a.loading == 1 || a.looking == 1 { return }
+    // Not while it is still going on, unless it goes on and on.
+    if fresh == 1 && now - a.stale_since < SETTLE_MS { return }
+    a.stale = 0
+    look_again(a)
+}
+
+// List the folder on the screen again, behind the rows that are up.
+look_again(a: *App) {
+    if a.loading == 1 || a.looking == 1 || a.folder == null { return }
+    path = string.concat(a.path, "")
+    flat = a.flat
+    mygen = a.gen
+    a.looking = 1
+    _job = ui.background(|| {
+        got = list_now(path, flat, null)
+        if got.folder.listed == 1 { model.stat_folder(got.folder, 0, -1) }
+        return got as ptr
+    }) callback |res: ptr| {
+        a.looking = 0
+        got = res as *Listed
+        if a.gen != mygen || a.loading == 1 || a.flat != flat || got.folder.listed == 0 {
+            gone = 0
+            if got.folder.listed == 0 && a.gen == mygen && a.loading == 0 { gone = 1 }
+            heap.free(got.folder)
+            heap.free(got)
+            // The folder itself has gone: say so.
+            if gone == 1 { reload(a) }
+            return
+        }
+        take_listing(a, got)
+        rebuild(a)
+    }
+    if _job == 0 { a.looking = 0 }
 }

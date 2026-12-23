@@ -1,0 +1,412 @@
+// copying — a file or a folder to another place, a piece at a time.
+//
+// The system's own copy is one call that ends when it ends. This looks at
+// everything there is to copy first, then does it in steps, so that there is
+// something to say on the way and a moment to stop at.
+//
+// Whatever happens, a name holds a whole file or what it held before: each
+// file is written beside its place under a name of its own, checked, and put
+// there last. A copy that is stopped or fails takes away what it made, and
+// nothing else.
+//
+// A move to another volume is a copy, and then the original is taken away:
+// only what was copied, and only once all of it was. What turned up in the
+// folder meanwhile keeps its folder.
+//
+// A link is copied as a link, not as what it points at.
+
+exports(
+    Copier, copier_new, copier_free, copier_run, copier_measure, copier_drop,
+    PART
+)
+
+import std.string
+import std.fs
+import std.bytes
+import std.time
+import model
+
+const PART = ".grove-part-"        // what a file is called until it is whole
+
+const CHUNK = 4194304              // bytes a piece
+const MODE_ALL = 4095
+
+const STEP_DIR = 0         // make the folder
+const STEP_FILE = 1
+const STEP_LINK = 2
+const STEP_SHUT = 3        // the folder is full: give it its permissions
+
+struct Step {
+    what: int
+    src: string
+    dst: string
+    size: long
+    mtime: long            // ns, to tell that it changed while it was copied
+    mode: int
+    made: int              // 1 when it is there now and was not before
+}
+
+struct Copier {
+    steps: Step[]
+    n: int
+    todo: string[]         // folders not looked into yet, from, to, from, to
+    ntodo: int
+    looked: int            // 1 when all of them have been
+    away: int              // 1 to take the original away afterwards
+    at: int                // the next step
+    total: long            // bytes there are
+    done: long             // bytes copied
+    from: ptr              // the file in hand, or null
+    to: ptr
+    part: string
+    off: long
+    buf: ptr
+    odd: int               // how many were neither file, folder nor link
+    err: string
+    whole: int             // 1 when all of it was copied
+    kept: int              // 1 when it was copied but the original is still there
+}
+
+copier_new(src: string, dst: string, away: int) -> *Copier {
+    c = heap.new(Copier)
+    c.steps = make([]Step, 16)
+    c.n = 0
+    c.todo = make([]string, 16)
+    c.ntodo = 0
+    c.looked = 0
+    c.away = away
+    c.at = 0
+    c.total = 0
+    c.done = 0
+    c.from = null
+    c.to = null
+    c.part = ""
+    c.off = 0
+    c.buf = null
+    c.odd = 0
+    c.err = ""
+    c.whole = 0
+    c.kept = 0
+    note(c, src, dst)
+    return c
+}
+
+copier_free(c: *Copier) {
+    let_go(c)
+    if c.buf != null { bytes.free(c.buf) }
+    heap.free(c)
+}
+
+fail(c: *Copier, why: string) {
+    if string.length(c.err) == 0 { c.err = string.concat(why, "") }
+}
+
+// ── What there is ────────────────────────────────────────────────────
+
+step_add(c: *Copier, what: int, src: string, dst: string, size: long, mtime: long, mode: int) {
+    if c.n >= c.steps.len {
+        wider = make([]Step, c.n * 2)
+        for (i = 0; i < c.n; i++) { wider[i] = c.steps[i] }
+        c.steps = wider
+    }
+    c.steps[c.n] = Step {
+        what: what, src: string.concat(src, ""), dst: string.concat(dst, ""),
+        size: size, mtime: mtime, mode: mode, made: 0
+    }
+    c.n = c.n + 1
+}
+
+todo_add(c: *Copier, src: string, dst: string) {
+    if c.ntodo + 2 > c.todo.len {
+        wider = make([]string, c.todo.len * 2)
+        for (i = 0; i < c.ntodo; i++) { wider[i] = c.todo[i] }
+        c.todo = wider
+    }
+    c.todo[c.ntodo] = string.concat(src, "")
+    c.todo[c.ntodo + 1] = string.concat(dst, "")
+    c.ntodo = c.ntodo + 2
+}
+
+// One thing to copy: a step, and for a folder a place still to look.
+note(c: *Copier, src: string, dst: string) {
+    st, k, err = fs.stat(src, 0)
+    if k != fs.KIND_OK { fail(c, err); return }
+    if st.kind == model.KIND_DIR {
+        step_add(c, STEP_DIR, src, dst, 0, st.mtime_ns, st.mode)
+        todo_add(c, src, dst)
+    } else if st.kind == model.KIND_FILE {
+        step_add(c, STEP_FILE, src, dst, st.size, st.mtime_ns, st.mode)
+        c.total = c.total + st.size
+    } else if st.kind == model.KIND_SYMLINK {
+        step_add(c, STEP_LINK, src, dst, 0, st.mtime_ns, st.mode)
+    } else {
+        // A pipe or a device has nothing in it to copy. Moved, it would be
+        // lost; copied, it is left out.
+        c.odd = c.odd + 1
+        if c.away == 1 || c.n == 0 {
+            fail(c, "${fs.path_basename(src)} is neither a file nor a folder")
+        }
+    }
+}
+
+// Look into one more folder.
+look(c: *Copier) {
+    if c.ntodo == 0 { c.looked = 1; return }
+    dst = c.todo[c.ntodo - 1]
+    src = c.todo[c.ntodo - 2]
+    c.ntodo = c.ntodo - 2
+    lst, err = fs.list_dir(src)
+    if string.length(err) != 0 { fail(c, err); return }
+    n = fs.dir_list_count(lst)
+    for (i = 0; i < n; i++) {
+        name = string.concat(fs.dir_list_get(lst, i), "")
+        if string.length(name) == 0 { continue }
+        if string.equals(name, ".") == 1 || string.equals(name, "..") == 1 { continue }
+        note(c, model.join(src, name), model.join(dst, name))
+        if string.length(c.err) != 0 { break }
+    }
+    fs.dir_list_free(lst)
+}
+
+// The folders' permissions go on last, the deepest first: one that may not
+// be written to could not be filled.
+shut_all(c: *Copier) {
+    for (i = c.n - 1; i >= 0; i--) {
+        s = c.steps[i]
+        // Which folder it is goes in the size, which a folder has none of.
+        if s.what == STEP_DIR { step_add(c, STEP_SHUT, s.src, s.dst, i as long, 0, s.mode) }
+    }
+}
+
+// Only look, for as long as `budget_ms`. Returns 1 when all is counted, or
+// it cannot be.
+copier_measure(c: *Copier, budget_ms: int) -> int {
+    start = time.now_ms()
+    while c.looked == 0 && string.length(c.err) == 0 {
+        look(c)
+        if budget_ms > 0 && time.now_ms() - start > budget_ms { return 0 }
+    }
+    return 1
+}
+
+// ── Copying it ───────────────────────────────────────────────────────
+
+// Go on for about `budget_ms`, or to the end when it is 0. Returns 1 when it
+// is over: `err` says how. When it failed, nothing of it is left.
+copier_run(c: *Copier, budget_ms: int) -> int {
+    start = time.now_ms()
+    while string.length(c.err) == 0 {
+        if c.looked == 0 {
+            look(c)
+            if c.looked == 1 { shut_all(c) }
+        } else if c.at < c.n {
+            step(c)
+        } else {
+            c.whole = 1
+            if c.away == 1 { take_away(c) }
+            return 1
+        }
+        if budget_ms > 0 && time.now_ms() - start > budget_ms && string.length(c.err) == 0 {
+            return 0
+        }
+    }
+    copier_drop(c)
+    return 1
+}
+
+step(c: *Copier) {
+    i = c.at
+    s = c.steps[i]
+    if s.what == STEP_FILE { file_step(c, i); return }
+    c.at = i + 1
+    if s.what == STEP_DIR {
+        _st, k, _e = fs.stat(s.dst, 1)
+        if k == fs.KIND_OK {
+            // There already: this goes in with it, as the prompt said.
+            if _st.kind != model.KIND_DIR {
+                fail(c, "${fs.path_basename(s.dst)} is there, and is not a folder")
+            }
+            return
+        }
+        err = fs.create_dir(s.dst)
+        if string.length(err) != 0 { fail(c, fs_why(s.dst, err)); return }
+        c.steps[i].made = 1
+        // Ours to write in, until it is full.
+        _n, _k2, _e2 = fs.chmod(s.dst, 448)
+    } else if s.what == STEP_SHUT {
+        // One that was there before keeps its own.
+        if c.steps[s.size as int].made == 0 { return }
+        attrs(s.src, s.dst)
+        _n, _k3, _e3 = fs.chmod(s.dst, s.mode & MODE_ALL)
+    } else {
+        link_step(c, i)
+    }
+}
+
+fs_why(path: string, err: string) -> string { return "${fs.path_basename(path)}: ${err}" }
+
+link_step(c: *Copier, i: int) {
+    s = c.steps[i]
+    target, terr = fs.readlink(s.src)
+    if string.length(terr) != 0 { fail(c, fs_why(s.src, terr)); return }
+    to = string.concat(target, "")
+    c.part = part_name(s.dst)
+    err = fs.symlink(to, c.part)
+    if string.length(err) != 0 { fail(c, fs_why(s.dst, err)); c.part = ""; return }
+    into_place(c, i)
+}
+
+part_name(dst: string) -> string {
+    dir = fs.path_dirname(dst)
+    for (i = 0; i < 1000; i++) {
+        p = model.join(dir, "${PART}${time.now_ms()}-${i}")
+        _st, k, _e = fs.stat(p, 0)
+        if k != fs.KIND_OK { return p }
+    }
+    return model.join(dir, "${PART}x")
+}
+
+// What was written beside its place, put in it.
+into_place(c: *Copier, i: int) {
+    s = c.steps[i]
+    _st, k, _e = fs.stat(s.dst, 0)
+    fresh = 1
+    if k == fs.KIND_OK { fresh = 0 }
+    err = fs.rename(c.part, s.dst)
+    if string.length(err) != 0 { fail(c, fs_why(s.dst, err)); return }
+    c.part = ""
+    c.steps[i].made = fresh
+    c.at = i + 1
+}
+
+// One piece of the file in hand. A small one is a single piece, and is left
+// to the system's copy, which is quicker.
+file_step(c: *Copier, i: int) {
+    s = c.steps[i]
+    if s.size <= CHUNK {
+        c.part = part_name(s.dst)
+        _n, _k, err = fs.copy(s.src, c.part)
+        if string.length(err) != 0 { fail(c, fs_why(s.src, err)); return }
+        if sound(c, s) == 0 { return }
+        c.done = c.done + s.size
+        into_place(c, i)
+        return
+    }
+    if c.from == null {
+        f, ferr = fs.open(s.src, "rb")
+        if string.length(ferr) != 0 { fail(c, fs_why(s.src, ferr)); return }
+        c.from = f
+        c.part = part_name(s.dst)
+        t, terr = fs.open(c.part, "wb")
+        if string.length(terr) != 0 { fail(c, fs_why(s.dst, terr)); c.part = ""; return }
+        c.to = t
+        c.off = 0
+        // Nobody else's to read while it is half there.
+        _n2, _k2, _e2 = fs.chmod(c.part, 384)
+        if c.buf == null { c.buf = bytes.new(CHUNK) }
+    }
+    got, rerr = fs.pread_into(c.from, c.buf, CHUNK, c.off)
+    if string.length(rerr) != 0 { fail(c, fs_why(s.src, rerr)); return }
+    if got > 0 {
+        put, werr = fs.pwrite(c.to, bytes.view(c.buf), c.off)
+        if string.length(werr) != 0 || put != got {
+            fail(c, "${fs.path_basename(s.dst)} could not be written: is the disk full?")
+            return
+        }
+        c.off = c.off + got
+        c.done = c.done + got
+        return
+    }
+    fs.close(c.from)
+    c.from = null
+    cerr = fs.close(c.to)
+    c.to = null
+    if string.length(cerr) != 0 { fail(c, fs_why(s.dst, cerr)); return }
+    if sound(c, s) == 0 { return }
+    into_place(c, i)
+}
+
+// A copy is not a copy until it is all there, and of one file and not of a
+// file that was being written meanwhile.
+sound(c: *Copier, s: Step) -> int {
+    st, k, err = fs.stat(c.part, 0)
+    if k != fs.KIND_OK { fail(c, err); return 0 }
+    if st.size != s.size {
+        fail(c, "${fs.path_basename(s.dst)} came out at ${st.size} bytes, not ${s.size}")
+        return 0
+    }
+    now, k2, err2 = fs.stat(s.src, 0)
+    if k2 != fs.KIND_OK { fail(c, err2); return 0 }
+    if now.size != s.size || now.mtime_ns != s.mtime {
+        fail(c, "${fs.path_basename(s.src)} changed while it was being copied")
+        return 0
+    }
+    _n, _k, _e = fs.chmod(c.part, 384)
+    attrs(s.src, c.part)
+    _n2, _k3, _e2 = fs.chmod(c.part, s.mode & MODE_ALL)
+    return 1
+}
+
+// The extended attributes, the tags among them. The system's copy leaves
+// them behind; a volume that takes none does without.
+attrs(src: string, dst: string) {
+    lst, k, _e = fs.listxattr(src)
+    if k != fs.KIND_OK { return }
+    for (i = 0; i < fs.dir_list_count(lst); i++) {
+        name = string.concat(fs.dir_list_get(lst, i), "")
+        v, k2, _e2 = fs.getxattr(src, name)
+        if k2 != fs.KIND_OK { continue }
+        _n, _k3, _e3 = fs.setxattr(dst, name, string.bytes(v))
+    }
+    fs.dir_list_free(lst)
+}
+
+// ── Taking away ──────────────────────────────────────────────────────
+
+let_go(c: *Copier) {
+    if c.from != null { fs.close(c.from); c.from = null }
+    if c.to != null { _e = fs.close(c.to); c.to = null }
+    if string.length(c.part) > 0 {
+        _n, _k, _e2 = fs.unlink(c.part)
+        c.part = ""
+    }
+}
+
+// Take back what this has made so far. A folder goes only when it is empty.
+copier_drop(c: *Copier) {
+    let_go(c)
+    for (i = c.n - 1; i >= 0; i--) {
+        s = c.steps[i]
+        if s.made == 0 { continue }
+        if s.what == STEP_DIR {
+            _m, _k, _e = fs.chmod(s.dst, 448)
+            _e2 = fs.delete_dir(s.dst)
+        } else {
+            _n, _k3, _e3 = fs.unlink(s.dst)
+        }
+        c.steps[i].made = 0
+    }
+    c.at = 0
+    c.done = 0
+}
+
+// The original of a move, once the copy is whole.
+take_away(c: *Copier) {
+    gone = 0
+    for (i = c.n - 1; i >= 0; i--) {
+        s = c.steps[i]
+        if s.what == STEP_SHUT { continue }
+        why = ""
+        if s.what == STEP_DIR { why = string.concat(fs.delete_dir(s.src), "") }
+        else {
+            _n, k, e = fs.unlink(s.src)
+            if k != fs.KIND_OK && k != fs.KIND_NOT_FOUND { why = string.concat(e, "") }
+        }
+        if string.length(why) == 0 { gone = gone + 1; continue }
+        if string.length(c.err) == 0 {
+            c.err = "Copied, but ${fs.path_basename(s.src)} is still where it was — ${why}"
+        }
+        // The first of them would not go, so none has: this was a copy.
+        if gone == 0 { c.kept = 1; return }
+    }
+}

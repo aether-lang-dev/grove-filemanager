@@ -33,7 +33,8 @@ exports(
     history_label, selected_paths, entry_of, copy_selected, cut_selected, paste,
     rename_at, rename_path, tag_selection, new_folder, new_file, duplicate_selected,
     trash_selected, put_back_picked, delete_paths, undo_last, queue_plan, save_text, job_busy, job_text,
-    job_fraction, job_paused, job_pause, job_stop, tags_for, begin_batch,
+    job_fraction, job_paused, job_pause, job_stop, redo_last, WAIT_SHOWN, jobs_waiting,
+    jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end, look_again, watch_pane, take_dropped, tags_for, begin_batch,
     resolve_and_apply, reload, start_search, stop_search, close_results,
     active_tab, tab_put_away, tab_install, tab_take_out, tab_active,
     tab_open, tab_close, tab_close_active, tab_close_others, tab_duplicate,
@@ -77,7 +78,7 @@ import listing (
     set_filter, set_folders_first, set_fold_case, set_fuzzy,
     toggle_selected, select_all, select_matching, invert_selection,
     selected_kind, all_selected_match, move_cursor, activate_row,
-    open_cursor, reload
+    open_cursor, reload, look_again, watch_pane
 )
 import tabbing (
     save_layout, clear_layout, tab_put_away, tab_install, tab_take_out,
@@ -93,7 +94,8 @@ import jobs (
     copy_selected, cut_selected, paste, run_batch, tag_selection, tags_for,
     rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
-    job_text, job_fraction, job_paused, job_pause, job_stop, undo_last,
+    job_text, job_fraction, job_paused, job_pause, job_stop, undo_last, redo_last,
+    WAIT_SHOWN, jobs_waiting, jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end,
     queue_plan, save_text
 )
 import shelving (
@@ -102,7 +104,7 @@ import shelving (
     stash_bring, pick_save, pick_restore, pick_forget
 )
 import dropping (
-    spot_add, spot_clear, carry, SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB,
+    take_dropped,     spot_add, spot_clear, carry, SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB,
     SPOT_PLACE
 )
 import finding (

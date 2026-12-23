@@ -8,7 +8,8 @@ exports(
     copy_selected, cut_selected, paste, run_batch, tag_selection, tags_for,
     rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected, trash_paths,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
-    job_text, job_fraction, job_paused, job_pause, job_stop, undo_last,
+    job_text, job_fraction, job_paused, job_pause, job_stop, undo_last, redo_last,
+    WAIT_SHOWN, jobs_waiting, jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end,
     queue_plan, save_text, shelves_changed
 )
 
@@ -290,25 +291,25 @@ put_back_picked(a: *App) {
     }
     n = list.list_size(picked)
     if n == 0 { set_message(a, "Nothing to put back"); return }
-    back = 0
-    why = ""
+    plan = fsops.plan_new()
     for (i = 0; i < n; i++) {
         p, _e = list.get_string(picked, i)
-        _at, err = fsops.put_back(p, a.shared.trashed)
-        if string.length(err) == 0 { back = back + 1 }
-        else if string.length(why) == 0 { why = string.concat(err, "") }
+        origin, _oe = map.get_string(a.shared.trashed, p)
+        if string.length(origin) == 0 { continue }
+        to = string.concat(origin, "")
+        dir = fs.path_dirname(to)
+        if fs.exists(dir) == 0 { _md = fs.mkdir_p(dir) }
+        fsops.plan_add(plan, fsops.OP_MOVE, string.concat(p, ""), to, fsops.CLASH_KEEP)
     }
-    if back > 0 {
-        list.list_clear(a.shared.last_trashed)
-        tab_save(a)
-        clear_selection(a)
-        reload(a)
-    }
-    if string.length(why) != 0 {
-        set_message(a, "Put back ${back} of ${n}: ${why}")
+    if plan.n == 0 {
+        set_message(a, "Put back 0 of ${n}: this file's way back was not recorded")
         return
     }
-    set_message(a, "Put back ${back} item${plural(back)}")
+    plan.title = "Put back ${plan.n} item${plural(plan.n)}"
+    if plan.n < n { plan.title = "Put back ${plan.n} of ${n}: the way back of the rest was not recorded" }
+    list.list_clear(a.shared.last_trashed)
+    clear_selection(a)
+    queue_plan(a, plan, 0, 0)
 }
 
 // A batch that met a clash: plan it, and hand it to whoever asks.
@@ -342,16 +343,23 @@ resolve_and_apply(a: *App, resolution: int) {
 // the next slice is posted. `stop` is the one thing written across, and the
 // worker looks at it between one file and the next.
 //
-// The unit of stopping is a change: a big file, or a whole folder copied as
-// one, is finished before a stop is noticed.
+// A copy is taken a piece at a time, so a pause or a stop is noticed in the
+// middle of a big file; one that is stopped there leaves nothing of itself.
 
 const JOB_MS = 60          // one slice
 const UNDO_MAX = 50        // how far back undo goes
 
+const WAIT_SHOWN = 5       // how many of the waiting have a row of their own
+
+const UNDO = 1
+const REDO = 2
+
 struct Job {
     plan: *fsops.Plan
     owner: *App            // the pane it was asked for in
-    undoing: int           // 1 when this takes something back
+    undoing: int           // UNDO when this takes something back, REDO when it
+                           // does that again, or 0
+    out: int               // 1 while a slice of it is with a worker
     lost: int              // on an undo: what cannot be brought back
 }
 
@@ -361,7 +369,9 @@ queue_plan(a: *App, p: *fsops.Plan, undoing: int, lost: int) {
     j.owner = a
     j.undoing = undoing
     j.lost = lost
+    j.out = 0
     list.list_add(a.shared.jobs, j as ptr)
+    a.shared.queue_rev = a.shared.queue_rev + 1
     if a.shared.job == null { job_next(a.shared) }
     else { set_message(a, "Waiting for the job before it") }
 }
@@ -370,7 +380,10 @@ job_next(s: *Shared) {
     if list.list_size(s.jobs) == 0 { return }
     jp = list.get_raw(s.jobs, 0)
     list.list_remove(s.jobs, 0)
+    s.queue_rev = s.queue_rev + 1
     s.job = jp
+    s.job_rate = 0.0
+    s.job_mark_at = 0
     s.job_started = time.now_ms()
     s.job_paused = 0
     s.job_idle = 0
@@ -381,23 +394,72 @@ job_next(s: *Shared) {
 // What the panel says, read while no slice is out.
 job_note(s: *Shared, j: *Job) {
     p = j.plan
-    s.job_part = 0.0
-    if p.n > 0 { s.job_part = (p.at as float) / (p.n as float) }
     if p.at >= p.n { return }
     c = p.changes[p.at]
-    s.job_line = "${doing_word(c.op, j.undoing)} ${p.at + 1} of ${p.n} — ${fs.path_basename(c.src)}"
+    word = doing_word(c.op, j.undoing)
+    if p.counted < p.n && p.at == 0 && p.counted > 0 {
+        s.job_line = "Counting what there is to copy: ${p.counted} of ${p.n}"
+        return
+    }
+    which = ""
+    if p.n > 1 { which = " ${p.at + 1} of ${p.n}" }
+    total = fsops.plan_total(p)
+    if total <= 0 {
+        s.job_part = (p.at as float) / (p.n as float)
+        s.job_line = "${word}${which} — ${fs.path_basename(c.src)}"
+        return
+    }
+    done = fsops.plan_copied(p)
+    job_measure(s, done)
+    s.job_part = (done as float) / (total as float)
+    if s.job_part > 1.0 { s.job_part = 1.0 }
+    far = "${model.format_size(done, s.size_units)} of ${model.format_size(total, s.size_units)}"
+    s.job_line = "${word}${which} · ${far}${job_pace(s, total - done)} — ${fs.path_basename(c.src)}"
+}
+
+// How fast it goes, looked at about twice a second and evened out: a disk
+// that writes in bursts would make the time left jump about.
+job_measure(s: *Shared, done: long) {
+    now = time.now_ms()
+    if s.job_mark_at == 0 { s.job_mark = done; s.job_mark_at = now; return }
+    dt = now - s.job_mark_at
+    if dt < 500 { return }
+    fresh = ((done - s.job_mark) as float) / (dt as float)
+    if s.job_rate <= 0.0 { s.job_rate = fresh }
+    else { s.job_rate = s.job_rate * 0.7 + fresh * 0.3 }
+    s.job_mark = done
+    s.job_mark_at = now
+}
+
+// " · 210.0 MB/s · 20 s left", or "" before there is anything to go by.
+job_pace(s: *Shared, left: long) -> string {
+    if s.job_rate <= 0.0 { return "" }
+    speed = model.format_size((s.job_rate * 1000.0) as long, s.size_units)
+    return " · ${speed}/s · ${time_left(((left as float) / s.job_rate / 1000.0) as long)}"
+}
+
+// Rounded as a person would say it.
+time_left(secs: long) -> string {
+    if secs < 5 { return "a few seconds left" }
+    if secs < 60 { return "${(secs / 5 + 1) * 5} s left" }
+    if secs < 3600 { return "${secs / 60 + 1} min left" }
+    return "${secs / 3600} h ${secs % 3600 / 60} min left"
 }
 
 post_job(s: *Shared, jp: @keep ptr) {
+    held = jp as *Job
+    held.out = 1
     _job = ui.background(|| {
         j = jp as *Job
         fsops.run_slice(j.plan, JOB_MS)
+        j.out = 0
         return null
     }) callback |_r: ptr| { job_landed(s, jp) }
     if _job == 0 {
         // No thread could be had: do it here rather than not at all.
         j = jp as *Job
         fsops.run_slice(j.plan, 0)
+        j.out = 0
         job_landed(s, jp)
     }
 }
@@ -418,6 +480,42 @@ job_done(s: *Shared, j: *Job) {
     fsops.plan_close(p)
     s.job = null
     s.job_idle = 0
+    if job_record(s, j) == 1 { tab_save(a); shelves_changed(a) }
+
+    // What was done can be taken back, and what was taken back done again.
+    // Anything new is a new branch: there is no redoing past it.
+    q = fsops.inverse(p)
+    if j.undoing == UNDO {
+        if q.n > 0 { push_job(a, s.redos, q, REDO, q.lost) }
+        // One that was refused or stopped half way can be tried again for
+        // the rest.
+        rest = fsops.plan_rest(p)
+        if rest.n > 0 { push_job(a, s.undos, rest, UNDO, j.lost) }
+    } else {
+        if q.n > 0 {
+            push_job(a, s.undos, q, UNDO, q.lost)
+            if j.undoing == 0 { list.list_clear(s.redos) }
+        }
+        if j.undoing == REDO {
+            again = fsops.plan_rest(p)
+            if again.n > 0 { push_job(a, s.redos, again, REDO, 0) }
+        }
+    }
+
+    // Both panes, when what is on the screen is where something changed.
+    sh = s.shell as *Shell
+    if sh != null {
+        if job_touched(sh.left, j) == 1 { reload(sh.left) }
+        if sh.n == 2 && job_touched(sh.right, j) == 1 { reload(sh.right) }
+    }
+    set_message(a, job_outcome(j))
+    job_next(s)
+}
+
+// What a job did, where it is remembered: the way back from the trash, the
+// tags, the bookmarks and the stash. Returns 1 when that is to be saved.
+job_record(s: *Shared, j: *Job) -> int {
+    p = j.plan
     save = 0
     if p.n > 0 && p.changes[0].op == fsops.OP_TRASH && j.undoing == 0 {
         list.list_clear(s.last_trashed)
@@ -440,28 +538,14 @@ job_done(s: *Shared, j: *Job) {
                 map.map_remove(s.trashed, c.src)
                 save = 1
             }
+            // Undone again, it is back in there.
+            if string.equals(fs.path_dirname(c.dst), fsops.trash_dir()) == 1 {
+                map.map_put(s.trashed, c.dst, c.src)
+                save = 1
+            }
         }
     }
-    if save == 1 { tab_save(a); shelves_changed(a) }
-
-    if j.undoing == 0 {
-        q = fsops.inverse(p)
-        if q.n > 0 { push_undo(a, q, q.lost) }
-    } else {
-        // An undo that was refused or stopped half way can be tried again
-        // for the rest.
-        rest = fsops.plan_rest(p)
-        if rest.n > 0 { push_undo(a, rest, j.lost) }
-    }
-
-    // Both panes, when what is on the screen is where something changed.
-    sh = s.shell as *Shell
-    if sh != null {
-        if job_touched(sh.left, j) == 1 { reload(sh.left) }
-        if sh.n == 2 && job_touched(sh.right, j) == 1 { reload(sh.right) }
-    }
-    set_message(a, job_outcome(j))
-    job_next(s)
+    return save
 }
 
 // Did this job change the folder this pane is showing? A search's results
@@ -506,17 +590,19 @@ job_outcome(j: *Job) -> string {
         return "Stopped after ${p.written} of ${p.n} steps"
     }
     what = "${done_word(p.changes[0].op)} ${done} item${plural(done)}"
-    if j.undoing == 1 { what = "Undone: ${done} item${plural(done)}" }
+    if j.undoing == UNDO { what = "Undone: ${done} item${plural(done)}" }
+    if j.undoing == REDO { what = "Done again: ${done} item${plural(done)}" }
     if string.length(p.err) != 0 { return "${what} of ${all} — ${p.err}" }
     if p.stop == 1 && p.at < p.n { return "Stopped. ${what} of ${all}" }
-    if j.undoing == 1 && j.lost > 0 {
+    if j.undoing == UNDO && j.lost > 0 {
         return "${what}; ${j.lost} replaced file${plural(j.lost)} cannot be brought back"
     }
     return what
 }
 
 doing_word(op: int, undoing: int) -> string {
-    if undoing == 1 { return "Undoing" }
+    if undoing == UNDO { return "Undoing" }
+    if undoing == REDO { return "Doing again" }
     if op == fsops.OP_MOVE { return "Moving" }
     if op == fsops.OP_RENAME { return "Renaming" }
     if op == fsops.OP_PACK { return "Packing" }
@@ -544,7 +630,7 @@ job_busy(s: *Shared) -> int {
 job_text(s: *Shared) -> string {
     line = s.job_line
     if s.job_paused == 1 { line = "Paused. ${line}" }
-    n = list.list_size(s.jobs)
+    n = list.list_size(s.jobs) - WAIT_SHOWN
     if n > 0 { line = "${line} · ${n} more waiting" }
     return line
 }
@@ -553,9 +639,11 @@ job_fraction(s: *Shared) -> float { return s.job_part }
 
 job_paused(s: *Shared) -> int { return s.job_paused }
 
-// Pause after the file in hand, or go on.
+// Pause after the piece in hand, or go on. The time spent paused is no part
+// of how fast it goes.
 job_pause(s: *Shared) {
     if s.job == null { return }
+    s.job_mark_at = 0
     if s.job_paused == 0 { s.job_paused = 1; return }
     s.job_paused = 0
     if s.job_idle == 0 { return }
@@ -563,24 +651,98 @@ job_pause(s: *Shared) {
     post_job(s, s.job)
 }
 
-// Stop after the file in hand. What is written stays, and undo takes it
-// back.
+// Stop. The files that are written stay, and undo takes them back; of the
+// one in hand nothing is left. That can be a folder of thousands, so a
+// worker takes it away.
 job_stop(s: *Shared) {
     if s.job == null { return }
     j = s.job as *Job
     j.plan.stop = 1
-    if s.job_idle == 1 { job_done(s, j) }
+    if s.job_idle == 1 { s.job_idle = 0; post_job(s, s.job) }
+}
+
+// ── What is waiting ──────────────────────────────────────────────────
+
+jobs_waiting(s: *Shared) -> int { return list.list_size(s.jobs) }
+
+jobs_wait_text(s: *Shared, i: int) -> string {
+    if i < 0 || i >= list.list_size(s.jobs) { return "" }
+    j = list.get_raw(s.jobs, i) as *Job
+    p = j.plan
+    line = fsops.describe_plan(p)
+    if string.length(p.title) > 0 && j.undoing == 0 { line = p.title }
+    if p.n > 0 {
+        to = fs.path_dirname(p.changes[0].dst)
+        if p.changes[0].op == fsops.OP_COPY || p.changes[0].op == fsops.OP_MOVE {
+            line = "${line} to ${fs.path_basename(to)}"
+        }
+    }
+    if j.undoing == UNDO { line = "Undo: ${line}" }
+    if j.undoing == REDO { line = "Redo: ${line}" }
+    return line
+}
+
+// One place nearer the front.
+jobs_wait_up(s: *Shared, i: int) {
+    if i <= 0 || i >= list.list_size(s.jobs) { return }
+    fresh = list.list_new()
+    n = list.list_size(s.jobs)
+    for (k = 0; k < n; k++) {
+        from = k
+        if k == i - 1 { from = i }
+        if k == i { from = i - 1 }
+        list.list_add(fresh, list.get_raw(s.jobs, from))
+    }
+    list.list_clear(s.jobs)
+    for (k = 0; k < n; k++) { list.list_add(s.jobs, list.get_raw(fresh, k)) }
+    list.list_free(fresh)
+    s.queue_rev = s.queue_rev + 1
+}
+
+// It never starts. One that takes something back, or does it again, goes
+// back to where it came from.
+jobs_wait_drop(s: *Shared, i: int) {
+    if i < 0 || i >= list.list_size(s.jobs) { return }
+    j = list.get_raw(s.jobs, i) as *Job
+    list.list_remove(s.jobs, i)
+    if j.undoing == UNDO { list.list_add(s.undos, j as ptr) }
+    if j.undoing == REDO { list.list_add(s.redos, j as ptr) }
+    s.queue_rev = s.queue_rev + 1
+}
+
+// The window has gone. What is running is stopped where it is, so that no
+// half a file is left behind, and what it did do is remembered; what was
+// waiting never starts.
+jobs_end(s: *Shared) {
+    list.list_clear(s.jobs)
+    if s.job == null { return }
+    j = s.job as *Job
+    s.job = null
+    j.plan.stop = 1
+    for (i = 0; i < 3000; i++) {
+        if j.out == 0 { break }
+        sleep(10)
+    }
+    if j.out == 1 { return }
+    fsops.run_slice(j.plan, 0)
+    if job_record(s, j) == 1 { tab_save(j.owner) }
 }
 // ── Undo ─────────────────────────────────────────────────────────────
 
 push_undo(a: *App, q: *fsops.Plan, lost: int) {
+    push_job(a, a.shared.undos, q, UNDO, lost)
+    list.list_clear(a.shared.redos)
+}
+
+push_job(a: *App, onto: ptr, q: *fsops.Plan, undoing: int, lost: int) {
     j = heap.new(Job)
     j.plan = q
     j.owner = a
-    j.undoing = 1
+    j.undoing = undoing
     j.lost = lost
-    list.list_add(a.shared.undos, j as ptr)
-    if list.list_size(a.shared.undos) > UNDO_MAX { list.list_remove(a.shared.undos, 0) }
+    j.out = 0
+    list.list_add(onto, j as ptr)
+    if list.list_size(onto) > UNDO_MAX { list.list_remove(onto, 0) }
 }
 
 // One change made on the spot, and the change that takes it back.
@@ -604,15 +766,20 @@ save_text(a: *App, dir: string, name: string, text: string) -> string {
 }
 
 // Take back the last thing done to the disk, whichever pane did it.
-undo_last(a: *App) {
+undo_last(a: *App) { step_back(a, a.shared.undos, UNDO, "undo") }
+
+// And do again the last thing that was taken back.
+redo_last(a: *App) { step_back(a, a.shared.redos, REDO, "redo") }
+
+step_back(a: *App, from: ptr, kind: int, word: string) {
     s = a.shared
     if s.job != null {
-        set_message(a, "Still working: stop it, or undo when it is done")
+        set_message(a, "Still working: stop it, or ${word} when it is done")
         return
     }
-    n = list.list_size(s.undos)
-    if n == 0 { set_message(a, "Nothing to undo"); return }
-    j = list.get_raw(s.undos, n - 1) as *Job
-    list.list_remove(s.undos, n - 1)
-    queue_plan(a, j.plan, 1, j.lost)
+    n = list.list_size(from)
+    if n == 0 { set_message(a, "Nothing to ${word}"); return }
+    j = list.get_raw(from, n - 1) as *Job
+    list.list_remove(from, n - 1)
+    queue_plan(a, j.plan, kind, j.lost)
 }

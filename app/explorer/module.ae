@@ -698,6 +698,12 @@ run_explorer(c: *Config) {
             }
             split_set_position(body, 220)
 
+            // What is waiting for it, each with a way forward and a way out.
+            waits = each("v", 1) callback |item: ptr, i: int, parent: Widget| {
+                render_waiting(app.shared, i, parent)
+            }
+            app.shared.wait_strip = waits
+
             // The operations panel: the job that is writing now. Up only
             // while one has gone on long enough to be worth a line.
             obar = hstack(8) {
@@ -780,6 +786,14 @@ run_explorer(c: *Config) {
         // one made inside a function would capture its own parameters.
         _atick = ui.timer(150, || { actions_tick(c, shell) })
         _otick = ui.timer(150, || { ops_tick(shell.shared) })
+        _wtick = ui.timer(1000, || { watch_tick(shell) })
+        ui.on_file_drop(|paths: ptr, n: int| {
+            got = list.list_new()
+            for (i = 0; i < n; i++) {
+                list.list_add(got, string.concat(string.string_array_get(paths, i), ""))
+            }
+            session.take_dropped(session.shell_active(shell), got)
+        })
 
         build_menu_bar(c, shell)
         build_keymap(c, shell)
@@ -789,6 +803,8 @@ run_explorer(c: *Config) {
 
         session.set_status(app, session.status_text(app))
     }
+    // The window has gone.
+    session.jobs_end(app.shared)
 }
 
 // Show or hide the second pane, and give whichever pane is now on the
@@ -1831,6 +1847,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "file.delete")
     ui.menu_separator(filem)
     add_item(filem, c, "edit.undo")
+    add_item(filem, c, "edit.redo")
     add_item(filem, c, "file.job_pause")
     add_item(filem, c, "file.job_stop")
     ui.menu_bar_add(bar, filem)
@@ -2094,6 +2111,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Empty the Stash", "", || { session.stash_clear(session.shell_active(shell)) }))
     register(c, "edit.undo", "Undo", "Cmd+Z", "Edit",
         ui.command("Undo", "Cmd+Z", || { session.undo_last(session.shell_active(shell)) }))
+    register(c, "edit.redo", "Redo", "Cmd+Shift+Z", "Edit",
+        ui.command("Redo", "Cmd+Shift+Z", || { session.redo_last(session.shell_active(shell)) }))
     register(c, "file.job_pause", "Pause or resume the job", "", "File",
         ui.command("Pause or resume the job", "", || { session.job_pause(shell.shared) }))
     register(c, "file.job_stop", "Stop the job", "", "File",
@@ -2435,6 +2454,14 @@ actions_tick(c: *Config, shell: *session.Shell) {
 // wrote down between slices: the plan itself is the worker's.
 ops_tick(s: *session.Shared) {
     if s.ops_bar == ui.NO_WIDGET { return }
+    if s.wait_rev != s.queue_rev && s.wait_strip != null {
+        s.wait_rev = s.queue_rev
+        rows = list.list_new()
+        n = session.jobs_waiting(s)
+        if n > session.WAIT_SHOWN { n = session.WAIT_SHOWN }
+        for (i = 0; i < n; i++) { list.list_add(rows, s as ptr) }
+        each_update(s.wait_strip, rows)
+    }
     busy = session.job_busy(s)
     if busy != s.ops_up {
         ui.set_hidden(s.ops_bar, 1 - busy)
@@ -2446,6 +2473,34 @@ ops_tick(s: *session.Shared) {
     label = "Pause"
     if session.job_paused(s) == 1 { label = "Resume" }
     ui.set_button_label(s.ops_pause, label)
+}
+
+// One job that is waiting. The first of them is next: there is nothing for
+// it to go ahead of.
+render_waiting(s: *session.Shared, i: int, parent: Widget) {
+    _row = hstack(parent as int, 8) {
+        height(28)
+        bg_color(0.95, 0.97, 0.95, 1.0)
+        text("Then: ${session.jobs_wait_text(s, i)}")
+        spacer()
+        if i > 0 { btn("Sooner") callback { session.jobs_wait_up(s, i) } }
+        btn("Cancel it") callback { session.jobs_wait_drop(s, i) }
+    }
+}
+
+// Has anything outside changed what a pane is showing? Not looked at while a
+// job writes there, which lists it again when it ends, nor under a drag or a
+// name being typed.
+watch_tick(shell: *session.Shell) {
+    s = shell.shared
+    busy = 0
+    if s.job != null || s.carry != null { busy = 1 }
+    f = ui.focused_widget()
+    if f != ui.NO_WIDGET {
+        if f == shell.left.rename_field || f == shell.right.rename_field { busy = 1 }
+    }
+    session.watch_pane(shell.left, busy)
+    if shell.n == 2 { session.watch_pane(shell.right, busy) }
 }
 
 // ── The keymap ───────────────────────────────────────────────────────

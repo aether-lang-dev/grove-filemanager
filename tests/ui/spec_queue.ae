@@ -1,0 +1,240 @@
+// spec_queue — a big copy, what waits behind it, and what other apps do.
+//
+// The rules: a copy says how far it is and can be stopped in the middle of a
+// file, leaving nothing of it; what is waiting can go sooner or not at all;
+// and the folder on the screen follows what happens to it.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
+            par = uidriver.field_int(w, "parent")
+            pw = 0
+            if par != 0 { pw = uidriver.widget_int_field_by_id(par, "w") }
+            if pw >= 100 { g = uidriver.field_int(w, "id") }
+        }
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gy = uidriver.widget_int_field_by_id(g, "y")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    gh = uidriver.widget_int_field_by_id(g, "h")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        y = uidriver.field_int(w, "y")
+        if x < gx || x > gx + gw { continue }
+        if y < gy || y > gy + gh { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+grid_up(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        id = grid_cell(t)
+        if id != 0 { return id }
+        sleep(100)
+    }
+    return 0
+}
+
+by_id_raw(v: ptr, id: int) -> ptr {
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { return w }
+    }
+    return null
+}
+
+at(name: string) -> string {
+    dir = os_getenv("EXPLORER_START")
+    return "${dir}/${name}"
+}
+
+body_of(path: string) -> string {
+    b, _e = fs.read(path)
+    return b
+}
+
+pick(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(300)
+}
+
+press(label: string) {
+    // The last of the name: the bars that are hidden have a Cancel too, and
+    // the sheet was built after them.
+    id = uidriver.widget_id_last_of("button", label)
+    spec.assert_true(id != 0, "there is a ${label} button")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(500)
+}
+
+// Is something with this text in the window? A dismissed sheet's body is
+// gone from the registry, so this answers "is the sheet up".
+up(t: string) -> int {
+    if uidriver.widget_id_by_text(t) != 0 { return 1 }
+    return 0
+}
+
+
+// Wait for the panel to be up (1) or gone (0). Hidden widgets stay in the
+// tree, so it is the bar's own flag that says.
+panel(want: int) -> int {
+    for (i = 0; i < 100; i++) {
+        id = uidriver.widget_id_by_text("Stop job")
+        bar = uidriver.widget_int_field_by_id(id, "parent")
+        if uidriver.widget_bool_by_id(bar, "visible") == want { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+// Wait for a file to be there (1) or not (0).
+settled(path: string, want: int) -> int {
+    for (i = 0; i < 60; i++) {
+        if fs.exists(path) == want { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+go_into(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    uidriver.post_ok("/widget/${id}/click", "pick ${name}")
+    uidriver.window_key("Return")
+    sleep(500)
+}
+
+
+// Something that starts with this in a folder?
+starts(dir: string, head: string) -> int {
+    lst, _e = fs.list_dir(dir)
+    if lst == null { return -1 }
+    n = 0
+    for (i = 0; i < fs.dir_list_count(lst); i++) {
+        if string.starts_with(fs.dir_list_get(lst, i), head) == 1 { n = n + 1 }
+    }
+    fs.dir_list_free(lst)
+    return n
+}
+
+big(path: string, mb: int) {
+    s = "sixteen letters."
+    for (k = 0; k < 16; k++) { s = "${s}${s}" }
+    f, _e = fs.open(path, "wb")
+    for (i = 0; i < mb; i++) { _n, _e2 = fs.pwrite(f, string.bytes(s), (i as long) * 1048576) }
+    _c = fs.close(f)
+}
+
+copy_in(name: string) {
+    pick(name)
+    uidriver.menu_activate_item("Duplicate  Cmd+D")
+}
+
+queue_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+    dir = string.concat(os_getenv("EXPLORER_START"), "")
+
+    spec.describe(fw, "the folder on the screen") {
+        spec.it("shows a file another program makes, and keeps what was picked") callback {
+            sleep(1500)
+            pick("notes.txt")
+            fs.write(at("made elsewhere.txt"), "x")
+            spec.assert_true(grid_up_long("made elsewhere.txt") != 0, "it turned up")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "1 selected", 5), 1, "notes.txt is still picked")
+        }
+        spec.it("takes a file dropped from another app, as a copy") callback {
+            out, _oe = fs.make_temp_dir("", "grove-drop")
+            fs.write("${out}/dropped.txt", "from outside")
+            uidriver.post_ok("/window/filedrop?paths=${out}/dropped.txt", "drop it")
+            spec.assert_eq(settled(at("dropped.txt"), 1), 1, "it is here")
+            sleep(300)
+            spec.assert_eq(fs.exists("${out}/dropped.txt"), 1, "and still there")
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            spec.assert_eq(settled(at("dropped.txt"), 0), 1, "undo takes the copy away")
+            _r = fs.remove_tree(out)
+        }
+    }
+    spec.describe(fw, "a big copy") {
+        spec.it("says how far it is, and stopped leaves nothing of it") callback {
+            big(at("huge.bin"), 400)
+            spec.assert_true(grid_up_long("huge.bin") != 0, "it turned up")
+            copy_in("huge.bin")
+            uidriver.menu_activate_item("Pause or resume the job")
+            spec.assert_eq(panel(1), 1, "the panel is up")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", " of 400.0 MB", 20), 1, "how much of how much")
+            spec.assert_eq(starts(dir, ".grove-part-"), 1, "one file on the way")
+            spec.assert_eq(fs.exists(at("huge (1).bin")), 0, "and not under its name")
+        }
+        spec.it("what waits behind it can go sooner, or not at all") callback {
+            copy_in("app.py")
+            copy_in("notes.txt")
+            copy_in("config.json")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Then: Copy config.json", 20), 1, "all three wait")
+            uidriver.click_widget(uidriver.widget_id_last_of("button", "Sooner"))
+            sleep(500)
+            first = uidriver.widget_int_field_by_id(uidriver.widget_id_by_text("Then: Copy app.py to grove-fixture"), "y")
+            conf = uidriver.widget_int_field_by_id(uidriver.widget_id_by_text("Then: Copy config.json to grove-fixture"), "y")
+            notes = uidriver.widget_int_field_by_id(uidriver.widget_id_by_text("Then: Copy notes.txt to grove-fixture"), "y")
+            spec.assert_true(first < conf && conf < notes, "config.json is second now")
+            uidriver.click_widget(uidriver.widget_id_last_of("button", "Cancel it"))
+            sleep(500)
+            press("Stop job")
+            spec.assert_eq(settled(at("config (1).json"), 1), 1, "the others run")
+            spec.assert_eq(settled(at("app (1).py"), 1), 1, "both of them")
+            sleep(500)
+            spec.assert_eq(fs.exists(at("notes (1).txt")), 0, "the cancelled one does not")
+            spec.assert_eq(fs.exists(at("huge (1).bin")), 0, "nor the one that was stopped")
+            spec.assert_eq(starts(dir, ".grove-part-"), 0, "and nothing is left of it")
+        }
+        spec.it("nor when the window is closed on it") callback {
+            copy_in("huge.bin")
+            uidriver.menu_activate_item("Pause or resume the job")
+            sleep(300)
+            spec.assert_eq(starts(dir, ".grove-part-"), 1, "one file on the way")
+            _st = uidriver.post_status("/shutdown")
+            for (i = 0; i < 60; i++) {
+                if starts(dir, ".grove-part-") == 0 { break }
+                sleep(50)
+            }
+            spec.assert_eq(starts(dir, ".grove-part-"), 0, "gone with the window")
+            spec.assert_eq(fs.exists(at("huge (1).bin")), 0, "and no copy")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+grid_up_long(t: string) -> int {
+    for (i = 0; i < 60; i++) {
+        id = grid_cell(t)
+        if id != 0 { return id }
+        sleep(100)
+    }
+    return 0
+}
+
+main() { return queue_specs() }

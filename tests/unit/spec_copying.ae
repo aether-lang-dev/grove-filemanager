@@ -1,0 +1,263 @@
+// spec_copying — a copy a piece at a time: whole, or not there.
+//
+// The volume to move to is a disk image, made and mounted by run_tests.sh;
+// where there is none (GROVE_OTHER_VOLUME is not set) those cases say so.
+
+import std.spec
+import std.string
+import std.fs
+import std.os (os_getenv)
+import copying
+import fsops
+import model
+
+join2(a: string, b: string, c: string) -> string { return model.join(model.join(a, b), c) }
+
+// `mb` megabytes, no two the same.
+big(path: string, mb: int) {
+    f, _e = fs.open(path, "wb")
+    for (i = 0; i < mb; i++) {
+        s = "piece of file ${i + 10}"
+        for (k = 0; k < 16; k++) { s = "${s}${s}" }
+        _n, _e2 = fs.pwrite(f, string.bytes(s), (i as long) * (string.length(s) as long))
+    }
+    _c = fs.close(f)
+}
+
+same(a: string, b: string) -> int {
+    x, _n, e = fs.read_binary(a)
+    if string.length(e) != 0 { return 0 }
+    y, _m, e2 = fs.read_binary(b)
+    if string.length(e2) != 0 { return 0 }
+    return string.equals(x, y)
+}
+
+mode_of(path: string) -> int {
+    st, _k, _e = fs.stat(path, 0)
+    return st.mode
+}
+
+// How many things are in a folder, whatever they are called.
+count(dir: string) -> int {
+    lst, e = fs.list_dir(dir)
+    if string.length(e) != 0 { return -1 }
+    n = 0
+    for (i = 0; i < fs.dir_list_count(lst); i++) {
+        x = fs.dir_list_get(lst, i)
+        if string.equals(x, ".") == 1 || string.equals(x, "..") == 1 { continue }
+        n = n + 1
+    }
+    fs.dir_list_free(lst)
+    return n
+}
+
+tree(dir: string) -> string {
+    t = model.join(dir, "tree")
+    fs.create_dir(t)
+    fs.create_dir(model.join(t, "deep"))
+    fs.write(join2(t, "deep", "one.txt"), "one")
+    fs.write(model.join(t, "run.sh"), "#!/bin/sh")
+    _n, _k, _e = fs.chmod(model.join(t, "run.sh"), 493)
+    fs.symlink("deep", model.join(t, "to-folder"))
+    fs.symlink("nowhere", model.join(t, "to-nothing"))
+    _x, _k2, _e2 = fs.setxattr(model.join(t, "run.sh"), "user.grove.test", string.bytes("kept"))
+    return t
+}
+
+pieces() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-copying")
+    spec.describe(fw, "copying a piece at a time") {
+        spec.it("a big file comes out the same, and says how far it is on the way") callback {
+            src = model.join(dir, "big")
+            dst = model.join(dir, "big copy")
+            big(src, 20)
+            c = copying.copier_new(src, dst, 0)
+            turns = 0
+            half = 0
+            while copying.copier_run(c, 1) == 0 && turns < 1000 {
+                turns = turns + 1
+                if c.done > 0 && c.done < c.total { half = 1 }
+                if c.done < c.total { spec.assert_eq(fs.exists(dst), 0, "no half a file under its name") }
+            }
+            spec.assert_str_eq(c.err, "", "no error")
+            spec.assert_eq(half, 1, "and was seen part way")
+            spec.assert_eq(same(src, dst), 1, "the same bytes")
+            copying.copier_free(c)
+            spec.assert_eq(count(dir), 2, "nothing left beside it")
+            _r = fs.remove_tree(dst)
+        }
+        spec.it("stopped part way, nothing of it is left") callback {
+            p = fsops.plan_new()
+            dst = model.join(dir, "stopped")
+            fsops.plan_add(p, fsops.OP_COPY, model.join(dir, "big"), dst, fsops.CLASH_NONE)
+            turns = 0
+            while fsops.plan_copied(p) == 0 && turns < 1000 { fsops.run_slice(p, 1); turns = turns + 1 }
+            spec.assert_eq(fsops.plan_finished(p), 0, "it is not done yet")
+            p.stop = 1
+            fsops.run_slice(p, 1)
+            spec.assert_eq(fsops.plan_finished(p), 1, "it is over")
+            spec.assert_eq(p.written, 0, "nothing was written")
+            spec.assert_eq(count(dir), 1, "and only the original is there")
+        }
+        spec.it("a replaced file keeps what it had until the new one is whole") callback {
+            dst = model.join(dir, "old")
+            fs.write(dst, "old")
+            c = copying.copier_new(model.join(dir, "big"), dst, 0)
+            _o = copying.copier_run(c, 1)
+            copying.copier_drop(c)
+            copying.copier_free(c)
+            body, _be = fs.read(dst)
+            spec.assert_str_eq(body, "old", "as it was")
+            _r = fs.remove_tree(dst)
+        }
+        spec.it("a file that changes under it is not passed off as a copy") callback {
+            src = model.join(dir, "big")
+            c = copying.copier_new(src, model.join(dir, "torn"), 0)
+            turns = 0
+            while c.done == 0 && turns < 1000 { _o = copying.copier_run(c, 1); turns = turns + 1 }
+            f, _fe = fs.open(src, "r+")
+            _n, _w = fs.pwrite(f, string.bytes("changed"), 0)
+            _c2 = fs.close(f)
+            _o2 = copying.copier_run(c, 0)
+            spec.assert_true(string.contains(c.err, "changed while"), c.err)
+            spec.assert_eq(fs.exists(model.join(dir, "torn")), 0, "and there is no copy")
+            copying.copier_free(c)
+        }
+    }
+    _r2 = fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
+
+folders() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-copying")
+    spec.describe(fw, "copying a folder") {
+        spec.it("links stay links, and permissions and attributes come along") callback {
+            t = tree(dir)
+            dst = model.join(dir, "copy")
+            c = copying.copier_new(t, dst, 0)
+            _o = copying.copier_run(c, 0)
+            spec.assert_str_eq(c.err, "", "no error")
+            copying.copier_free(c)
+            a, _ae = fs.readlink(model.join(dst, "to-folder"))
+            spec.assert_str_eq(a, "deep", "a link to a folder")
+            b, _be = fs.readlink(model.join(dst, "to-nothing"))
+            spec.assert_str_eq(b, "nowhere", "and one to nothing")
+            spec.assert_eq(mode_of(model.join(dst, "run.sh")), 493, "it can still be run")
+            spec.assert_eq(same(join2(t, "deep", "one.txt"), join2(dst, "deep", "one.txt")), 1, "what is deep in it")
+            v, k, _ve = fs.getxattr(model.join(t, "run.sh"), "user.grove.test")
+            if k == fs.KIND_OK {
+                w, _wk, _we = fs.getxattr(model.join(dst, "run.sh"), "user.grove.test")
+                spec.assert_str_eq(w, v, "the attribute")
+            }
+            _r = fs.remove_tree(dst)
+        }
+        spec.it("one that may not be written to is copied, and is still so") callback {
+            t = model.join(dir, "tree")
+            _n, _k, _ce = fs.chmod(model.join(t, "deep"), 365)
+            dst = model.join(dir, "copy")
+            c = copying.copier_new(t, dst, 0)
+            _o = copying.copier_run(c, 0)
+            spec.assert_str_eq(c.err, "", "no error")
+            copying.copier_free(c)
+            spec.assert_eq(mode_of(model.join(dst, "deep")), 365, "its permissions")
+            _n2, _k2, _c2 = fs.chmod(model.join(t, "deep"), 493)
+            _n3, _k3, _c3 = fs.chmod(model.join(dst, "deep"), 493)
+            _r = fs.remove_tree(dst)
+        }
+        spec.it("over one that is there it takes back only its own") callback {
+            t = model.join(dir, "tree")
+            dst = model.join(dir, "copy")
+            fs.create_dir(dst)
+            fs.write(model.join(dst, "mine.txt"), "mine")
+            c = copying.copier_new(t, dst, 0)
+            while c.at < 3 && string.length(c.err) == 0 { _o = copying.copier_run(c, 0) }
+            copying.copier_drop(c)
+            copying.copier_free(c)
+            spec.assert_eq(count(dst), 1, "only what was there")
+            _r = fs.remove_tree(dst)
+        }
+    }
+    _r2 = fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
+
+volumes() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-copying")
+    other = string.concat(os_getenv("GROVE_OTHER_VOLUME"), "")
+    spec.describe(fw, "moving to another volume") {
+        if string.length(other) == 0 {
+            spec.skip_it("a folder goes, and comes back", "GROVE_OTHER_VOLUME is not set") callback { }
+        } else {
+        spec.it("a folder goes, all of it, and comes back with undo") callback {
+            t = tree(dir)
+            dst = model.join(other, "tree")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_MOVE, t, dst, fsops.CLASH_NONE)
+            while fsops.plan_finished(p) == 0 { fsops.run_slice(p, 5) }
+            spec.assert_str_eq(p.err, "", "no error")
+            spec.assert_eq(p.written, 1, "one move")
+            spec.assert_eq(fs.exists(t), 0, "gone from here")
+            body, _be = fs.read(join2(dst, "deep", "one.txt"))
+            spec.assert_str_eq(body, "one", "and there")
+            q = fsops.inverse(p)
+            w, err = fsops.apply(q, null)
+            spec.assert_str_eq(err, "", "no error on the way back")
+            spec.assert_eq(w, 1, "one move back")
+            spec.assert_eq(fs.exists(dst), 0, "gone from there")
+            spec.assert_eq(count(t), 4, "and here again")
+        }
+        spec.it("stopped part way, the original is untouched and there is nothing there") callback {
+            src = model.join(dir, "big")
+            big(src, 20)
+            before = count(other)
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_MOVE, src, model.join(other, "big"), fsops.CLASH_NONE)
+            turns = 0
+            while fsops.plan_copied(p) == 0 && turns < 1000 { fsops.run_slice(p, 1); turns = turns + 1 }
+            p.stop = 1
+            fsops.run_slice(p, 1)
+            spec.assert_eq(p.written, 0, "nothing moved")
+            spec.assert_eq(fs.exists(src), 1, "it is here")
+            spec.assert_eq(count(other), before, "and not there")
+        }
+        spec.it("what does not fit is refused by the disk, and nothing is lost") callback {
+            _t, _f, room, _re = fs.statvfs(other)
+            if room > 80 * 1048576 { return }
+            src = model.join(dir, "huge")
+            big(src, 80)
+            before = count(other)
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_MOVE, src, model.join(other, "huge"), fsops.CLASH_NONE)
+            _w, err = fsops.apply(p, null)
+            spec.assert_true(string.contains(err, "disk full"), err)
+            spec.assert_eq(fs.exists(src), 1, "it is here")
+            spec.assert_eq(count(other), before, "and not there")
+        }
+        spec.it("a file added to the folder meanwhile is not taken away with it") callback {
+            t = model.join(dir, "tree")
+            dst = model.join(other, "tree")
+            c = copying.copier_new(t, dst, 1)
+            while c.looked == 0 { _m = copying.copier_measure(c, 0) }
+            fs.write(join2(t, "deep", "late.txt"), "late")
+            _o = copying.copier_run(c, 0)
+            spec.assert_true(string.contains(c.err, "still where it was"), c.err)
+            copying.copier_free(c)
+            body, _be = fs.read(join2(t, "deep", "late.txt"))
+            spec.assert_str_eq(body, "late", "it is where it was put")
+            _r = fs.remove_tree(dst)
+        }
+        }
+    }
+    _r2 = fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
+
+main() {
+    bad = pieces()
+    bad = bad + folders()
+    bad = bad + volumes()
+    return bad
+}

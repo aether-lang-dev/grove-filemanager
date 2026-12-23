@@ -655,6 +655,33 @@ follows it is in it. So the state file has the same shape, and dragging a
 bookmark in or out is moving it along the list. A heading moves with its
 group, between groups; removed, it lets its bookmarks go.
 
+## Step 12, the rest — copying a piece at a time
+
+`copying` replaces the system's copy of a tree. It looks at everything first,
+which gives the total, then goes in pieces of 4 MB, so the queue can pause,
+stop and say how far it is. Each file is written beside its place under
+`.grove-part-…`, checked against the size and date it had at the start, and
+renamed into place: a name never holds half a file, and a file that is being
+replaced is there until the new one is whole. What is stopped or fails takes
+back what it made and nothing else.
+
+Two things were wrong before and are not now. A folder with a link to a
+folder in it could not be copied at all, and a link to a file came out as a
+file. And a folder could not be moved to another volume; now it is copied,
+and then exactly what was copied is taken away, so a file that turned up in
+it meanwhile stays.
+
+A redo is the inverse of an undo, and there was nothing to write but the
+second stack. Put Back goes through the queue, so it can be undone too.
+
+The watch is `fs.watch_open`, looked at once a second from the window's own
+thread. The new listing is made behind the one on the screen, and what was
+picked stays picked. It waits for a job, a drag or a name being typed, and
+for the folder to go quiet, but no longer than three seconds.
+
+The specs move folders between two real volumes: `run_tests.sh` makes a disk
+image, or uses `/dev/shm` on Linux.
+
 ## Tests
 
 ```

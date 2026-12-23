@@ -94,14 +94,21 @@ struct Shared {
     job_part: float        // how far along, 0 to 1
     job_paused: int        // 1 when asked to pause
     job_idle: int          // 1 when it has: no slice is out
+    job_rate: float        // bytes a ms, smoothed, or 0 while it is not known
+    job_mark: long         // bytes copied when the rate was last worked out
+    job_mark_at: long      // and when that was, or 0 to start again
+    queue_rev: int         // goes up when what is waiting changes
     ops_bar: ui.Widget     // the panel, and what is in it
     ops_line: ui.Widget
     ops_part: ui.Widget
     ops_pause: ui.Widget
     ops_up: int            // 1 while it is shown
+    wait_strip: ptr        // the rows of what is waiting
+    wait_rev: int          // the queue_rev they were drawn for
     sheet: int             // the sheet that is up, or 0: see sheet_show
     compare: ptr           // the comparison on the screen, or null
     undos: ptr             // a list of *Job, the last thing done last
+    redos: ptr             // the same, of what was undone
     shell: ptr             // the *Shell, so a job can reload both panes
     on_clash: fn           // the chrome's hook: ask, once, for the batch
 
@@ -250,6 +257,13 @@ struct App {
     held: ptr              // while the rows change: what was selected, by path
     drop_row: int          // the folder's row files would be dropped on, or -1
     due: string[]          // to be selected once the folder is listed
+
+    // the folder on the screen, watched for what others do to it
+    watch: ptr             // std.fs's handle, or null
+    watch_path: string     // the folder it is on
+    stale: int             // 1 when something has happened there
+    stale_since: long      // ms
+    looking: int           // 1 while it is being listed again
     inside: ptr            // the *inside.Inside of the archive last browsed
 
     // the widgets that follow this state. The grid is a ptr, not a Widget:
@@ -328,14 +342,21 @@ shared_new() -> *Shared {
     s.job_part = 0.0
     s.job_paused = 0
     s.job_idle = 0
+    s.job_rate = 0.0
+    s.job_mark = 0
+    s.job_mark_at = 0
+    s.queue_rev = 0
     s.ops_bar = ui.NO_WIDGET
     s.ops_line = ui.NO_WIDGET
     s.ops_part = ui.NO_WIDGET
     s.ops_pause = ui.NO_WIDGET
     s.ops_up = 0
+    s.wait_strip = null
+    s.wait_rev = 0
     s.sheet = 0
     s.compare = null
     s.undos = list.list_new()
+    s.redos = list.list_new()
     s.shell = null
     s.on_clash = null
     s.tags = map.map_new()
@@ -431,6 +452,11 @@ app_new(path: string, shared: *Shared) -> *App {
     a.held = null
     a.drop_row = -1
     a.due = make([]string, 0)
+    a.watch = null
+    a.watch_path = ""
+    a.stale = 0
+    a.stale_since = 0
+    a.looking = 0
     a.inside = null
     a.grid = null
     a.crumb = ui.NO_WIDGET

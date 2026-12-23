@@ -26,8 +26,31 @@ WHAT="${1:-all}"
 ONLY="${2:-}"
 JOBS="${GROVE_JOBS:-8}"
 WORK="$(mktemp -d /tmp/grove-tests.XXXXXX)"
-trap 'rm -rf "$WORK"' EXIT
+OTHER=""
+finish() {
+    case "$OTHER" in
+        "") ;;
+        /dev/shm/*) rm -rf "$OTHER" ;;
+        *) hdiutil detach -quiet -force "$OTHER" ;;
+    esac
+    rm -rf "$WORK"
+}
+trap finish EXIT
 fails=0
+
+# A second volume, small, for what happens between two: a disk image on a
+# Mac, and memory on Linux. Elsewhere those specs are skipped, and say so.
+second_volume() {
+    if [ "$(uname)" = Darwin ]; then
+        hdiutil create -quiet -size 60m -fs APFS -volname grove-tests "$WORK/second.dmg" &&
+            hdiutil attach -quiet -nobrowse -mountpoint "$WORK/second" "$WORK/second.dmg" &&
+            OTHER="$WORK/second"
+        [ -n "$OTHER" ] && export GROVE_OTHER_VOLUME="$OTHER"
+    elif [ -w /dev/shm ]; then
+        OTHER="$(mktemp -d /dev/shm/grove-tests.XXXXXX)"
+        export GROVE_OTHER_VOLUME="$OTHER"
+    fi
+}
 
 unit_one() {   # spec, name, index
     (cd "$ROOT/tests/unit" && ae run "$1")
@@ -90,7 +113,10 @@ run_kind() {   # unit | ui
     done
 }
 
-run_unit() { run_kind unit; }
+run_unit() {
+    case spec_copying in *"$ONLY"*) second_volume ;; esac
+    run_kind unit
+}
 
 run_ui() {
     # Build when the binary is missing OR any source is newer than it.
