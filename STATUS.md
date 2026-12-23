@@ -56,9 +56,11 @@ What is left, in the plan's order:
   pane, read only, with the preview working, and files are copied out of it.
   And **saved selections**: a name for what is selected, chosen again from
   the Selection menu, which goes to its folder if need be.
-  Left: bookmarks in groups; dropping
-  files onto the stash or a bookmark (waits on `widget_rect` from aether-ui,
-  GAPS.md); changing an archive in place.
+  **Files are dragged** onto the stash, a bookmark, a place or drive, the
+  trash, a tab, a segment of the path, a folder's row or the other pane:
+  moved, or copied with Option held. **Bookmarks go in groups** that shut.
+  Archives are read, made and extracted, which is what PROMPT.md asks;
+  changing one in place is not in it.
 - **Step 12 — the job queue and operations panel**. Its first slice landed
   on 2026-12-23, ahead of step 11 because the power tools want it: every
   batch runs off the UI thread, one at a time, with a panel to pause and
@@ -72,7 +74,7 @@ What is left, in the plan's order:
 - **Step 13 — look and polish**: dark/light, the theme editor, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **217 unit specs and 142 driver specs** (141 green, one
+Suite at wrap-up: **222 unit specs and 155 driver specs** (154 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
@@ -126,10 +128,11 @@ header; `session.add_sort`); **tags and colour rules shown as chips**;
 paint over `ui.background` (names first, then sizes and order), not
 EdenExplorer's worker protocol, which is the divergence worth naming: the
 plan's "streamed async listing" became the session's two-pass listing,
-and the search slices chain the same way.
+and the search slices chain the same way; **breadcrumb drop targets**,
+with the sidebar, tabs and folders' rows as well.
 
 Not landed: the background **folder-size column** (per-folder totals);
-**breadcrumb drop targets**; **pseudo-paths** (the typed-path edit landed
+**pseudo-paths** (the typed-path edit landed
 in simpler form — a path state the breadcrumb and the location bar share);
 **out-of-process plugins** — never taken; Grove has no plugin surface.
 

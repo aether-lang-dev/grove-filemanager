@@ -153,6 +153,9 @@ details_grid(app: *session.App) -> ptr {
     _w5 = ui.datagrid_set_col_width(g, session.C_EXT, 90)
     _w6 = ui.datagrid_set_col_width(g, session.C_TAGS, 130)
     app.grid = g
+    _d = ui.on_drag(ui.datagrid_widget(g)) callback |phase: int, x: float, y: float| {
+        session.carry(app, phase, x as int, y as int)
+    }
     return g
 }
 
@@ -206,6 +209,8 @@ cell_text(app: *session.App, r: int, c: int) -> string {
 // What a cell looks like: the row's own style, then the selection over it.
 cell_style(app: *session.App, r: int, c: int) -> string {
     if r < 0 || r >= app.nrows { return "" }
+    // Files are being held over this folder.
+    if r == app.drop_row { return "background: #2a6bd9; color: #ffffff" }
     base = row_style(app, app.rows[r])
     // The Tags column is a chip: the first tag's colour behind the name,
     // so a column of tags reads at a glance rather than as a column of

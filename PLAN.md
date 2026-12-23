@@ -10,7 +10,7 @@ Set up on 2026-12-19; steps 6 through 10 landed 2026-12-20 and 21. Aether
 is built from a pinned commit by `./toolchain.sh`, into `build/toolchain`:
 run it once before `./build.sh`. The script says why.
 aether-ui is the submodule `ext/aether-ui`
-(https://github.com/aether-lang-dev/aether-ui, pinned at 6c5d9bbe — moved
+(https://github.com/aether-lang-dev/aether-ui, pinned at 25d4a678 — moved
 from c1537a4c to take aether-ui's reply to GAPS.md; see §11).
 
 ## 1. The folder
@@ -187,6 +187,7 @@ app/
   renaming, syncing, packing,
   hashing, duplicates, checksums,
   comparing, keeping, inside   the power tools, worked out with no window
+  dropping           files dragged from a listing, and what takes them
   sheets/            the windows of the power tools
   defaults.ae        the shipped configuration, in the DSL
 tests/
@@ -544,7 +545,7 @@ headless on a free port with a fresh `GROVE_STATE` per spec and runs every
 `spec_tabs`, `spec_panes`, `spec_palette`, `spec_views`, `spec_viewmodes`,
 `spec_gallery`, `spec_actions`, `spec_safety`, `spec_jobs`, `spec_tools`,
 `spec_folders`, `spec_hashes`, `spec_compare`,
-`spec_shelves`, `spec_inside`, `spec_selection`.
+`spec_shelves`, `spec_inside`, `spec_selection`, `spec_dropping`.
 `./run_tests.sh` runs both, eight specs at a time (`GROVE_JOBS`);
 `./run_tests.sh ui jobs` runs the ones with that in the name.
 `tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into

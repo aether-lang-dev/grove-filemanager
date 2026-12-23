@@ -19,6 +19,29 @@ some(a: string, b: string, c: string) -> *keeping.Shelf {
     return s
 }
 
+// a, then G with b and c, then H with d.
+grouped() -> *keeping.Shelf {
+    s = keeping.shelf_new()
+    _a = keeping.shelf_add(s, "", "/a")
+    _g = keeping.group_add(s, "G")
+    _b = keeping.shelf_add(s, "", "/b")
+    _c = keeping.shelf_add(s, "", "/c")
+    _h = keeping.group_add(s, "H")
+    _d = keeping.shelf_add(s, "", "/d")
+    return s
+}
+
+order(s: *keeping.Shelf) -> string {
+    out = ""
+    for (i = 0; i < keeping.shelf_count(s); i++) {
+        name = keeping.shelf_label(s, i)
+        if keeping.group_kind(s, i) != keeping.LOOSE { name = "[${name}]" }
+        if i > 0 { out = "${out} " }
+        out = "${out}${name}"
+    }
+    return out
+}
+
 two_paths(a: string, b: string) -> string[] {
     out = make([]string, 2)
     out[0] = a
@@ -89,6 +112,52 @@ main() {
             spec.assert_eq(keeping.shelf_stash(s, "/d"), 1, "the folder goes in")
             spec.assert_str_eq(paths_of(s), "/e /d", "in place of the two inside it")
             spec.assert_eq(keeping.shelf_stash(s, "/dd"), 1, "/dd is not inside /d")
+        }
+    }
+    spec.describe(fw, "groups of bookmarks") {
+        spec.it("are headings, and what follows is in them") callback {
+            s = grouped()
+            spec.assert_str_eq(order(s), "a [G] b c [H] d", "as made")
+            spec.assert_eq(keeping.group_in(s, 0), -1, "a is in none")
+            spec.assert_eq(keeping.group_in(s, 3), 1, "c is in G")
+            _a = keeping.shelf_add_loose(s, "", "/e")
+            spec.assert_str_eq(order(s), "a e [G] b c [H] d", "a new one is in none")
+        }
+        spec.it("shut, hide what is in them, and nothing else") callback {
+            s = grouped()
+            keeping.group_toggle(s, 1)
+            spec.assert_eq(list.list_size(keeping.shelf_shown(s)), 4, "a G H d")
+            back = keeping.shelf_new()
+            keeping.shelf_from(back, keeping.shelf_flat(s))
+            spec.assert_str_eq(order(back), "a [G] b c [H] d", "kept in the state file")
+            spec.assert_eq(keeping.group_kind(back, 1), keeping.SHUT, "shut")
+            spec.assert_eq(keeping.group_kind(back, 4), keeping.OPEN, "and open")
+        }
+        spec.it("a bookmark is dragged in and out") callback {
+            s = grouped()
+            keeping.shelf_move_shown(s, 0, 1)
+            spec.assert_str_eq(order(s), "[G] a b c [H] d", "into G")
+            keeping.shelf_move_shown(s, 5, 0)
+            spec.assert_str_eq(order(s), "d [G] a b c [H]", "out of H")
+            keeping.shelf_move_shown(s, 0, 5)
+            spec.assert_str_eq(order(s), "[G] a b c [H] d", "and last")
+        }
+        spec.it("a heading takes its group along, open or shut") callback {
+            s = grouped()
+            keeping.shelf_move_shown(s, 4, 2)
+            spec.assert_str_eq(order(s), "a [G] b c [H] d", "not into the middle of another")
+            keeping.shelf_move_shown(s, 4, 0)
+            spec.assert_str_eq(order(s), "a [H] d [G] b c", "nor over what is in none")
+            keeping.group_toggle(s, 3)
+            keeping.shelf_move_shown(s, 3, 1)
+            spec.assert_str_eq(order(s), "a [G] b c [H] d", "with what is hidden")
+        }
+        spec.it("removed, let go of what was in them") callback {
+            s = grouped()
+            keeping.shelf_remove(s, 4)
+            spec.assert_str_eq(order(s), "a d [G] b c", "d is in none, not in G")
+            keeping.shelf_remove(s, 2)
+            spec.assert_str_eq(order(s), "a d b c", "nor are these")
         }
     }
     spec.describe(fw, "saved selections") {

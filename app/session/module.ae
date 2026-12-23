@@ -45,8 +45,10 @@ exports(
     tab_sets_define, saved_search_count, saved_search_at, saved_search_add,
     saved_search_has, saved_search_label, saved_search_save, stash_up,
     bookmark_add, bookmark_go, bookmark_remove, bookmark_rename,
-    bookmark_move, stash_add, stash_take, stash_clear, stash_show, stash_fill,
-    stash_bring, pick_save, pick_restore, pick_forget, in_archive, keep_out, real_folder
+    bookmark_move, bookmark_group, stash_add, stash_take, stash_clear, stash_show, stash_fill,
+    stash_bring, pick_save, pick_restore, pick_forget, in_archive, keep_out, real_folder,
+    spot_add, spot_clear, carry, SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB,
+    SPOT_PLACE
 )
 
 import std.list
@@ -96,8 +98,12 @@ import jobs (
 )
 import shelving (
     bookmark_add, bookmark_go, bookmark_remove, bookmark_rename,
-    bookmark_move, stash_add, stash_take, stash_clear, stash_show, stash_fill,
+    bookmark_move, bookmark_group, stash_add, stash_take, stash_clear, stash_show, stash_fill,
     stash_bring, pick_save, pick_restore, pick_forget
+)
+import dropping (
+    spot_add, spot_clear, carry, SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB,
+    SPOT_PLACE
 )
 import finding (
     start_search, stop_search, close_results

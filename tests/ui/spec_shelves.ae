@@ -397,9 +397,60 @@ stash_specs() {
     return spec.run_summary(fw)
 }
 
+// The button with this label in the sidebar: a pane that is hidden has a path
+// of its own, with the same names in it.
+sidebar(label: string) -> int {
+    v = all_widgets()
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "button") == 0 { continue }
+        if string.equals(uidriver.field_str(w, "text"), label) == 0 { continue }
+        if uidriver.field_int(w, "x") < 200 { found = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return found
+}
+
+group_specs() {
+    fw = spec.init()
+    spec.describe(fw, "a group of bookmarks") {
+        spec.it("is made by name, and takes a bookmark dragged under it") callback {
+            press("grove-fixture")
+            go_into("Empty Folder")
+            uidriver.window_key("Cmd+B")
+            sleep(200)
+            uidriver.window_key("Cmd+[")
+            sleep(500)
+            uidriver.menu_activate_item("New Bookmark Group…")
+            commit(name_row_field("Group bookmarks as"), "Work")
+            sleep(300)
+            g = sidebar("▾ Work")
+            b = sidebar("Empty Folder")
+            spec.assert_true(g != 0 && b != 0, "both are in the sidebar")
+            box = uidriver.widget_int_field_by_id(b, "parent")
+            down = uidriver.widget_int_field_by_id(g, "y") - uidriver.widget_int_field_by_id(b, "y") + uidriver.widget_int_field_by_id(g, "h")
+            uidriver.post_ok("/widget/${box}/drag?x=30&y=5&dx=0&dy=${down}", "drag it under")
+            sleep(400)
+            spec.assert_true(string.contains(state_text(), "\"Work\",\"group:open\",\"Empty Folder\"") == 1, "after the heading, in the state file")
+        }
+        spec.it("shuts and opens") callback {
+            press("▾ Work")
+            spec.assert_eq(sidebar("Empty Folder"), 0, "hidden")
+            press("▸ Work")
+            spec.assert_true(sidebar("Empty Folder") != 0, "and back")
+            uidriver.click_widget(sidebar("Empty Folder"))
+            sleep(500)
+            spec.assert_eq(grid_cell("Documents"), 0, "and it goes there")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
 main() {
     rc = 0
     rc = rc + bookmark_specs()
     rc = rc + stash_specs()
+    rc = rc + group_specs()
     return rc
 }

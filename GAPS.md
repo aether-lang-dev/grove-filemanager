@@ -49,29 +49,21 @@ Where it would be called: `views.details_grid`'s name column, and the
 preview pane's information strip. Until then the Name column carries the
 name alone and the Kind column says what the file is.
 
-### Where a widget is, for dropping one thing on another
+### Where a widget is, for dropping one thing on another — closed in aether-ui
 
-A drag inside the app cannot say what it was let go over. `on_drag` gives
-the pointer's offset from the press, `get_width` and `get_height` give a
-size, and nothing gives a position. `on_file_drop` says which files came
-and not where. `reorderable` works only within its own stack.
+`ui.widget_rect` and `ui.widget_shown_rect` say where a widget is and how
+much of it shows, and `ui.datagrid_cell_at` which cell a press is in. The
+module `dropping` is built on them.
 
-Adding up the heights of what is above is not a way round it: the sidebar
-scrolls, nothing says how far, and a wrong answer puts files in the wrong
-folder.
-
-Smallest API: `ui.widget_rect(handle) -> (x, y, w, h, shown)`, in window
-coordinates and the units `on_drag` uses, cut to the part a scroll view
-shows, with `shown` 0 when none of it is. The backends work the rectangle
-out for the test driver already (`widget_rect` in its hooks).
-
-Where it would be called: one `on_drag` on each pane's grid. On the release
-it would look for the stash button, a bookmark, the other pane, a tab or a
-breadcrumb under the pointer. The stash and `fsops` plans do the rest.
+What is still not there: `on_file_drop` says which files came from another
+app and not where they were let go, so a drop from Finder cannot be on a
+bookmark.
 
 ### Dragging files out to other apps
 
-`on_file_drop` takes files in. Nothing sends them out, and there is no
+`on_file_drop` takes files in. `draggable(widget, path)` sends one file from
+one widget, and the rows of a datagrid are not the app's to hand it, nor can
+it carry several. There is no
 clipboard for file references — `clipboard_write` takes text.
 
 Smallest API: `ui.set_clipboard_files(paths) -> int` and

@@ -636,6 +636,25 @@ Two faults came up on the way, and both could act on the wrong file:
 Also: a tab keeps its own open folders, they are listed again on a reload,
 and rows in them show their sizes.
 
+## Step 11, the last of it but one — dragging, and groups
+
+`dropping` is the whole of a drag. The press asks the grid which row it is
+on; past four points of movement what is selected is carried, and each move
+asks the toolkit what shows under the pointer. Widgets that take a drop are
+in one list, and a bookmark or a tab is looked up when it is dropped on, not
+when it was drawn. The target is outlined, a folder's row is filled, and the
+status line says what letting go would do. The files go by the same plans as
+paste, so the clash question, the queue and undo are the same. The trash is
+a trashing and not a move, or nothing could be put back.
+
+It was played with real mouse events too, not only the driver's: a click
+that slips by a point is still a click (that took a fix in aether-ui).
+
+A bookmark group is a heading in the same list as the bookmarks, and what
+follows it is in it. So the state file has the same shape, and dragging a
+bookmark in or out is moving it along the list. A heading moves with its
+group, between groups; removed, it lets its bookmarks go.
+
 ## Tests
 
 ```

@@ -173,6 +173,8 @@ struct Shared {
     on_shelves: fn         // the chrome's hook: one of them changed
     marks_strip: ptr       // the `each` the bookmarks are drawn by
     stash_btn: ui.Widget
+    spots: ptr             // what takes a drop: a list of *dropping.Spot
+    carry: ptr             // the drag under way: a *dropping.Carry
 
     // the searches saved while the app was open — the config's
     // `saved_search` entries at the front, in the same record form — and
@@ -246,6 +248,7 @@ struct App {
     loading: int
     load_err: string
     held: ptr              // while the rows change: what was selected, by path
+    drop_row: int          // the folder's row files would be dropped on, or -1
     due: string[]          // to be selected once the folder is listed
     inside: ptr            // the *inside.Inside of the archive last browsed
 
@@ -378,6 +381,8 @@ shared_new() -> *Shared {
     s.on_shelves = null
     s.marks_strip = null
     s.stash_btn = ui.NO_WIDGET
+    s.spots = null
+    s.carry = null
     s.searches = list.list_new()
     s.last_search = ""
     s.palette_bar = ui.NO_WIDGET
@@ -424,6 +429,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.loading = 0
     a.load_err = ""
     a.held = null
+    a.drop_row = -1
     a.due = make([]string, 0)
     a.inside = null
     a.grid = null

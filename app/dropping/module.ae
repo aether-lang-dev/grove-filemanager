@@ -1,0 +1,323 @@
+// dropping — files dragged from a listing and let go over something.
+//
+// Each pane's grid has one drag. The press says which row; once the pointer
+// has moved a little, what is selected is carried (or that row, when it was
+// not selected). What is under the pointer is asked of the toolkit every
+// time, so nothing here has to know how the window is laid out.
+//
+// What takes a drop: the stash, a bookmark, a place or a drive, a tab, a
+// segment of the path, a folder's row, and the other pane. Files are moved,
+// or copied with Option (Alt) held, by the plans every other command uses.
+// Over anything else, letting go does nothing.
+
+exports(
+    spot_add, spot_clear, spot_count, carry, drop_verb,
+    SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB, SPOT_PLACE
+)
+
+import std.fs
+import std.list
+import std.os
+import std.string
+import ui
+import model
+import keeping
+import inside
+import fsops
+import state (
+    App, Shared, Shell, clear_selection, set_selected, is_selected,
+    set_message, set_status, status_text, plural, selected_paths, entry_at,
+    stash_up, tab_path_at, tab_count
+)
+import listing (refresh)
+import jobs (trash_paths)
+import shelving (stash_paths, bring)
+
+const SPOT_STASH = 0
+const SPOT_MARK = 1
+const SPOT_TAB = 2
+const SPOT_CRUMB = 3
+const SPOT_PLACE = 4
+
+const SLOP = 4             // less than this and it was a click
+
+// A widget that takes a drop.
+struct Spot {
+    kind: int
+    owner: *App            // the pane whose tab or path it is
+    i: int                 // which bookmark, which tab
+    box: ui.Widget
+    path: string           // for one that does not change
+}
+
+const TO_NOTHING = 0
+const TO_STASH = 1
+const TO_FOLDER = 2
+
+struct Carry {
+    from: *App
+    row: int               // the row pressed, -1 for none
+    x: int                 // where, in the grid
+    y: int
+    on: int                // 1 once it has moved enough to be a drag
+    paths: ptr             // what is carried
+    // what is under the pointer
+    to: int
+    dest: string
+    box: ui.Widget         // the widget to light, if it is one
+    pane: *App             // the pane a folder's row to light is in
+    prow: int
+    // what is lit now
+    lit: ui.Widget
+    lit_pane: *App
+}
+
+// ── The widgets ──────────────────────────────────────────────────────
+
+spots(s: *Shared) -> ptr {
+    if s.spots == null { s.spots = list.list_new() }
+    return s.spots
+}
+
+spot_count(s: *Shared) -> int { return list.list_size(spots(s)) }
+
+spot_add(s: *Shared, kind: int, owner: *App, i: int, box: ui.Widget, path: string) {
+    p = heap.new(Spot)
+    p.kind = kind
+    p.owner = owner
+    p.i = i
+    p.box = box
+    p.path = string.concat(path, "")
+    list.list_add(spots(s), p as ptr)
+}
+
+// Before a row of them is drawn again.
+spot_clear(s: *Shared, kind: int, owner: *App) {
+    l = spots(s)
+    for (i = list.list_size(l) - 1; i >= 0; i--) {
+        p = list.list_get_raw(l, i) as *Spot
+        if p.kind == kind && p.owner == owner { list.list_remove(l, i) }
+    }
+}
+
+// The folder it stands for, read when it is asked: a bookmark may have been
+// moved and a tab gone somewhere since the widget was made.
+spot_path(s: *Shared, p: *Spot) -> string {
+    if p.kind == SPOT_MARK {
+        if p.i >= keeping.shelf_count(s.bookmarks) { return "" }
+        return keeping.shelf_path(s.bookmarks, p.i)
+    }
+    if p.kind == SPOT_TAB {
+        if p.i >= tab_count(p.owner) { return "" }
+        return tab_path_at(p.owner, p.i)
+    }
+    return p.path
+}
+
+// ── The drag ─────────────────────────────────────────────────────────
+
+carry_of(s: *Shared) -> *Carry {
+    if s.carry != null { return s.carry as *Carry }
+    d = heap.new(Carry)
+    d.from = null
+    d.row = -1
+    d.on = 0
+    d.paths = list.list_new()
+    d.to = TO_NOTHING
+    d.dest = ""
+    d.box = ui.NO_WIDGET
+    d.pane = null
+    d.prow = -1
+    d.lit = ui.NO_WIDGET
+    d.lit_pane = null
+    s.carry = d as ptr
+    return d
+}
+
+// The grid's on_drag: phase 0 is the press, at (x, y) in the grid; 1 a move
+// and 2 the release, by offsets from it.
+carry(a: *App, phase: int, x: int, y: int) {
+    d = carry_of(a.shared)
+    if phase == 0 {
+        unlight(d)
+        d.from = a
+        d.on = 0
+        d.x = x
+        d.y = y
+        d.row, _c = ui.datagrid_cell_at(a.grid, x, y)
+        if d.row >= a.nrows { d.row = -1 }
+        if d.row >= 0 && a.rows[d.row].kind != model.ROW_ENTRY { d.row = -1 }
+        return
+    }
+    if d.row < 0 || d.from != a { return }
+    if d.on == 0 {
+        if x > -SLOP && x < SLOP && y > -SLOP && y < SLOP { return }
+        if pick_up(a, d) == 0 { d.row = -1; return }
+        d.on = 1
+    }
+    gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(a.grid))
+    look(a, d, gx + d.x + x, gy + d.y + y)
+    if phase == 1 {
+        light(d)
+        set_status(a, saying(a, d))
+        return
+    }
+    unlight(d)
+    d.row = -1
+    d.on = 0
+    set_status(a, status_text(a))
+    let_go(a, d)
+}
+
+// What is carried. The listing may have changed since the press.
+pick_up(a: *App, d: *Carry) -> int {
+    if d.row >= a.nrows || a.rows[d.row].kind != model.ROW_ENTRY { return 0 }
+    if a.on_pane_click != null { call(a.on_pane_click, a) }
+    if is_selected(a, d.row) == 0 {
+        clear_selection(a)
+        set_selected(a, d.row, 1)
+        a.cursel = d.row
+        a.anchor = d.row
+        refresh(a)
+    }
+    list.list_clear(d.paths)
+    sel = selected_paths(a)
+    for (i = 0; i < list.list_size(sel); i++) {
+        p, _e = list.get_string(sel, i)
+        list.list_add(d.paths, string.concat(p, ""))
+    }
+    return 1
+}
+
+under(w: ui.Widget, x: int, y: int) -> int {
+    bx, by, bw, bh = ui.widget_shown_rect(w)
+    if x >= bx && x < bx + bw && y >= by && y < by + bh { return 1 }
+    return 0
+}
+
+look(a: *App, d: *Carry, x: int, y: int) {
+    s = a.shared
+    d.to = TO_NOTHING
+    d.dest = ""
+    d.box = ui.NO_WIDGET
+    d.pane = null
+    d.prow = -1
+    l = spots(s)
+    for (i = 0; i < list.list_size(l); i++) {
+        p = list.list_get_raw(l, i) as *Spot
+        if under(p.box, x, y) == 0 { continue }
+        d.box = p.box
+        if p.kind == SPOT_STASH { d.to = TO_STASH; return }
+        d.dest = spot_path(s, p)
+        if string.length(d.dest) > 0 { d.to = TO_FOLDER } else { d.box = ui.NO_WIDGET }
+        return
+    }
+    sh = s.shell as *Shell
+    if sh == null { return }
+    look_in(a, d, sh.left, x, y)
+    if d.to == TO_NOTHING && sh.n == 2 { look_in(a, d, sh.right, x, y) }
+}
+
+// A pane's listing: the row of a folder is that folder, and the rest of the
+// OTHER pane is where that pane is.
+look_in(a: *App, d: *Carry, p: *App, x: int, y: int) {
+    if p.grid == null { return }
+    g = ui.datagrid_widget(p.grid)
+    if under(g, x, y) == 0 { return }
+    gx, gy, _w, _h = ui.widget_rect(g)
+    r, _c = ui.datagrid_cell_at(p.grid, x - gx, y - gy)
+    if r >= 0 && r < p.nrows && p.rows[r].kind == model.ROW_ENTRY {
+        e = entry_at(p, r)
+        mine = 0
+        if p == a { mine = is_selected(p, r) }
+        if e.kind == model.KIND_DIR && mine == 0 {
+            d.to = TO_FOLDER
+            d.dest = string.concat(e.path, "")
+            d.pane = p
+            d.prow = r
+            return
+        }
+    }
+    if p == a { return }
+    if stash_up(p) == 1 { d.to = TO_STASH; return }
+    // Search results are no folder.
+    if p.in_results == 1 { return }
+    d.to = TO_FOLDER
+    d.dest = string.concat(p.path, "")
+}
+
+// ── Saying where it would go ─────────────────────────────────────────
+
+light(d: *Carry) {
+    if d.lit != d.box {
+        if d.lit != ui.NO_WIDGET { _o = ui.style_border(d.lit, 0.0, 0.0, 0.0, 0.0) }
+        if d.box != ui.NO_WIDGET { _n = ui.style_border(d.box, 2.0, 0.16, 0.42, 0.85) }
+        d.lit = d.box
+    }
+    was = -1
+    if d.lit_pane != null { was = d.lit_pane.drop_row }
+    if d.lit_pane == d.pane && was == d.prow { return }
+    if d.lit_pane != null { d.lit_pane.drop_row = -1; refresh(d.lit_pane) }
+    d.lit_pane = d.pane
+    if d.pane != null { d.pane.drop_row = d.prow; refresh(d.pane) }
+}
+
+unlight(d: *Carry) {
+    if d.lit != ui.NO_WIDGET { _o = ui.style_border(d.lit, 0.0, 0.0, 0.0, 0.0) }
+    d.lit = ui.NO_WIDGET
+    if d.lit_pane != null { d.lit_pane.drop_row = -1; refresh(d.lit_pane) }
+    d.lit_pane = null
+}
+
+// Copied with Option held, and always out of an archive, which is only read.
+drop_verb(mods: int, archived: int) -> int {
+    if archived == 1 || (mods / 4) % 2 == 1 { return fsops.OP_COPY }
+    return fsops.OP_MOVE
+}
+
+verb(d: *Carry) -> int {
+    archived = 0
+    if list.list_size(d.paths) > 0 {
+        p, _e = list.get_string(d.paths, 0)
+        archived = inside.is_inside(p)
+    }
+    return drop_verb(ui.modifiers(), archived)
+}
+
+saying(a: *App, d: *Carry) -> string {
+    n = list.list_size(d.paths)
+    what = "${n} item${plural(n)}"
+    if d.to == TO_NOTHING { return "${what} — let go over a folder, a bookmark or the stash" }
+    if d.to == TO_STASH { return "Stash ${what}" }
+    if is_trash(d.dest) == 1 { return "Move ${what} to the trash" }
+    name = fs.path_basename(d.dest)
+    if string.equals(d.dest, "/") == 1 { name = "/" }
+    if verb(d) == fsops.OP_COPY { return "Copy ${what} to ${name}" }
+    key = "Alt"
+    if string.equals(os.platform(), "macos") == 1 { key = "Option" }
+    return "Move ${what} to ${name} — hold ${key} to copy"
+}
+
+// The trash by either name: what goes there has to be able to come back, so
+// it is never just moved into the folder.
+is_trash(path: string) -> int {
+    if string.equals(path, fsops.trash_dir()) == 1 { return 1 }
+    return string.ends_with(path, "/.Trash")
+}
+
+// ── Letting go ───────────────────────────────────────────────────────
+
+let_go(a: *App, d: *Carry) {
+    if d.to == TO_NOTHING { return }
+    if d.to == TO_STASH { stash_paths(a, d.paths); return }
+    if is_trash(d.dest) == 1 { trash_paths(a, d.paths); return }
+    if inside.is_inside(d.dest) == 1 {
+        set_message(a, "Grove only reads what is in an archive")
+        return
+    }
+    if fs.exists(d.dest) == 0 {
+        set_message(a, "${d.dest} is not there now")
+        return
+    }
+    _n = bring(a, verb(d), d.dest, d.paths, 0)
+}

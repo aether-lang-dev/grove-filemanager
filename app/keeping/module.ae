@@ -8,6 +8,8 @@ exports(
     Mark, Shelf, shelf_new, shelf_from, shelf_flat, shelf_items, shelf_count,
     shelf_label, shelf_path, shelf_find, shelf_add, shelf_stash, shelf_remove,
     shelf_rename, shelf_move, shelf_follow, shelf_drop, shelf_clear,
+    LOOSE, OPEN, SHUT, group_add, group_toggle, group_kind, group_in,
+    shelf_shown, shelf_index, shelf_add_loose, shelf_move_shown,
     Pick, pick_put, pick_count, pick_at, pick_named, pick_remove, picks_flat,
     picks_from, picks_follow
 )
@@ -18,8 +20,18 @@ import std.fs
 
 struct Mark {
     label: string
-    path: string
+    path: string           // "" for a group's heading
+    kind: int
 }
+
+// A heading is in the list like anything else, and what comes after it, up
+// to the next one, is in its group. What comes before the first is in none.
+const LOOSE = 0            // not a heading
+const OPEN = 1
+const SHUT = 2
+
+const FLAT_OPEN = "group:open"      // in the state file, where a path would be
+const FLAT_SHUT = "group:shut"
 
 struct Shelf {
     items: ptr             // a list of *Mark
@@ -58,6 +70,7 @@ shelf_find(s: *Shelf, path: string) -> int {
 shelf_add(s: *Shelf, label: string, path: string) -> int {
     if string.length(path) == 0 || shelf_find(s, path) >= 0 { return 0 }
     m = heap.new(Mark)
+    m.kind = LOOSE
     m.path = string.concat(path, "")
     m.label = string.concat(label, "")
     if string.length(label) == 0 { m.label = own_name(path) }
@@ -91,7 +104,110 @@ inside(path: string, dir: string) -> int {
 
 shelf_remove(s: *Shelf, i: int) {
     if i < 0 || i >= shelf_count(s) { return }
+    if mark_at(s, i).kind == LOOSE { list.list_remove(s.items, i); return }
+    // A heading alone goes. What was under it is in no group, rather than in
+    // the one above.
+    to = first_group(s)
+    end = group_end(s, i)
     list.list_remove(s.items, i)
+    for (k = i; k < end - 1; k++) { shelf_move(s, k, to); to = to + 1 }
+}
+
+// ── Groups ───────────────────────────────────────────────────────────
+
+group_add(s: *Shelf, label: string) -> int {
+    name = string.trim(label)
+    if string.length(name) == 0 { return 0 }
+    m = heap.new(Mark)
+    m.kind = OPEN
+    m.path = ""
+    m.label = string.concat(name, "")
+    list.list_add(s.items, m as ptr)
+    return 1
+}
+
+group_kind(s: *Shelf, i: int) -> int {
+    if i < 0 || i >= shelf_count(s) { return LOOSE }
+    return mark_at(s, i).kind
+}
+
+group_toggle(s: *Shelf, i: int) {
+    k = group_kind(s, i)
+    if k == LOOSE { return }
+    mark_at(s, i).kind = OPEN + SHUT - k
+}
+
+// The heading it is under, -1 for none.
+group_in(s: *Shelf, i: int) -> int {
+    for (k = i - 1; k >= 0; k--) { if group_kind(s, k) != LOOSE { return k } }
+    return -1
+}
+
+first_group(s: *Shelf) -> int {
+    for (i = 0; i < shelf_count(s); i++) { if mark_at(s, i).kind != LOOSE { return i } }
+    return shelf_count(s)
+}
+
+// Where what is under the heading at `i` stops.
+group_end(s: *Shelf, i: int) -> int {
+    for (k = i + 1; k < shelf_count(s); k++) { if mark_at(s, k).kind != LOOSE { return k } }
+    return shelf_count(s)
+}
+
+// As shelf_add, but into no group.
+shelf_add_loose(s: *Shelf, label: string, path: string) -> int {
+    at = first_group(s)
+    if shelf_add(s, label, path) == 0 { return 0 }
+    shelf_move(s, shelf_count(s) - 1, at)
+    return 1
+}
+
+// What there is to see: all but what is in a group that is shut.
+shelf_shown(s: *Shelf) -> ptr {
+    out = list.list_new()
+    shut = 0
+    for (i = 0; i < shelf_count(s); i++) {
+        m = mark_at(s, i)
+        if m.kind != LOOSE { shut = 0; if m.kind == SHUT { shut = 1 } }
+        else if shut == 1 { continue }
+        list.list_add(out, m as ptr)
+    }
+    return out
+}
+
+shelf_index(s: *Shelf, m: ptr) -> int {
+    for (i = 0; i < shelf_count(s); i++) { if list.list_get_raw(s.items, i) == m { return i } }
+    return -1
+}
+
+// As shelf_move, by the places in what is shown. A heading takes its group
+// with it, and is put down between groups, never in the middle of one.
+shelf_move_shown(s: *Shelf, from: int, to: int) {
+    seen = shelf_shown(s)
+    n = list.list_size(seen)
+    if from < 0 || from >= n || to < 0 || to >= n || from == to { return }
+    it = list.list_get_raw(seen, from)
+    a = shelf_index(s, it)
+    b = a + 1
+    grouped = 0
+    if group_kind(s, a) != LOOSE { b = group_end(s, a); grouped = 1 }
+    list.list_remove(seen, from)
+    // It goes in front of this one, or last.
+    before = shelf_count(s)
+    if to < n - 1 { before = shelf_index(s, list.list_get_raw(seen, to)) }
+    if grouped == 1 {
+        if before > a && before < b { return }
+        while before < shelf_count(s) && group_kind(s, before) == LOOSE { before = before + 1 }
+    }
+    order = list.list_new()
+    for (i = 0; i <= shelf_count(s); i++) {
+        if i == before {
+            for (k = a; k < b; k++) { list.list_add(order, list.list_get_raw(s.items, k)) }
+        }
+        if i == shelf_count(s) || (i >= a && i < b) { continue }
+        list.list_add(order, list.list_get_raw(s.items, i))
+    }
+    s.items = order
 }
 
 shelf_clear(s: *Shelf) { list.list_clear(s.items) }
@@ -122,7 +238,7 @@ shelf_follow(s: *Shelf, src: string, dst: string) -> int {
     n = 0
     for (i = 0; i < shelf_count(s); i++) {
         m = mark_at(s, i)
-        if inside(m.path, src) == 0 { continue }
+        if m.kind != LOOSE || inside(m.path, src) == 0 { continue }
         chosen = 1
         if string.equals(m.label, own_name(m.path)) == 1 { chosen = 0 }
         m.path = "${dst}${string.substring(m.path, string.length(src), string.length(m.path))}"
@@ -136,7 +252,7 @@ shelf_follow(s: *Shelf, src: string, dst: string) -> int {
 shelf_drop(s: *Shelf, path: string) -> int {
     n = 0
     for (i = shelf_count(s) - 1; i >= 0; i--) {
-        if inside(mark_at(s, i).path, path) == 0 { continue }
+        if mark_at(s, i).kind != LOOSE || inside(mark_at(s, i).path, path) == 0 { continue }
         list.list_remove(s.items, i)
         n = n + 1
     }
@@ -150,12 +266,19 @@ shelf_flat(s: *Shelf) -> string[] {
     for (i = 0; i < n; i++) {
         out[i * 2] = mark_at(s, i).label
         out[i * 2 + 1] = mark_at(s, i).path
+        if mark_at(s, i).kind == OPEN { out[i * 2 + 1] = FLAT_OPEN }
+        if mark_at(s, i).kind == SHUT { out[i * 2 + 1] = FLAT_SHUT }
     }
     return out
 }
 
 shelf_from(s: *Shelf, flat: string[]) {
-    for (i = 0; i + 1 < flat.len; i += 2) { _a = shelf_add(s, flat[i], flat[i + 1]) }
+    for (i = 0; i + 1 < flat.len; i += 2) {
+        open = string.equals(flat[i + 1], FLAT_OPEN)
+        shut = string.equals(flat[i + 1], FLAT_SHUT)
+        if open == 0 && shut == 0 { _a = shelf_add(s, flat[i], flat[i + 1]); continue }
+        if group_add(s, flat[i]) == 1 && shut == 1 { group_toggle(s, shelf_count(s) - 1) }
+    }
 }
 
 // ── Selections saved by name ─────────────────────────────────────────

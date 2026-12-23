@@ -637,18 +637,10 @@ run_explorer(c: *Config) {
                         weight(1)
                         vstack(3) {
                             text("Places") { font_bold() }
-                            btn("Home") callback {
-                                session.navigate(session.shell_active(shell), expand("~"))
-                            }
-                            btn("Desktop") callback {
-                                session.navigate(session.shell_active(shell), expand("~/Desktop"))
-                            }
-                            btn("Documents") callback {
-                                session.navigate(session.shell_active(shell), expand("~/Documents"))
-                            }
-                            btn("Downloads") callback {
-                                session.navigate(session.shell_active(shell), expand("~/Downloads"))
-                            }
+                            place_button(shell, "Home", expand("~"))
+                            place_button(shell, "Desktop", expand("~/Desktop"))
+                            place_button(shell, "Documents", expand("~/Documents"))
+                            place_button(shell, "Downloads", expand("~/Downloads"))
                             declared_places(c.places, c.nplaces, shell)
                             divider()
                             text("Bookmarks") { font_bold() }
@@ -665,6 +657,8 @@ run_explorer(c: *Config) {
                                 session.stash_show(session.shell_active(shell))
                             }
                             app.shared.stash_btn = stb
+                            _fw = ui.fill_width(stb)
+                            session.spot_add(app.shared, session.SPOT_STASH, null, 0, stb, "")
                             divider()
                             text("This computer") { font_bold() }
                             drives_section(shell)
@@ -943,6 +937,7 @@ rebuild_tabs(app: *session.App) {
     if app.tab_strip == null { return }
     ts = app.tabs as *tabs.Tabs
     if ts == null { return }
+    session.spot_clear(app.shared, session.SPOT_TAB, app)
     each_update(app.tab_strip, tabs.tabs_items(ts))
 }
 
@@ -954,11 +949,12 @@ render_tab(app: *session.App, item: ptr, i: int, parent: Widget) {
     t = item as *tabs.Tab
     label = tabs.tab_label(t)
     closable = session.tab_can_close_at(app, i)
-    hstack(parent as int, 0) {
+    box = hstack(parent as int, 0) {
         if session.tab_active(app) == i { bg_color(0.99, 0.99, 1.0, 1.0) }
         _b = btn(label) callback { session.tab_goto(app, i) }
         if closable == 1 { _x = btn("×") callback { session.tab_close(app, i) } }
     }
+    session.spot_add(app.shared, session.SPOT_TAB, app, i, box, "")
 }
 
 // A new tab on the folder being looked at.
@@ -1038,6 +1034,8 @@ commit_name(app: *session.App, typed: string) {
         session.pick_save(app, typed)
     } else if app.shared.name_action == 7 {
         session.pick_forget(app, typed)
+    } else if app.shared.name_action == 8 {
+        session.bookmark_group(app, typed)
     }
     ui.set_hidden(app.shared.name_bar, 1)
     app.shared.name_action = 0
@@ -1280,8 +1278,16 @@ declared_places(entries: string[], n: int, shell: *session.Shell) {
         at = string.index_of(entry, "\t")
         label = string.substring(entry, 0, at)
         path = expand(string.substring(entry, at + 1, string.length(entry)))
-        btn(label) callback { session.navigate(session.shell_active(shell), path) }
+        place_button(shell, label, path)
     }
+}
+
+// A button that goes somewhere, and takes files dropped on it.
+place_button(shell: *session.Shell, label: string, path: string) {
+    b = btn(label) callback { session.navigate(session.shell_active(shell), path) }
+    // As wide as the sidebar, whatever the bookmarks beside it do.
+    _fw = ui.fill_width(b)
+    session.spot_add(shell.shared, session.SPOT_PLACE, null, 0, b, path)
 }
 
 // A name that fits the sidebar; the whole path is in the tooltip.
@@ -1293,15 +1299,25 @@ short_name(label: string) -> string {
     return "${string.substring(label, 0, to)}…"
 }
 
-render_bookmark(shell: *session.Shell, item: ptr, i: int, parent: Widget) {
+render_bookmark(shell: *session.Shell, item: ptr, _shown: int, parent: Widget) {
     m = item as *keeping.Mark
-    hstack(parent as int, 0) {
-        b = btn(short_name(m.label)) callback { session.bookmark_go(session.shell_active(shell), i) }
+    // Its place in the list, which has what is in a shut group too.
+    i = keeping.shelf_index(shell.shared.bookmarks, item)
+    label = short_name(m.label)
+    tip = m.path
+    if m.kind == keeping.OPEN { label = "▾ ${label}"; tip = "Shut this group" }
+    if m.kind == keeping.SHUT { label = "▸ ${label}"; tip = "Open this group" }
+    under = 0
+    if m.kind == keeping.LOOSE && keeping.group_in(shell.shared.bookmarks, i) >= 0 { under = 1 }
+    box = hstack(parent as int, 0) {
+        if under == 1 { text("   ") }
+        b = btn(label) callback { session.bookmark_go(session.shell_active(shell), i) }
         ui.weight(b as int, 1)
-        tooltip(b as int, m.path)
+        tooltip(b as int, tip)
         _n = btn("✎") callback { begin_bookmark_name(session.shell_active(shell), i) }
         _x = btn("×") callback { session.bookmark_remove(session.shell_active(shell), i) }
     }
+    session.spot_add(shell.shared, session.SPOT_MARK, null, i, box, "")
 }
 
 // Either has changed: the sidebar, and any pane that is showing the stash.
@@ -1309,7 +1325,8 @@ refresh_shelves(shell: *session.Shell) {
     s = shell.shared
     session.stash_fill(shell.left)
     session.stash_fill(shell.right)
-    if s.marks_strip != null { each_update(s.marks_strip, keeping.shelf_items(s.bookmarks)) }
+    session.spot_clear(s, session.SPOT_MARK, null)
+    if s.marks_strip != null { each_update(s.marks_strip, keeping.shelf_shown(s.bookmarks)) }
     if s.stash_btn != ui.NO_WIDGET {
         n = keeping.shelf_count(s.stash)
         label = "Stash: ${n}"
@@ -1318,12 +1335,25 @@ refresh_shelves(shell: *session.Shell) {
     }
 }
 
+begin_group_name(app: *session.App) {
+    if app.shared.name_bar == ui.NO_WIDGET { return }
+    app.shared.name_action = 8
+    app.shared.name_row = -1
+    if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Group bookmarks as") }
+    _s = ui.ui_set_s(app.shared.name_state, "")
+    ui.set_text(app.shared.name_field, "")
+    ui.set_hidden(app.shared.name_bar, 0)
+    ui.focus(app.shared.name_field)
+}
+
 begin_bookmark_name(app: *session.App, i: int) {
     if app.shared.name_bar == ui.NO_WIDGET { return }
     label = keeping.shelf_label(app.shared.bookmarks, i)
     app.shared.name_action = 5
     app.shared.name_row = i
-    if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Rename bookmark") }
+    say = "Rename bookmark"
+    if keeping.group_kind(app.shared.bookmarks, i) != keeping.LOOSE { say = "Rename group" }
+    if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, say) }
     _s = ui.ui_set_s(app.shared.name_state, label)
     ui.set_text(app.shared.name_field, label)
     ui.set_hidden(app.shared.name_bar, 0)
@@ -1359,7 +1389,7 @@ drives_section(s: *session.Shell) {
         if string.length(serr) != 0 { continue }
         long used = 0
         if tot > 0 { used = (tot - fr) * 100 / tot }
-        btn(pt) callback { session.navigate(session.shell_active(s), pt) }
+        place_button(s, pt, pt)
         text("   ${model.format_size(fr, 1024)} free · ${used}% used") { font_size(11) }
     }
 }
@@ -1375,6 +1405,7 @@ const CRUMB_FIT = 8
 rebuild_crumb(app: *session.App) {
     box = app.crumb
     if box == ui.NO_WIDGET { return }
+    session.spot_clear(app.shared, session.SPOT_CRUMB, app)
     clear_children(box)
     path = app.path
     if string.length(path) == 0 { return }
@@ -1387,14 +1418,14 @@ rebuild_crumb(app: *session.App) {
     // not inside a builder block, so there is no ambient receiver for a
     // bare `btn(…)` to attach to, and without the handle the buttons would
     // be made and left floating at the end of the window.
-    btn(box as int, "/") callback { session.navigate(app, "/") }
+    crumb_to(app, box, "/", "/")
     shown_from = first
     if app.crumb_full == 0 && n - first > CRUMB_FIT {
         // The first segments, a fold, and the last few.
         for (i = first; i < first + 2; i++) {
             seg = string.string_array_get(parts, i)
             prefix = path_upto(parts, i)
-            btn(box as int, seg) callback { session.navigate(app, prefix) }
+            crumb_to(app, box, seg, prefix)
         }
         btn(box as int, "…") callback {
             app.crumb_full = 1
@@ -1407,9 +1438,14 @@ rebuild_crumb(app: *session.App) {
         seg = string.string_array_get(parts, i)
         if string.length(seg) == 0 { continue }
         prefix = path_upto(parts, i)
-        btn(box as int, seg) callback { session.navigate(app, prefix) }
+        crumb_to(app, box, seg, prefix)
     }
     string.string_array_free(parts)
+}
+
+crumb_to(app: *session.App, box: Widget, label: string, path: string) {
+    b = btn(box as int, label) callback { session.navigate(app, path) }
+    session.spot_add(app.shared, session.SPOT_CRUMB, app, 0, b, path)
 }
 
 // The path up to and including segment `i`.
@@ -1719,6 +1755,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(gonav, c, "nav.reload")
     ui.menu_separator(gonav)
     add_item(gonav, c, "nav.bookmark")
+    add_item(gonav, c, "nav.bookmark_group")
     ui.menu_bar_add(bar, gonav)
 
     viewm = ui.menu("View")
@@ -2035,6 +2072,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Next Difference", "Alt+Down", || { sheets.compare_step(shell, 1) }))
     register(c, "compare.previous", "Previous Difference", "Alt+Up", "Compare",
         ui.command("Previous Difference", "Alt+Up", || { sheets.compare_step(shell, -1) }))
+    register(c, "nav.bookmark_group", "New Bookmark Group…", "", "Go",
+        ui.command("New Bookmark Group…", "", || { begin_group_name(session.shell_active(shell)) }))
     register(c, "nav.bookmark", "Bookmark This Folder", "Cmd+B", "Go",
         ui.command("Bookmark This Folder", "Cmd+B", || { session.bookmark_add(session.shell_active(shell)) }))
     register(c, "selection.save", "Save Selection…", "", "Selection",

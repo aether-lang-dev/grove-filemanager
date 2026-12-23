@@ -10,8 +10,9 @@
 
 exports(
     bookmark_add, bookmark_go, bookmark_remove, bookmark_rename, bookmark_move,
+    bookmark_group,
     stash_add, stash_take, stash_clear, stash_show, stash_fill, stash_bring,
-    pick_save, pick_restore, pick_forget
+    stash_paths, bring, pick_save, pick_restore, pick_forget
 )
 
 import std.fs
@@ -35,7 +36,7 @@ import jobs (begin_batch, run_batch, shelves_changed)
 // ── Bookmarks ────────────────────────────────────────────────────────
 
 bookmark_add(a: *App) {
-    if keeping.shelf_add(a.shared.bookmarks, "", a.path) == 0 {
+    if keeping.shelf_add_loose(a.shared.bookmarks, "", a.path) == 0 {
         set_message(a, "This folder is bookmarked already")
         return
     }
@@ -43,7 +44,20 @@ bookmark_add(a: *App) {
     set_message(a, "Bookmarked ${fs.path_basename(a.path)}")
 }
 
+// A heading to put bookmarks under, by dragging them there.
+bookmark_group(a: *App, name: string) {
+    if keeping.group_add(a.shared.bookmarks, name) == 0 { return }
+    kept(a)
+    set_message(a, "Drag bookmarks under ${string.trim(name)} to group them")
+}
+
+// Go there; a heading opens or shuts instead.
 bookmark_go(a: *App, i: int) {
+    if keeping.group_kind(a.shared.bookmarks, i) != keeping.LOOSE {
+        keeping.group_toggle(a.shared.bookmarks, i)
+        kept(a)
+        return
+    }
     path = keeping.shelf_path(a.shared.bookmarks, i)
     if string.length(path) == 0 { return }
     // Said, and left alone: a drive that is not plugged in comes back.
@@ -56,8 +70,10 @@ bookmark_go(a: *App, i: int) {
 
 bookmark_remove(a: *App, i: int) {
     label = keeping.shelf_label(a.shared.bookmarks, i)
+    heading = keeping.group_kind(a.shared.bookmarks, i)
     keeping.shelf_remove(a.shared.bookmarks, i)
     kept(a)
+    if heading != keeping.LOOSE { set_message(a, "${label} is gone; its bookmarks are not"); return }
     set_message(a, "${label} is not a bookmark now")
 }
 
@@ -66,8 +82,9 @@ bookmark_rename(a: *App, i: int, label: string) {
     kept(a)
 }
 
+// By the places on the screen.
 bookmark_move(a: *App, from: int, to: int) {
-    keeping.shelf_move(a.shared.bookmarks, from, to)
+    keeping.shelf_move_shown(a.shared.bookmarks, from, to)
     kept(a)
 }
 
@@ -82,6 +99,11 @@ stash_add(a: *App) {
     paths = selected_paths(a)
     n = list.list_size(paths)
     if n == 0 { set_message(a, "Select what to stash first"); return }
+    stash_paths(a, paths)
+}
+
+stash_paths(a: *App, paths: ptr) {
+    n = list.list_size(paths)
     if stash_up(a) == 1 { set_message(a, "These are in the stash already"); return }
     if keep_out(a) == 1 { return }
     fresh = 0
@@ -209,20 +231,35 @@ stash_bring(a: *App, op: int) {
     if keeping.shelf_count(s) == 0 { set_message(a, "The stash is empty"); return }
     paths = list.list_new()
     for (i = 0; i < keeping.shelf_count(s); i++) {
-        p = keeping.shelf_path(s, i)
-        if string.equals(fs.path_dirname(p), a.path) == 1 { continue }
-        if string.equals(p, a.path) == 1 || string.starts_with(a.path, "${p}/") == 1 {
+        list.list_add(paths, string.concat(keeping.shelf_path(s, i), ""))
+    }
+    _n = bring(a, op, a.path, paths, 1)
+}
+
+// Move or copy these into a folder, whichever it is: 1 when there was
+// something to do. What is there already is left out; a folder cannot go
+// inside itself. `unstash`: what is moved leaves the stash.
+bring(a: *App, op: int, dest: string, all: ptr, unstash: int) -> int {
+    paths = list.list_new()
+    for (i = 0; i < list.list_size(all); i++) {
+        p, _e = list.get_string(all, i)
+        if string.equals(fs.path_dirname(p), dest) == 1 { continue }
+        if string.equals(p, dest) == 1 || string.starts_with(dest, "${p}/") == 1 {
             set_message(a, "${fs.path_basename(p)} cannot go inside itself")
-            return
+            return 0
         }
         list.list_add(paths, string.concat(p, ""))
     }
-    if list.list_size(paths) == 0 { set_message(a, "All of it is in this folder already"); return }
+    if list.list_size(paths) == 0 {
+        set_message(a, "All of it is in ${fs.path_basename(dest)} already")
+        return 0
+    }
     a.shared.pending_cut = 0
-    clashes = begin_batch(a, op, a.path, paths)
+    clashes = begin_batch(a, op, dest, paths)
     plan = a.shared.pending as *fsops.Plan
-    if op == fsops.OP_MOVE { plan.unstash = 1 }
+    if op == fsops.OP_MOVE { plan.unstash = unstash }
     run_batch(a, clashes)
+    return 1
 }
 
 // ── Selections by name ───────────────────────────────────────────────
