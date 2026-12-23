@@ -63,7 +63,7 @@ by_id_raw(v: ptr, id: int) -> ptr {
 }
 
 name_row_field(label: string) -> int {
-    lab = uidriver.widget_id_by_text(label)
+    lab = uidriver.widget_id_of("text", label)
     if lab == 0 { return 0 }
     v = all_widgets()
     if v == null { return 0 }

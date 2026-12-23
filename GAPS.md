@@ -454,3 +454,23 @@ come with nothing else. Grove says such a line is "not checked", which is
 neither a match nor a failure.
 
 Nothing is missing upstream: taking on that package is Grove's to decide.
+
+### What the look waits on (2026-12-23)
+
+- **An app cannot choose the window's appearance.** With Dark chosen on a
+  light desktop, scroll bars and a field's hint stay light (AppKit's
+  `appearance` is never set). Following the system has neither fault.
+- **A coloured button loses its padding on a Mac.** `st_bg` takes the bezel
+  off and `st_insets` only reaches stacks. So `looks` colours buttons only when
+  it has to: when the look and the system disagree.
+- **Colouring a button's words brings them back over its picture on a Mac**:
+  `button_set_content` hides the title and the new attributed title shows it.
+  `glyphs.glyph_colour` puts the picture back each time.
+- **A button's words cannot be put to the left.** `text_anchor` is for labels.
+  The sidebar's rows are a button as wide as its words and a space beside it
+  that is clicked for the same thing.
+- **A grid's selection and header colours are fixed**, and light. Ours are
+  said by `cell_style`, with the grid's own switched off (`view_only`); the
+  headers are coloured again whenever the columns change.
+- **An app that is killed mid-copy leaves its `.grove-part-` file** beside
+  where the copy was going. Nothing looks for old ones yet.

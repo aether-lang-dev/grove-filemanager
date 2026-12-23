@@ -117,7 +117,7 @@ views_specs() {
 // is one row for renaming a tab, naming a set, saving a search and naming
 // a tag, and the label is what says which.
 name_row_field(label: string) -> int {
-    lab = by_text(label)
+    lab = uidriver.widget_id_of("text", label)
     if lab == 0 { return 0 }
     v = all_widgets()
     if v == null { return 0 }

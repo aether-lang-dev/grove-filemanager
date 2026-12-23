@@ -25,6 +25,7 @@ import model
 import keeping
 import inside
 import fsops
+import looks
 import state (
     App, Shared, Shell, clear_selection, set_selected, is_selected,
     set_message, set_status, status_text, plural, selected_paths, entry_at,
@@ -159,7 +160,7 @@ carry(a: *App, phase: int, x: int, y: int) {
     gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(a.grid))
     look(a, d, gx + d.x + x, gy + d.y + y)
     if phase == 1 {
-        light(d)
+        light(a.shared, d)
         set_status(a, saying(a, d))
         return
     }
@@ -249,10 +250,14 @@ look_in(a: *App, d: *Carry, p: *App, x: int, y: int) {
 
 // ── Saying where it would go ─────────────────────────────────────────
 
-light(d: *Carry) {
+light(s: *Shared, d: *Carry) {
     if d.lit != d.box {
         if d.lit != ui.NO_WIDGET { _o = ui.style_border(d.lit, 0.0, 0.0, 0.0, 0.0) }
-        if d.box != ui.NO_WIDGET { _n = ui.style_border(d.box, 2.0, 0.16, 0.42, 0.85) }
+        if d.box != ui.NO_WIDGET {
+            c = looks.accent_rgb(s.look.accent)
+            _n = ui.style_border(d.box, 2.0, ((c / 65536) % 256) / 255.0,
+                ((c / 256) % 256) / 255.0, (c % 256) / 255.0)
+        }
         d.lit = d.box
     }
     was = -1

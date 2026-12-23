@@ -64,7 +64,7 @@ by_id_raw(v: ptr, id: int) -> ptr {
 }
 
 name_row_field(label: string) -> int {
-    lab = uidriver.widget_id_by_text(label)
+    lab = uidriver.widget_id_of("text", label)
     if lab == 0 { return 0 }
     v = all_widgets()
     if v == null { return 0 }
@@ -160,7 +160,7 @@ shown(t: string) -> int { return uidriver.wait_body_contains("/widgets", t, 20) 
 // Into the filter field; or, with `away`, onto something that is not a field.
 focus_filter(away: int) {
     f = hinted("Filter…")
-    if away == 1 { f = uidriver.widget_id_last_of("button", "Search") }
+    if away == 1 { f = uidriver.widget_id_of("button", "＋") }
     uidriver.post_ok("/widget/${f}/focus", "focus")
     sleep(200)
 }

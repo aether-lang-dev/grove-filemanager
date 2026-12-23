@@ -1,0 +1,90 @@
+// glyphs — the pictures on the toolbar's buttons, drawn and not loaded.
+//
+// One line each, on a grid of 24 by 24, stroked in whatever colour the look
+// has for them, so there are no files to ship and none of them blurs. They
+// go by the id of the command they stand for.
+
+exports(Glyph, glyph_path, glyph_new, glyph_colour)
+
+import std.string
+import ui
+import vg
+import vg (view_box, path, fill, stroke, linecap, linejoin, node_scene, scene_canvas, scene_present)
+import vg.live
+import vg.live (vg)
+
+const LINE = 1.7
+
+// "" for a command that has none: its button says its name instead.
+glyph_path(id: string) -> string {
+    if is(id, "nav.back") { return "M19 12H5M11 6L5 12L11 18" }
+    if is(id, "nav.forward") { return "M5 12H19M13 6L19 12L13 18" }
+    if is(id, "nav.up") { return "M12 19V5M6 11L12 5L18 11" }
+    if is(id, "nav.reload") { return "M19 12A7 7 0 1 1 16.5 6.6M17.5 3V7.5H13" }
+    if is(id, "nav.bookmark") { return "M7 4H17V20L12 16L7 20Z" }
+    if is(id, "tab.new") { return "M12 5V19M5 12H19" }
+    if is(id, "file.new_folder") { return "M3 5.5H9.5L11.5 8H21V18.5H3ZM12 10.5V16M9.2 13.2H14.8" }
+    if is(id, "file.trash") { return "M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7M10 11V16.5M14 11V16.5" }
+    if is(id, "edit.cut") {
+        return "M9 18A2.5 2.5 0 1 1 4 18A2.5 2.5 0 1 1 9 18M20 18A2.5 2.5 0 1 1 15 18A2.5 2.5 0 1 1 20 18M7.8 15.8L16.5 4M16.2 15.8L7.5 4"
+    }
+    if is(id, "edit.copy") { return "M9 8H19V20H9ZM15 8V4H5V16H9" }
+    if is(id, "edit.paste") { return "M9 5H5V20H19V5H15M9 3H15V7H9ZM8.5 12H15.5M8.5 15.5H15.5" }
+    if is(id, "edit.rename") { return "M4 20L5 15.5L16 4.5L19.5 8L8.5 19ZM13.5 7L17 10.5" }
+    if is(id, "edit.undo") { return "M8 5L4 9L8 13M4 9H14.5A5 5 0 0 1 14.5 19H9" }
+    if is(id, "edit.redo") { return "M16 5L20 9L16 13M20 9H9.5A5 5 0 0 0 9.5 19H15" }
+    if is(id, "view.details") { return "M3.5 5H20.5V19H3.5ZM3.5 9.7H20.5M3.5 14.3H20.5M10 5V19" }
+    if is(id, "view.list") { return "M4 6H5M8.5 6H20M4 12H5M8.5 12H20M4 18H5M8.5 18H20" }
+    if is(id, "view.icons") { return "M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z" }
+    if is(id, "view.gallery") {
+        return "M3.5 5H20.5V19H3.5ZM4 17L9 11.5L13 15.5L15.5 13L20 17.5M17 9A1.2 1.2 0 1 1 14.6 9A1.2 1.2 0 1 1 17 9"
+    }
+    if is(id, "view.tree") { return "M5 4V18.5H12M5 8.5H12M14 6H20V11H14ZM14 16H20V21H14Z" }
+    if is(id, "view.toggle_panes") { return "M3.5 5H20.5V19H3.5ZM12 5V19" }
+    if is(id, "view.toggle_preview") {
+        return "M2.5 12Q12 2 21.5 12Q12 22 2.5 12ZM15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12"
+    }
+    if is(id, "view.toggle_hidden") { return "M2.5 12Q12 2 21.5 12Q12 22 2.5 12ZM5 20L19 4" }
+    if is(id, "view.folder_sizes") { return "M4 20H20M7 20V13M12 20V8M17 20V4" }
+    if is(id, "tools.sync") { return "M4 8H18M14 4L18 8L14 12M20 16H6M10 12L6 16L10 20" }
+    if is(id, "tools.zip") { return "M4 8V20H20V8ZM3 4H21V8H3ZM9.5 12H14.5" }
+    if is(id, "palette.open") { return "M5 6L11 12L5 18M12.5 18H19.5" }
+    if is(id, "search.open") { return "M16 10.5A5.5 5.5 0 1 1 5 10.5A5.5 5.5 0 1 1 16 10.5M14.5 14.5L20 20" }
+    return ""
+}
+
+is(a: string, b: string) -> bool { return string.equals(a, b) == 1 }
+
+struct Glyph {
+    button: ui.Widget
+    face: ui.Widget
+    line: ptr
+}
+
+// Draw one as the face of a button. What comes back is for glyph_colour.
+glyph_new(button: ui.Widget, id: string, size: int, colour: string) -> *Glyph {
+    g = heap.new(Glyph)
+    line = null
+    _v = vg(button as int, view_box(0, 0, 24, 24), size, size) {
+        line = path(glyph_path(id))
+        fill(line, "none")
+        stroke(line, colour, LINE)
+        linecap(line, "round")
+        linejoin(line, "round")
+    }
+    g.button = button
+    g.line = line
+    // A canvas takes all the room there is unless it is told not to.
+    g.face = ui.canvas_widget(scene_canvas(node_scene(line)))
+    _w = ui.style_width(g.face, size)
+    _h = ui.style_height(g.face, size)
+    return g
+}
+
+// Again in another colour, or after the button was given a class or a sheet:
+// colouring a button's words on a Mac brings them back over its picture.
+glyph_colour(g: *Glyph, colour: string) {
+    stroke(g.line, colour, LINE)
+    scene_present(node_scene(g.line))
+    _b = ui.button_set_content(g.button, g.face)
+}

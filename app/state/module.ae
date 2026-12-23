@@ -29,6 +29,7 @@ import tabs
 import appstate
 import keeping
 import inside
+import looks
 
 // ── The columns ──────────────────────────────────────────────────────
 //
@@ -127,6 +128,9 @@ struct Shared {
     seen: ptr              // a std.map of path -> first-seen unix seconds
 
     // the look, and the sizes
+    look: *looks.Look      // light or dark, and the accent
+    look_menu: int
+    glyphs: ptr            // the toolbar's pictures, to colour again
     rules: model.ColourRule[]   // the colour rules, first match wins
     nrules: int
     size_units: int        // 1024 or 1000
@@ -381,6 +385,9 @@ shared_new() -> *Shared {
     s.columns = make([]string, 0)
     s.col_quiet = 0
     s.seen = map.map_new()
+    s.look = looks.look_new()
+    s.look_menu = 0
+    s.glyphs = list.list_new()
     s.rules = make([]model.ColourRule, 0)
     s.nrules = 0
     s.size_units = 1024

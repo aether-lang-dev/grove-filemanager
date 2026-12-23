@@ -13,7 +13,7 @@
 // cell_style, and the grid's rectangle is left to be the keyboard cursor.
 
 exports(columns_apply, columns_toggle, columns_reset,
-    details_grid, apply_selection_painting, selection_style, row_style,
+    details_grid, apply_selection_painting,
     preview_pane, refresh_preview, toggle_preview, looks_like_image, looks_like_text,
     build_gallery, fill_gallery)
 
@@ -24,8 +24,9 @@ import std.map
 import ui
 // The in-block words, bare: a dotted `ui.width(320)` inside a block
 // compiles and sizes nothing.
-import ui (vstack, width, min_width, weight, bg_color, font_bold)
+import ui (vstack, width, min_width, weight, font_bold)
 import model
+import looks
 import session
 import columns
 import inside
@@ -45,9 +46,8 @@ const GALLERY_PER_ROW = 6
 // made inside a plain function called from a builder block does attach,
 // and this is that function.
 build_gallery(app: *session.App) -> Widget {
-    g = vstack(2) {
-        bg_color(0.97, 0.97, 0.98, 1.0)
-    }
+    g = vstack(2) { }
+    looks.dress(g, "panel")
     app.gallery = g
     ui.set_hidden(g, 1)
     return g
@@ -86,20 +86,11 @@ fill_gallery(app: *session.App) {
 // colour rule) and the selection over it. They are separate functions so
 // the colour rules can be edited without touching the selection.
 
-// The selection's background and foreground, light or dark.
-selection_style(dark: int) -> string {
-    if dark == 1 { return "background: #2a4d7a; color: #ffffff" }
-    return "background: #cfe2ff; color: #101418"
-}
-
 // One row's own style: a group header stands out, and a colour rule's
 // pattern may have said something about the file.
 row_style(app: *session.App, row: model.Row) -> string {
     if row.kind == model.ROW_GROUP {
-        if ui.is_dark_mode() == 1 {
-            return "background: #1b1f24; color: #9fb4cc; font-weight: bold"
-        }
-        return "background: #eef1f5; color: #40506a; font-weight: bold"
+        return looks.cell_group(app.shared.look)
     }
     e = session.entry_of(app, row)
     if app.shared.rules != null {
@@ -149,6 +140,9 @@ details_grid(app: *session.App) -> ptr {
         }
     }
     app.grid = g
+    // The grid's own colours for its cursor are pale ones, over whatever a
+    // cell says: ours are said by cell_style.
+    _v = ui.datagrid_set_view_only(g, 1)
     columns_apply(app)
     _r = ui.datagrid_on_col_resize(g, |_c: int, _w: int| { columns_read(app) })
     _m = ui.datagrid_on_col_move(g, |_from: int, _to: int| { columns_read(app) })
@@ -180,6 +174,8 @@ columns_apply(app: *session.App) {
         if app.view_mode != 0 && cols[i].id != session.C_NAME { off = 1 }
         _h = ui.datagrid_hide_col(g, i, off)
     }
+    looks.look_refresh(app.shared.look, ui.datagrid_widget(g))
+    _r = ui.datagrid_refresh(g)
     app.shared.col_quiet = 0
 }
 
@@ -272,22 +268,22 @@ cell_text(app: *session.App, r: int, c: int) -> string {
 // What a cell looks like: the row's own style, then the selection over it.
 cell_style(app: *session.App, r: int, c: int) -> string {
     if r < 0 || r >= app.nrows { return "" }
+    k = app.shared.look
+    plain = looks.cell_plain(k)
     // Files are being held over this folder.
-    if r == app.drop_row { return "background: #2a6bd9; color: #ffffff" }
+    if r == app.drop_row { return "${plain}; ${looks.cell_drop(k)}" }
+    style = plain
     base = row_style(app, app.rows[r])
     // The Tags column is a chip: the first tag's colour behind the name,
     // so a column of tags reads at a glance rather than as a column of
     // words. The selection still wins over it, as it wins over everything.
     if c == session.C_TAGS && string.length(base) == 0 {
         first = model.tag_first(session.tags_for(app, session.entry_at(app, r).path))
-        if string.length(first) > 0 { base = model.tag_colour(first) }
+        if string.length(first) > 0 { base = looks.cell_chip(k, model.tag_colour(first)) }
     }
-    if session.is_selected(app, r) == 1 {
-        sel = selection_style(ui.is_dark_mode())
-        if string.length(base) > 0 { return "${base}; ${sel}" }
-        return sel
-    }
-    return base
+    if string.length(base) > 0 { style = "${style}; ${base}" }
+    if session.is_selected(app, r) == 1 { style = "${style}; ${looks.cell_selected(k)}" }
+    return style
 }
 
 // ── Clicks ───────────────────────────────────────────────────────────

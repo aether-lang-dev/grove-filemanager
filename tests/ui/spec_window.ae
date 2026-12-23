@@ -330,7 +330,7 @@ navigation_specs() {
             spec.assert_true(by_text("README.md") == 0, "and the folder above is not")
         }
         spec.it("back comes out again") callback {
-            click("‹")
+            click("Back")
             seen = 0
             for (i = 0; i < 60; i++) {
                 if by_text("README.md") != 0 { seen = 1; break }

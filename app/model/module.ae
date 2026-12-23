@@ -426,18 +426,11 @@ tree_shell_sort(order: int[], n: int, keys: string[]) {
 // usually are not — which is what makes a column of them readable at a
 // glance rather than a column of words.
 
-tag_colour(name: string) -> string {
+tag_colour(name: string) -> int {
     h = 0
     n = string.length(name)
     for (i = 0; i < n; i++) { h = (h * 31 + string.char_at(name, i)) % 64 }
-    k = h % 7
-    if k == 0 { return "background: #dbeafe" }
-    if k == 1 { return "background: #dcfce7" }
-    if k == 2 { return "background: #fef9c3" }
-    if k == 3 { return "background: #fee2e2" }
-    if k == 4 { return "background: #f3e8ff" }
-    if k == 5 { return "background: #ffedd5" }
-    return "background: #e0f2fe"
+    return h % 7
 }
 
 // The first tag of a comma list, "" when there is none: the chip's colour

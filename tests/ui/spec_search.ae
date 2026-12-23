@@ -118,7 +118,7 @@ search_specs() {
 
     spec.describe(fw, "searching") {
         spec.it("the toolbar's Search button opens the bar") callback {
-            id = uidriver.widget_id_of("button", "Search")
+            id = uidriver.widget_id_of("button", "Find…")
             spec.assert_true(id != 0, "there is a Search button in the toolbar")
             uidriver.click_widget(id)
             fields = search_fields()

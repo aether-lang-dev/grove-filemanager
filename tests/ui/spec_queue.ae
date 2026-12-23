@@ -181,12 +181,13 @@ queue_specs() {
     }
     spec.describe(fw, "a big copy") {
         spec.it("says how far it is, and stopped leaves nothing of it") callback {
-            big(at("huge.bin"), 400)
+            // Big enough that a fast disk does not finish before it is paused.
+            big(at("huge.bin"), 2048)
             spec.assert_true(grid_up_long("huge.bin") != 0, "it turned up")
             copy_in("huge.bin")
             uidriver.menu_activate_item("Pause or resume the job")
             spec.assert_eq(panel(1), 1, "the panel is up")
-            spec.assert_eq(uidriver.wait_body_contains("/widgets", " of 400.0 MB", 20), 1, "how much of how much")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", " of 2.0 GB", 20), 1, "how much of how much")
             spec.assert_eq(starts(dir, ".grove-part-"), 1, "one file on the way")
             spec.assert_eq(fs.exists(at("huge (1).bin")), 0, "and not under its name")
         }

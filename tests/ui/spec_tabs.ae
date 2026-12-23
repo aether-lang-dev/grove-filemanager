@@ -343,7 +343,7 @@ back_to_fixture() {
     guard = 0
     while grid_shows("README.md") == 0 && guard < 12 {
         guard = guard + 1
-        up = by_text("↑")
+        up = by_text("Up one folder")
         if up == 0 { break }
         uidriver.click_widget(up)
         sleep(400)

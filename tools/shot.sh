@@ -8,7 +8,7 @@
 # picture lands in shots/<name>.png.
 #
 #   tools/shot.sh details EXPLORER_START=/tmp/bigdir
-#   tools/shot.sh dark    AETHER_UI_APPEARANCE=dark
+#   tools/shot.sh dark    GROVE_STATE=a-state-file-that-says-dark
 #
 # A picture of something that takes doing — several tabs open, a search
 # running — needs the app driven before it is taken. Put a script at

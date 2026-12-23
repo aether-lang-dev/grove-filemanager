@@ -1,0 +1,69 @@
+// spec_looks — the colours, and that there is no reading one on another
+// it is too like.
+
+import std.spec
+import std.string
+import looks
+
+// How light a colour looks, 0 to 255.
+light_of(rgb: int) -> int {
+    return (((rgb / 65536) % 256) * 299 + ((rgb / 256) % 256) * 587 + (rgb % 256) * 114) / 1000
+}
+
+// The last of a property's values in a cell's style, as the grid reads it.
+last_of(style: string, name: string) -> int {
+    found = -1
+    parts = string.split(style, ";")
+    for (i = 0; i < string.string_array_size(parts); i++) {
+        p = string.trim(string.string_array_get(parts, i))
+        if string.starts_with(p, "${name}: #") == 0 { continue }
+        n = string.length(name) + 2
+        found = looks.accent_rgb(string.substring(p, n, n + 7))
+    }
+    return found
+}
+
+apart(style: string) -> int {
+    a = light_of(last_of(style, "background"))
+    b = light_of(last_of(style, "color"))
+    if a > b { return a - b }
+    return b - a
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "the look") {
+        spec.it("mixes, and writes a colour down") callback {
+            spec.assert_str_eq(looks.hex(0x0a10ff), "#0a10ff", "all six digits")
+            spec.assert_eq(looks.mix(0xffffff, 0, 50), 0x7f7f7f, "half and half")
+            spec.assert_eq(looks.mix(0x123456, 0xffffff, 100), 0x123456, "all of one")
+        }
+        spec.it("knows an accent by name or by number, and is blue for neither") callback {
+            blue = looks.accent_rgb("blue")
+            spec.assert_eq(looks.accent_rgb("#8E44c9"), 0x8e44c9, "a number")
+            spec.assert_eq(looks.accent_rgb("mauve"), blue, "a name nobody knows")
+            spec.assert_eq(looks.accent_rgb("#12345g"), blue, "a number that is not")
+            for (i = 1; i < looks.ACCENTS; i++) {
+                spec.assert_true(looks.accent_rgb(looks.accent_name(i)) != blue, looks.accent_name(i))
+            }
+        }
+        spec.it("can be read, whatever is chosen") callback {
+            k = looks.look_new()
+            for (d = 0; d < 2; d++) {
+                k.dark = d
+                plain = looks.cell_plain(k)
+                spec.assert_true(apart(plain) > 180, "a plain cell, ${d}")
+                for (i = 0; i < looks.ACCENTS; i++) {
+                    k.accent = looks.accent_name(i)
+                    n = apart("${plain}; ${looks.cell_selected(k)}")
+                    spec.assert_true(n > 100, "a picked one in ${k.accent}, ${d}: ${n}")
+                    n = apart("${plain}; ${looks.cell_chip(k, i)}")
+                    spec.assert_true(n > 100, "chip ${i}, ${d}: ${n}")
+                }
+                spec.assert_true(apart("${plain}; ${looks.cell_bad(k)}") > 100, "what is wrong, ${d}")
+                spec.assert_true(apart("${plain}; ${looks.cell_faint(k)}") > 90, "what is faint, ${d}")
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}

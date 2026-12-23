@@ -24,6 +24,7 @@ import checksums
 import comparing
 import fsops
 import model
+import looks
 
 // The paths of a selection as an array: the list belongs to the session.
 paths_array(l: ptr) -> string[] {
@@ -193,6 +194,9 @@ rename_sheet(app: *session.App) {
     }
     rename_fill(s)
     _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(s.app.shared.look, body)
+    if s.grid != null { _lg = ui.datagrid_refresh(s.grid) }
     ui.sheet_set_body(sh, body)
     session.sheet_show(app.shared, sh)
 }
@@ -261,15 +265,17 @@ rename_cell(s: *RenameSheet, r: int, c: int) -> string {
 
 rename_style(s: *RenameSheet, r: int, c: int) -> string {
     if r < 0 || r >= renaming.preview_count(s.preview) { return "" }
+    k = s.app.shared.look
+    plain = looks.cell_plain(k)
     if string.length(renaming.preview_problem(s.preview, r)) > 0 {
-        return "color: #b00020; background-color: #fdecea"
+        return "${plain}; ${looks.cell_bad(k)}"
     }
     if c == 1 {
         if string.equals(renaming.preview_old(s.preview, r), renaming.preview_new(s.preview, r)) == 0 {
-            return "font-weight: bold"
+            return "${plain}; font-weight: bold"
         }
     }
-    return ""
+    return plain
 }
 
 // ── Archives ─────────────────────────────────────────────────────────
@@ -431,6 +437,9 @@ sync_sheet(shell: *session.Shell) {
         }
     }
     _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(s.app.shared.look, body)
+    if s.grid != null { _lg = ui.datagrid_refresh(s.grid) }
     ui.sheet_set_body(sh, body)
     session.sheet_show(app.shared, sh)
     sync_run(s)
@@ -545,15 +554,17 @@ sync_cell(s: *SyncSheet, r: int, c: int) -> string {
 
 sync_style(s: *SyncSheet, r: int, c: int) -> string {
     if r < 0 || r >= s.nshown { return "" }
+    k = s.app.shared.look
+    plain = looks.cell_plain(k)
     i = s.shown[r]
     act = syncing.sync_act(s.sync, i)
-    if act == syncing.ACT_DROP { return "color: #b00020; background-color: #fdecea" }
-    if c == 2 && act != syncing.ACT_NONE { return "font-weight: bold" }
+    if act == syncing.ACT_DROP { return "${plain}; ${looks.cell_bad(k)}" }
+    if c == 2 && act != syncing.ACT_NONE { return "${plain}; font-weight: bold" }
     // The side that is newer.
     st = syncing.sync_state(s.sync, i)
-    if c == 1 && st == syncing.LEFT_NEWER { return "font-weight: bold" }
-    if c == 3 && st == syncing.RIGHT_NEWER { return "font-weight: bold" }
-    return ""
+    if c == 1 && st == syncing.LEFT_NEWER { return "${plain}; font-weight: bold" }
+    if c == 3 && st == syncing.RIGHT_NEWER { return "${plain}; font-weight: bold" }
+    return plain
 }
 
 // How long a worker goes on before the window hears how far it has got.
@@ -642,6 +653,9 @@ dups_sheet(app: *session.App) {
         }
     }
     _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(s.app.shared.look, body)
+    if s.grid != null { _lg = ui.datagrid_refresh(s.grid) }
     ui.sheet_set_body(sh, body)
     session.sheet_show(app.shared, sh)
     ui.set_text(s.line, "Looking…")
@@ -719,9 +733,11 @@ dups_cell(s: *DupsSheet, r: int, c: int) -> string {
 // Every other set is shaded, so where one ends can be seen.
 dups_style(s: *DupsSheet, r: int) -> string {
     if r < 0 || r >= duplicates.dup_rows(s.dups) { return "" }
-    if duplicates.dup_marked(s.dups, r) == 1 { return "color: #b00020; background-color: #fdecea" }
-    if duplicates.dup_group(s.dups, r) % 2 == 0 { return "background-color: #eef2f7" }
-    return ""
+    k = s.app.shared.look
+    plain = looks.cell_plain(k)
+    if duplicates.dup_marked(s.dups, r) == 1 { return "${plain}; ${looks.cell_bad(k)}" }
+    if duplicates.dup_group(s.dups, r) % 2 == 0 { return "${plain}; ${looks.cell_band(k)}" }
+    return plain
 }
 
 // ── Checksums ────────────────────────────────────────────────────────
@@ -848,6 +864,9 @@ sums_open(app: *session.App, paths: string[], file: string) {
         }
     }
     _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(s.app.shared.look, body)
+    if s.grid != null { _lg = ui.datagrid_refresh(s.grid) }
     ui.sheet_set_body(sh, body)
     session.sheet_show(app.shared, sh)
     sums_run(s)
@@ -943,10 +962,12 @@ sums_cell(s: *SumsSheet, r: int, c: int) -> string {
 sums_style(s: *SumsSheet, r: int, c: int) -> string {
     if s.sums == null { return "" }
     if r < 0 || r >= s.rows { return "" }
+    k = s.app.shared.look
+    plain = looks.cell_plain(k)
     v = checksums.sums_verdict(s.sums, r)
-    if v == checksums.DIFFERS || v == checksums.MISSING { return "color: #b00020; background-color: #fdecea" }
-    if v == checksums.MATCHES && c == 1 { return "color: #1b6e2e; font-weight: bold" }
-    return ""
+    if v == checksums.DIFFERS || v == checksums.MISSING { return "${plain}; ${looks.cell_bad(k)}" }
+    if v == checksums.MATCHES && c == 1 { return "${plain}; ${looks.cell_good(k)}" }
+    return plain
 }
 
 // ── Compare two files ────────────────────────────────────────────────
@@ -1043,6 +1064,9 @@ compare_sheet(shell: *session.Shell) {
         }
     }
     _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(s.app.shared.look, body)
+    if s.grid != null { _lg = ui.datagrid_refresh(s.grid) }
     ui.sheet_set_body(sh, body)
     app.shared.compare = s as ptr
     session.sheet_show(app.shared, sh)
@@ -1126,15 +1150,17 @@ compare_cell(s: *CompareSheet, r: int, c: int) -> string {
 compare_style(s: *CompareSheet, r: int, c: int) -> string {
     if s.cmp == null { return "" }
     if r < 0 || r >= comparing.compare_rows(s.cmp) { return "" }
-    style = "font-family: monospace; font-size: 12px"
-    if c == 0 || c == 2 { style = "${style}; text-align: right; color: #80868b" }
-    k = comparing.compare_kind(s.cmp, r)
-    if k == comparing.ROW_SAME { return style }
-    if k == comparing.ROW_CHANGED { return "${style}; background-color: #fff3c4" }
-    if k == comparing.ROW_LEFT {
-        if c < 2 { return "${style}; background-color: #fbd9d7" }
-        return "${style}; background-color: #eceff1"
+    k = s.app.shared.look
+    plain = looks.cell_plain(k)
+    style = "${plain}; font-family: monospace; font-size: 12px"
+    if c == 0 || c == 2 { style = "${style}; text-align: right; ${looks.cell_faint(k)}" }
+    kind = comparing.compare_kind(s.cmp, r)
+    if kind == comparing.ROW_SAME { return style }
+    if kind == comparing.ROW_CHANGED { return "${style}; ${looks.cell_changed(k)}" }
+    if kind == comparing.ROW_LEFT {
+        if c < 2 { return "${style}; ${looks.cell_gone(k)}" }
+        return "${style}; ${looks.cell_blank(k)}"
     }
-    if c >= 2 { return "${style}; background-color: #d5f0d9" }
-    return "${style}; background-color: #eceff1"
+    if c >= 2 { return "${style}; ${looks.cell_added(k)}" }
+    return "${style}; ${looks.cell_blank(k)}"
 }

@@ -24,6 +24,7 @@ import model
 import search
 import tabs
 import appstate
+import looks
 import keeping
 import inside
 import state (
@@ -569,6 +570,10 @@ tab_save(a: *App) {
     s.picks = keeping.picks_flat(a.shared.picks)
     s.columns = a.shared.columns
     s.folder_sizes = a.shared.folder_sizes
+    if a.shared.look.chosen == 1 {
+        s.appearance = looks.mode_name(a.shared.look.mode)
+        s.accent = a.shared.look.accent
+    }
     s.tags = pairs_of(a.shared.tags)
     s.trashed = pairs_of(a.shared.trashed)
     nsearches = saved_search_count(a)
@@ -634,6 +639,10 @@ memory_restore(a: *App) {
     keeping.shelf_from(a.shared.stash, saved.stash)
     keeping.picks_from(a.shared.picks, saved.picks)
     if saved.columns.len > 0 { a.shared.columns = saved.columns }
+    if string.length(saved.appearance) > 0 {
+        looks.look_set(a.shared.look, looks.mode_from(saved.appearance), saved.accent)
+        a.shared.look.chosen = 1
+    }
     if saved.folder_sizes >= 0 { a.shared.folder_sizes = saved.folder_sizes }
     pairs_into(a.shared.tags, saved.tags)
     pairs_into(a.shared.trashed, saved.trashed)

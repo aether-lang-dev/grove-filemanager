@@ -75,10 +75,11 @@ What is left, in the plan's order:
 - **Columns** — a Columns menu shows and hides them, permissions among them;
   their order and widths are remembered, for both panes, and a configuration
   can say them (`columns_at`).
-- **Step 13 — look and polish**: dark/light, the theme editor, the
+- **Step 13 — look and polish**: light, dark, accents and the toolbar landed
+  on 2026-12-23. Not landed: a theme editor beyond the accent, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **236 unit specs and 165 driver specs** (164 green, one
+Suite at wrap-up: **239 unit specs and 172 driver specs** (171 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.

@@ -699,6 +699,23 @@ Permissions cost nothing: `fs.stat` takes as long as `fs.file_stat` did.
 
 The unit specs were run on Linux too (CachyOS, 2026-12-23).
 
+## The look, and the toolbar
+
+`looks` has every colour, light and dark. Bars, buttons and words take theirs
+from a style sheet by class; a grid's cells ask for a style each time, and
+always say both their ground and their ink. The Look menu chooses as the
+system, light or dark, and one of seven accents; both are remembered, and a
+configuration can say them (`appearance("dark")`, `accent("#8e44c9")`).
+
+The toolbar is one row for the window. Its buttons are commands by id, so
+they grey out with the menus, and `toolbar_at` says which. Every explorer this
+one learns from that there is a picture of has such a row. `glyphs` draws the
+pictures with AeVG, one path each, so there are no files to ship and they are
+coloured with everything else. Back, Forward, Up and Search moved there from
+the pane's own bar, which keeps the path and the filter.
+
+The sidebar reads down its left edge (asked for on 2026-12-23).
+
 ## Tests
 
 ```

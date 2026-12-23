@@ -31,7 +31,7 @@
 exports(
     explorer, Config, Cmd, cfg_new,
     start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
-    columns_at, folder_sizes_at,
+    columns_at, folder_sizes_at, appearance, accent, toolbar_at,
     key, colour_rule, place, favourite, action, hide_action, rename_action,
     group_actions, action_when, apply_mods, saved_search, tab_set,
     run_explorer, expand,
@@ -56,7 +56,7 @@ import search
 // form is the one the toolkit's own examples use, and the one that works.
 import ui (Widget, progressbar, window, vstack, hstack, text, text_wrapped, btn, spacer, divider,
     image, image_size,
-    height, width, weight, min_width, min_height, bg_color, text_color,
+    height, width, weight, min_width, min_height, text_color,
     font_size, font_bold, content_inset, textfield, textfield_bound,
     text_bound, textfield_bound, onsubmit, onkey, splitview,
     split_set_position, scrollview, datagrid, clear_children, on_layout,
@@ -76,6 +76,8 @@ import session
 import columns
 import inside
 import views
+import looks
+import glyphs
 import sheets
 import tabs
 
@@ -117,6 +119,9 @@ struct Config {
     units: int
     columns: string        // "name, size", or "" for all of them
     folder_sizes: int
+    appearance: string     // "system", "light" or "dark"
+    accent: string
+    tools: string          // the toolbar's, by id: see toolbar_at
     cmds: Cmd[]
     ncmds: int
     // The modify layer, as recorded: the config's block runs before the
@@ -176,6 +181,9 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.units = 1024
     c.columns = ""
     c.folder_sizes = 0
+    c.appearance = "system"
+    c.accent = "blue"
+    c.tools = TOOLS
     c.cmds = make([]Cmd, 0)
     c.ncmds = 0
     c.mods = make([]string, 0)
@@ -220,6 +228,28 @@ show_hidden_at_start(_ctx: ptr) {
 folders_first_at(_ctx: ptr, on: int) {
     c = _ctx as *Config
     c.folders_first = on
+}
+
+// Light or dark: appearance("dark"), or "light", or "system" to be as the
+// rest of the desktop is. What is chosen in the window is remembered and wins.
+appearance(_ctx: ptr, name: string) {
+    c = _ctx as *Config
+    c.appearance = string.concat(name, "")
+}
+
+// What marks the selection: accent("purple"), or one of your own, "#8e44c9".
+accent(_ctx: ptr, name: string) {
+    c = _ctx as *Config
+    c.accent = string.concat(name, "")
+}
+
+// The toolbar, by the ids of its commands: toolbar_at("nav.back nav.up |
+// file.new_folder ~ search.open"). "|" is a line between two groups and "~"
+// pushes what comes after it to the far end. One of your own actions can be
+// on it; one that has no picture says its name. "" is no toolbar at all.
+toolbar_at(_ctx: ptr, ids: string) {
+    c = _ctx as *Config
+    c.tools = string.concat(ids, "")
 }
 
 // The columns, in their order: columns_at("name, size, modified"). The rest
@@ -504,6 +534,8 @@ run_explorer(c: *Config) {
     app2.show_hidden = c.start_hidden
     app.shared.size_units = c.units
     app.shared.folder_sizes = c.folder_sizes
+    // Before the window, so that everything in it is made wearing it.
+    looks.look_set(app.shared.look, looks.mode_from(c.appearance), c.accent)
     if string.length(c.columns) > 0 {
         app.shared.columns = columns.columns_text(columns.columns_named(c.columns))
     }
@@ -545,12 +577,12 @@ run_explorer(c: *Config) {
 
     window(c.title, c.width, c.height) {
         root = vstack(0) {
+            toolbar_row(c, app.shared)
             // The command palette: any command by typing part of its
             // name. A bar with the matches under it, above everything
             // else, so it covers nothing that is being read.
             pbar = hstack(6) {
                 height(34)
-                bg_color(0.94, 0.92, 0.98, 1.0)
                 text("Command")
                 pf = textfield_bound("Run a command…", app.shared.palette_state) {
                     onkey() callback |k: string| {
@@ -568,11 +600,12 @@ run_explorer(c: *Config) {
                 }
                 app.shared.palette_field = pf
             }
+            looks.dress(pbar, "palette")
             ui.set_hidden(pbar, 1)
             app.shared.palette_bar = pbar
             plist = vstack(0) {
-                bg_color(0.97, 0.96, 0.99, 1.0)
             }
+            looks.dress(plist, "palette")
             ui.set_hidden(plist, 1)
             app.shared.palette_list = plist
 
@@ -581,7 +614,6 @@ run_explorer(c: *Config) {
             // inside the pane; with two panes they are one thing, not two.
             sbar = hstack(6) {
                 height(34)
-                bg_color(0.90, 0.93, 0.98, 1.0)
                 text("Search")
                 nf = textfield_bound("name", app.shared.s_name) {
                     onsubmit() callback |t: string| {
@@ -595,11 +627,11 @@ run_explorer(c: *Config) {
                 btn("Stop") callback { session.stop_search(session.shell_active(shell)) }
                 btn("Details") callback { toggle_search_details(session.shell_active(shell)) }
             }
+            looks.dress(sbar, "find")
             ui.set_hidden(sbar, 1)
             app.shared.sbar = sbar
             sadv = hstack(6) {
                 height(34)
-                bg_color(0.90, 0.93, 0.98, 1.0)
                 kb = btn("Kind: everything") callback { cycle_search_kind(session.shell_active(shell)) }
                 app.shared.s_kind_btn = kb
                 rb = btn("Content: text") callback { cycle_search_regex(session.shell_active(shell)) }
@@ -612,11 +644,11 @@ run_explorer(c: *Config) {
                 text("older (days)") { font_size(11) }
                 textfield_bound("", app.shared.s_older)
             }
+            looks.dress(sadv, "find")
             ui.set_hidden(sadv, 1)
             app.shared.sadv = sadv
             nbar = hstack(6) {
                 height(34)
-                bg_color(0.93, 0.94, 0.99, 1.0)
                 nlbl = text("Name")
                 app.shared.name_label = nlbl
                 nfield = textfield_bound("Name", name_state) {
@@ -638,6 +670,7 @@ run_explorer(c: *Config) {
                     app.shared.name_row = -1
                 }
             }
+            looks.dress(nbar, "ask")
             ui.set_hidden(nbar, 1)
             app.shared.name_bar = nbar
 
@@ -651,10 +684,9 @@ run_explorer(c: *Config) {
                 // The sidebar: places, favourites, and the volumes with
                 // how much of each is gone. It goes wherever the pane being
                 // looked at is.
-                vstack(3) {
+                sidebox = vstack(3) {
                     width(220)
                     min_width(150)
-                    bg_color(0.92, 0.93, 0.95, 1.0)
                     // It scrolls: a sidebar as tall as its bookmarks would
                     // make the window that tall too.
                     scrollview() {
@@ -677,12 +709,20 @@ run_explorer(c: *Config) {
                                 session.bookmark_move(session.shell_active(shell), from, to)
                             }
                             divider()
-                            stb = btn("Stash: empty") callback {
-                                session.stash_show(session.shell_active(shell))
+                            stashrow = hstack(0) {
+                                height(SIDE_ROW)
+                                stb = btn("Stash: empty") callback {
+                                    session.stash_show(session.shell_active(shell))
+                                }
+                                side_button(stb)
+                                app.shared.stash_btn = stb
+                                rest = hstack(0) { weight(1) height(SIDE_ROW) }
+                                _c = ui.on_click(rest) callback {
+                                    session.stash_show(session.shell_active(shell))
+                                }
                             }
-                            app.shared.stash_btn = stb
-                            _fw = ui.fill_width(stb)
-                            session.spot_add(app.shared, session.SPOT_STASH, null, 0, stb, "")
+                            _fw = ui.fill_width(stashrow)
+                            session.spot_add(app.shared, session.SPOT_STASH, null, 0, stashrow, "")
                             divider()
                             text("This computer") { font_bold() }
                             drives_section(shell)
@@ -690,6 +730,7 @@ run_explorer(c: *Config) {
                         }
                     }
                 }
+                looks.dress(sidebox, "side")
                 content = splitview("h") {
                     weight(1)
                     // The panes: one, or two on the toggle. Each is a whole
@@ -712,8 +753,8 @@ run_explorer(c: *Config) {
                     pv = vstack(4) {
                         width(320)
                         min_width(200)
-                        bg_color(0.97, 0.97, 0.98, 1.0)
                     }
+                    looks.dress(pv, "panel")
                     app.preview = pv
                     app2.preview = pv
                     views.refresh_preview(app)
@@ -732,7 +773,6 @@ run_explorer(c: *Config) {
             // while one has gone on long enough to be worth a line.
             obar = hstack(8) {
                 height(34)
-                bg_color(0.93, 0.96, 0.93, 1.0)
                 oline = text("")
                 app.shared.ops_line = oline
                 obart = progressbar(0.0)
@@ -742,17 +782,19 @@ run_explorer(c: *Config) {
                 app.shared.ops_pause = opause
                 btn("Stop job") callback { session.job_stop(app.shared) }
             }
+            looks.dress(obar, "run")
             ui.set_hidden(obar, 1)
             app.shared.ops_bar = obar
 
             // The status bar: what is here, what is picked, what is free.
-            hstack(8) {
+            plainbar = hstack(8) {
                 height(24)
-                bg_color(0.95, 0.96, 0.97, 1.0)
                 text_bound(status_state, "", "")
                 spacer()
             }
+            looks.dress(plainbar, "bar")
         }
+        looks.dress(root, "ground")
         content_inset(root)
 
         // The hooks. The breadcrumb and the strip belong to a pane, so each
@@ -786,6 +828,10 @@ run_explorer(c: *Config) {
         session.memory_restore(app)
         views.columns_apply(app)
         views.columns_apply(app2)
+        ui.on_appearance_change(|_dark: int| {
+            looks.look_wear(app.shared.look)
+            redraw_all(shell)
+        })
         refresh_shelves(shell)
         env_start = os_getenv("EXPLORER_START")
         restored = 0
@@ -879,7 +925,6 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
         // moves a whole tab and not half of one.
         tabbar = hstack(4) {
             height(32)
-            bg_color(0.88, 0.90, 0.94, 1.0)
             strip = each("h", 2) callback |item: ptr, i: int, parent: Widget| {
                 render_tab(app, item, i, parent)
             }
@@ -888,6 +933,7 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
             tooltip(nb as int, "New tab")
             spacer()
         }
+        looks.dress(tabbar, "strip")
         app.tab_bar = tabbar
         // Drag a tab along the strip to move it. The toolkit does not move
         // the children: it says where one would land and the app rebuilds
@@ -896,30 +942,25 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
             session.tab_move(app, from, to)
         }
 
-        // The toolbar: where you have been, where you are, and the filter
-        // you are typing into. A bar of its own height, not a share of the
+        // The pane's own bar: where you are, and the filter you are typing
+        // into. The buttons are the window's (toolbar_row). A bar of its own height, not a share of the
         // window — `height(40)` and `weight(1)` in the same block fight,
         // and weight wins.
-        hstack(6) {
+        plainbar = hstack(6) {
             height(40)
-            bg_color(0.95, 0.96, 0.97, 1.0)
-            btn("‹") callback { session.go_back(app) }
-            btn("›") callback { session.go_forward(app) }
-            btn("↑") callback { session.go_up(app) }
             app.crumb = hstack(3) { }
             spacer()
-            btn("Search") callback { open_search_bar(session.shell_active(shell)) }
             ff = textfield("Filter…") callback |val: string| {
                 session.set_filter(app, val)
             }
             app.filter_field = ff
         }
+        looks.dress(plainbar, "bar")
 
         // The results banner: what the search was, how it is going, and
         // the way back to the folder. Shown only while results are up.
         resbar = hstack(6) {
             height(30)
-            bg_color(0.93, 0.97, 0.90, 1.0)
             rl = text("Search results")
             app.res_label = rl
             spacer()
@@ -929,13 +970,13 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
                 ui.set_hidden(app.res_bar, 1)
             }
         }
+        looks.dress(resbar, "found")
         ui.set_hidden(resbar, 1)
         app.res_bar = resbar
 
         // The rename row: F2 opens it with the name under the cursor in it.
         rbar = hstack(6) {
             height(34)
-            bg_color(0.98, 0.96, 0.85, 1.0)
             text("Rename")
             rfield = textfield_bound("New name", rs) {
                 onsubmit() callback |t: string| {
@@ -957,6 +998,7 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
                 app.rename_path = ""
             }
         }
+        looks.dress(rbar, "ask")
         ui.set_hidden(rbar, 1)
         app.rename_bar = rbar
 
@@ -992,10 +1034,10 @@ render_tab(app: *session.App, item: ptr, i: int, parent: Widget) {
     label = tabs.tab_label(t)
     closable = session.tab_can_close_at(app, i)
     box = hstack(parent as int, 0) {
-        if session.tab_active(app) == i { bg_color(0.99, 0.99, 1.0, 1.0) }
         _b = btn(label) callback { session.tab_goto(app, i) }
         if closable == 1 { _x = btn("×") callback { session.tab_close(app, i) } }
     }
+    if session.tab_active(app) == i { looks.dress(box, "tab_on") }
     session.spot_add(app.shared, session.SPOT_TAB, app, i, box, "")
 }
 
@@ -1324,12 +1366,28 @@ declared_places(entries: string[], n: int, shell: *session.Shell) {
     }
 }
 
-// A button that goes somewhere, and takes files dropped on it.
+// The sidebar reads down its left edge. A button's words cannot be put to
+// the left of it (GAPS.md), so each row is one no wider than its words, with
+// nothing drawn round it, and what is left of the row does the same.
+const SIDE_ROW = 22
+
+side_button(b: Widget) {
+    _f = ui.style_flat(b)
+    looks.dress(b, "place")
+}
+
+// A row that goes somewhere, and takes files dropped on it.
 place_button(shell: *session.Shell, label: string, path: string) {
-    b = btn(label) callback { session.navigate(session.shell_active(shell), path) }
+    row = hstack(0) {
+        height(SIDE_ROW)
+        b = btn(label) callback { session.navigate(session.shell_active(shell), path) }
+        side_button(b)
+        rest = hstack(0) { weight(1) height(SIDE_ROW) }
+        _c = ui.on_click(rest) callback { session.navigate(session.shell_active(shell), path) }
+    }
     // As wide as the sidebar, whatever the bookmarks beside it do.
-    _fw = ui.fill_width(b)
-    session.spot_add(shell.shared, session.SPOT_PLACE, null, 0, b, path)
+    _fw = ui.fill_width(row)
+    session.spot_add(shell.shared, session.SPOT_PLACE, null, 0, row, path)
 }
 
 // A name that fits the sidebar; the whole path is in the tooltip.
@@ -1354,8 +1412,10 @@ render_bookmark(shell: *session.Shell, item: ptr, _shown: int, parent: Widget) {
     box = hstack(parent as int, 0) {
         if under == 1 { text("   ") }
         b = btn(label) callback { session.bookmark_go(session.shell_active(shell), i) }
-        ui.weight(b as int, 1)
+        side_button(b)
         tooltip(b as int, tip)
+        rest = hstack(0) { weight(1) height(SIDE_ROW) }
+        _c = ui.on_click(rest) callback { session.bookmark_go(session.shell_active(shell), i) }
         _n = btn("✎") callback { begin_bookmark_name(session.shell_active(shell), i) }
         _x = btn("×") callback { session.bookmark_remove(session.shell_active(shell), i) }
     }
@@ -1540,6 +1600,7 @@ clash_sheet(app: *session.App) {
             session.sheet_close(app.shared, sh)
         }
     }
+    looks.dress(body, "ground")
     ui.sheet_set_body(sh, body)
     session.sheet_show(app.shared, sh)
 }
@@ -1569,6 +1630,7 @@ ask_delete(app: *session.App) {
             session.sheet_close(app.shared, sh)
         }
     }
+    looks.dress(body, "ground")
     ui.sheet_set_body(sh, body)
     session.sheet_show(app.shared, sh)
 }
@@ -1831,6 +1893,12 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     shell.shared.cols_menu = colm
     fill_columns_menu(c, shell)
     ui.menu_bar_add(bar, colm)
+
+    // Light or dark, and the accent.
+    lookm = ui.menu("Look")
+    shell.shared.look_menu = lookm
+    fill_look_menu(shell)
+    ui.menu_bar_add(bar, lookm)
 
     panem = ui.menu("Pane")
     add_item(panem, c, "pane.copy_over")
@@ -2506,6 +2574,103 @@ fill_columns_menu(c: *Config, shell: *session.Shell) {
     })
 }
 
+// ── The toolbar ──────────────────────────────────────────────────────
+
+// One for the window: its buttons are commands, and a command acts on the
+// pane being looked at.
+const TOOLS = "nav.back nav.forward nav.up nav.reload | file.new_folder | edit.cut edit.copy edit.paste edit.rename file.trash | edit.undo edit.redo | view.details view.list view.icons view.gallery | view.toggle_panes view.toggle_preview ~ search.open"
+const TOOL_PX = 20
+
+toolbar_row(c: *Config, s: *session.Shared) {
+    if string.length(string.trim(c.tools)) == 0 { return }
+    bar = ui.toolbar("Tools") {
+        height(38)
+        ids = string.split(c.tools, " ")
+        for (i = 0; i < string.string_array_size(ids); i++) {
+            id = string.concat(string.string_array_get(ids, i), "")
+            if string.length(id) == 0 { continue }
+            if string.equals(id, "~") == 1 { spacer(); continue }
+            if string.equals(id, "|") == 1 { tool_rule(); continue }
+            tool_button(c, s, id)
+        }
+    }
+    looks.dress(bar, "bar")
+}
+
+tool_rule() {
+    line = vstack(0) { width(1) height(20) }
+    looks.dress(line, "rule")
+}
+
+tool_button(c: *Config, s: *session.Shared, id: string) {
+    for (i = 0; i < c.ncmds; i++) {
+        cm = c.cmds[i]
+        if string.equals(cm.id, id) == 0 { continue }
+        h = cmd_handle(c, i)
+        if cm.hidden == 1 || h == null { return }
+        tip = cm.label
+        if string.length(cm.accel) > 0 { tip = "${tip}  ${cm.accel}" }
+        b = ui.button(cm.label) {
+            ui.onclick() callback { ui.command_fire(h) }
+        }
+        _f = ui.style_flat(b)
+        looks.dress(b, "tool")
+        _t = ui.style_tooltip(b, tip)
+        // Greyed when the command is.
+        ui.command_attach(h, b)
+        if string.length(glyphs.glyph_path(id)) > 0 {
+            ink = looks.tool_ink(s.look)
+            g = glyphs.glyph_new(b, id, TOOL_PX, ink)
+            list.list_add(s.glyphs, g as ptr)
+        }
+        return
+    }
+}
+
+// ── The look ─────────────────────────────────────────────────────────
+
+fill_look_menu(shell: *session.Shell) {
+    m = shell.shared.look_menu
+    if m == 0 { return }
+    k = shell.shared.look
+    ui.menu_clear(m)
+    look_item(shell, m, "As the System", looks.FOLLOW, k.accent)
+    look_item(shell, m, "Light", looks.LIGHT, k.accent)
+    look_item(shell, m, "Dark", looks.DARK, k.accent)
+    ui.menu_separator(m)
+    for (i = 0; i < looks.ACCENTS; i++) {
+        name = looks.accent_name(i)
+        first = string.to_upper(string.substring(name, 0, 1))
+        rest = string.substring(name, 1, string.length(name))
+        look_item(shell, m, "${first}${rest}", k.mode, name)
+    }
+}
+
+look_item(shell: *session.Shell, m: int, label: string, mode: int, name: string) {
+    k = shell.shared.look
+    mark = "   "
+    if k.mode == mode && string.equals(k.accent, name) == 1 { mark = "✓ " }
+    ui.menu_item(m, "${mark}${label}", || { choose_look(shell, mode, name) })
+}
+
+choose_look(shell: *session.Shell, mode: int, name: string) {
+    looks.look_set(shell.shared.look, mode, name)
+    shell.shared.look.chosen = 1
+    redraw_all(shell)
+    fill_look_menu(shell)
+    session.tab_save(session.shell_active(shell))
+}
+
+// Grids draw their own words, so they are asked to again.
+redraw_all(shell: *session.Shell) {
+    s = shell.shared
+    for (i = 0; i < list.list_size(s.glyphs); i++) {
+        glyphs.glyph_colour(list.get_raw(s.glyphs, i) as *glyphs.Glyph, looks.tool_ink(s.look))
+    }
+    if shell.left.grid != null { _l = ui.datagrid_refresh(shell.left.grid) }
+    if shell.right.grid != null { _r = ui.datagrid_refresh(shell.right.grid) }
+}
+
 column_item(c: *Config, shell: *session.Shell, m: int, label: string, id: int) {
     ui.menu_item(m, label, || {
         views.columns_toggle(session.shell_active(shell), id)
@@ -2543,12 +2708,12 @@ ops_tick(s: *session.Shared) {
 render_waiting(s: *session.Shared, i: int, parent: Widget) {
     _row = hstack(parent as int, 8) {
         height(28)
-        bg_color(0.95, 0.97, 0.95, 1.0)
         text("Then: ${session.jobs_wait_text(s, i)}")
         spacer()
         if i > 0 { btn("Sooner") callback { session.jobs_wait_up(s, i) } }
         btn("Cancel it") callback { session.jobs_wait_drop(s, i) }
     }
+    looks.dress(_row, "run")
 }
 
 // Has anything outside changed what a pane is showing? Not looked at while a
