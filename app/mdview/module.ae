@@ -17,7 +17,6 @@ exports(View, Inks, view_new, view_show, view_drop)
 import std.list
 import std.string
 import std.fs
-import std.os
 import ui
 import ui (Widget, vstack, hstack, zstack, scrollview, text, text_wrapped, btn)
 import mdtext
@@ -85,12 +84,16 @@ view_show(v: *View, box: Widget, src: string, beside: string, inks: Inks, on_lin
     h = vstack(box as int, 0) { }
     ui.style_weight(h, 1)
     v.holder = h
-    // The page's labels are as wide as they were made. In a zstack, at a
-    // size it is told, what scrolls them cannot hold the box to that.
-    z = zstack(h as int) { }
-    ui.style_weight(z, 1)
-    s = scrollview(z as int) { }
-    _z = ui.zstack_place(s, 0, 0)
+    // The page's labels are as wide as they were made, and on a Mac that
+    // holds the box to being as wide. In a zstack, at a size it is told,
+    // what scrolls them cannot. Elsewhere it is the size that would hold it.
+    at = h
+    if on_mac() == 1 {
+        at = zstack(h as int) { }
+        ui.style_weight(at, 1)
+    }
+    s = scrollview(at as int) { }
+    if on_mac() == 1 { _z = ui.zstack_place(s, 0, 0) } else { ui.style_weight(s, 1) }
     p = vstack(s as int, 0) { }
     _i = ui.edge_insets(p, 0.0, 0.0, 0.0, LEFT as float)
     v.page = p
@@ -102,16 +105,19 @@ view_show(v: *View, box: Widget, src: string, beside: string, inks: Inks, on_lin
 
 fit(v: *View, s: Widget, wide: int, tall: int) {
     if wide < 1 || tall < 1 { return }
-    _w = ui.style_width(s, wide)
-    _h = ui.style_height(s, tall)
+    if on_mac() == 1 {
+        _w = ui.style_width(s, wide)
+        _h = ui.style_height(s, tall)
+    }
     lay_out(v, wide)
 }
 
 // Labels on a Mac are drawn with two points of nothing at each end.
 pad() -> int {
-    if string.equals(os.platform(), "macos") == 1 { return 4 }
-    return 0
+    return 4 * on_mac()
 }
+
+on_mac() -> int { return string.equals(ui.backend_name(), "macos") }
 
 part255(rgb: int, by: int) -> float { return ((rgb / by) % 256) as float / 255.0 }
 
