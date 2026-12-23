@@ -25,6 +25,7 @@ import search
 import tabs
 import appstate
 import keeping
+import inside
 import state (
     Shell,
     App, set_message, set_status, status_text, tab_path_at, stash_up
@@ -194,7 +195,7 @@ show_banner(a: *App) {
 // opening a second one, unless the caller asked for a new tab whatever.
 tab_open(a: *App, path: string, background: int, reuse: int) -> int {
     real, _k, _e = fs.realpath(path)
-    if string.length(real) > 0 { path = real }
+    if string.length(real) > 0 { path = real } else { path = inside.real_path(path) }
     if reuse == 1 {
         at = tabs.tabs_index_of_path(a.tabs, path)
         if at >= 0 {

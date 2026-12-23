@@ -393,6 +393,15 @@ What the app does meanwhile: walks the tree itself, so empty folders go in;
 refuses to zip a folder with a link in it, and says to use a tar.gz, which
 keeps all three.
 
+### No way to set a file's date
+
+`std.tar.extract` restores dates by a function of its own that is not
+exported, and `std.fs` has none. So what is copied out of a tar that is being
+browsed keeps its permissions and gets today's date; "Extract here" keeps
+both. `std.zip` does not give an entry's date at all, and the column is blank.
+
+Smallest API: `fs.set_mtime(path, seconds)`, and `zip.entry_mtime(ar, i)`.
+
 ### gzip only in memory
 
 `std.zlib` inflates a gzip file in one piece and with no bound.

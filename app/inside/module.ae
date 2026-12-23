@@ -1,0 +1,720 @@
+// inside — what is in an archive, read as if it were a folder.
+//
+// A place in an archive has a path of its own: the archive's path, and then
+// the entry's, so /home/me/box.zip/deep/one.txt is one.txt in deep in
+// box.zip. Nothing on the disk has such a path, which is what makes this
+// safe to browse: a command that writes to one finds nothing there.
+//
+// Reading is an index of the entries, made once. Nothing is unpacked until
+// it is copied out, and then only what was asked for. Zip and gzip are read
+// in memory, to packing.LIMIT; a gzipped tar is opened out into a temporary
+// file while it is being read, and that is gone again when it is closed.
+//
+// An entry whose name would climb out of the folder it is copied into, or
+// that is no kind of file, is left out and counted.
+
+exports(
+    Inside, Source, archive_of, inner_of, is_inside, archive_at, real_path,
+    look, inside_free, fits, list_at, list_under, there, inside_count,
+    inside_left_out, inside_hold, inside_let_go, inside_retire,
+    source_open, source_close, source_index, source_is, take, take_from
+)
+
+import std.string
+import std.fs
+import std.io
+import std.zip
+import std.tar
+import std.map
+import std.encoding
+import model
+import packing
+
+const MAX_ENTRIES = 1000000
+const CHUNK = 65536
+
+struct Node {
+    name: string
+    path: string           // from the top of the archive, with no slash before it
+    parent: int            // a node, or -1 at the top
+    kind: int              // model's
+    size: long
+    mtime: long
+    mode: int              // 0 when the archive does not say
+    link: string           // where a link points
+    at: int                // which entry of the archive holds it, or -1
+}
+
+struct Inside {
+    archive: string
+    size: long             // the archive's own, to tell when it has changed
+    mtime: long
+    nodes: Node[]          // a folder always comes before what is in it
+    n: int
+    by_path: ptr           // path -> node, while it is being made
+    left_out: int
+    err: string
+    users: int             // background jobs reading it
+    retired: int           // 1 when it is to go once they have finished
+}
+
+// ── Paths ────────────────────────────────────────────────────────────
+
+// Where in `path` the archive's own path ends, or -1 when no part of it is
+// an archive. The disk is asked only about a part with an archive's ending.
+cut_of(path: string) -> int {
+    n = string.length(path)
+    for (i = 1; i <= n; i++) {
+        if i < n && string.char_at(path, i) != 47 { continue }
+        head = string.substring(path, 0, i)
+        if packing.can_unpack(head) == 0 { continue }
+        real, _k, rerr = fs.realpath(head)
+        if string.length(rerr) != 0 { continue }
+        k, _s, _m, err = fs.file_stat(real)
+        if string.length(err) == 0 && k == model.KIND_FILE { return i }
+    }
+    return -1
+}
+
+// The archive a path is in, or is; "" when there is none.
+archive_of(path: string) -> string {
+    at = cut_of(path)
+    if at < 0 { return "" }
+    return string.substring(path, 0, at)
+}
+
+// The rest of the path: "" for the top of the archive.
+inner_of(path: string) -> string {
+    at = cut_of(path)
+    if at < 0 || at + 1 >= string.length(path) { return "" }
+    out = string.substring(path, at + 1, string.length(path))
+    while string.ends_with(out, "/") == 1 { out = string.substring(out, 0, string.length(out) - 1) }
+    return out
+}
+
+// Is this something in an archive? The archive itself is a file like any
+// other, and is not.
+is_inside(path: string) -> int {
+    at = cut_of(path)
+    if at < 0 || at + 1 >= string.length(path) { return 0 }
+    return 1
+}
+
+// Can this be browsed: an archive, or a place in one?
+archive_at(path: string) -> int {
+    if cut_of(path) < 0 { return 0 }
+    return 1
+}
+
+// The path with every link in the part that is on the disk followed.
+real_path(path: string) -> string {
+    at = cut_of(path)
+    if at < 0 { return path }
+    real, _k, err = fs.realpath(string.substring(path, 0, at))
+    if string.length(err) != 0 { return path }
+    inner = inner_of(path)
+    if string.length(inner) == 0 { return real }
+    return "${real}/${inner}"
+}
+
+// An entry's name as a path from the top, or "" when it is not one that can
+// be trusted: absolute, climbing, or with a backslash, which is a slash to
+// Windows. The top itself is ".".
+clean_name(raw: string) -> string {
+    name = raw
+    n = string.length(raw)
+    if n == 0 { return "" }
+    // A zip may hold names in whatever its maker's system wrote.
+    if string.equals(encoding.text_detect(string.bytes(raw)), "utf-8") == 0 {
+        fixed, enc = encoding.text_to_utf8(string.bytes(raw))
+        if string.equals(enc, "binary") == 1 { return "" }
+        name = fixed
+        n = string.length(name)
+    }
+    if n == 0 || string.char_at(name, 0) == 47 { return "" }
+    if n > 1 && string.char_at(name, 1) == 58 { return "" }
+    out = ""
+    from = 0
+    for (i = 0; i <= n; i++) {
+        c = 47
+        if i < n { c = string.char_at(name, i) & 255 }
+        if c == 92 || c == 0 { return "" }
+        if c != 47 { continue }
+        part = string.substring(name, from, i)
+        from = i + 1
+        if string.length(part) == 0 || string.equals(part, ".") == 1 { continue }
+        if string.equals(part, "..") == 1 { return "" }
+        if string.length(out) == 0 { out = part } else { out = "${out}/${part}" }
+    }
+    if string.length(out) == 0 { return "." }
+    return out
+}
+
+// Would this link, `path` from the top, point out of the archive? The rule
+// std.tar keeps: never absolute, never above the top, and no ".." after a
+// name, which may itself be a link.
+link_escapes(path: string, to: string) -> int {
+    n = string.length(to)
+    if n == 0 || string.char_at(to, 0) == 47 { return 1 }
+    depth = 0
+    for (i = 0; i < string.length(path); i++) {
+        if string.char_at(path, i) == 47 { depth = depth + 1 }
+    }
+    named = 0
+    from = 0
+    for (i = 0; i <= n; i++) {
+        c = 47
+        if i < n { c = string.char_at(to, i) }
+        if c == 92 { return 1 }
+        if c != 47 { continue }
+        part = string.substring(to, from, i)
+        from = i + 1
+        if string.length(part) == 0 || string.equals(part, ".") == 1 { continue }
+        if string.equals(part, "..") == 1 {
+            if named == 1 || depth == 0 { return 1 }
+            depth = depth - 1
+        } else {
+            named = 1
+        }
+    }
+    return 0
+}
+
+// ── The index ────────────────────────────────────────────────────────
+
+inside_new(archive: string) -> *Inside {
+    x = heap.new(Inside)
+    x.archive = string.concat(archive, "")
+    x.size = 0
+    x.mtime = 0
+    x.nodes = make([]Node, 64)
+    x.n = 0
+    x.by_path = map.map_new()
+    x.left_out = 0
+    x.err = ""
+    x.users = 0
+    x.retired = 0
+    return x
+}
+
+inside_free(x: *Inside) {
+    if x == null { return }
+    if x.by_path != null { map.map_free(x.by_path) }
+    heap.free(x)
+}
+
+// A pane keeps the index of the archive it is in, and hands it to the job
+// that lists a folder of it. These three are for the window's thread only:
+// they are why an index is never freed under a job that is reading it.
+inside_hold(x: *Inside) { x.users = x.users + 1 }
+
+inside_let_go(x: *Inside) {
+    x.users = x.users - 1
+    if x.retired == 1 && x.users == 0 { inside_free(x) }
+}
+
+inside_retire(x: *Inside) {
+    if x == null { return }
+    x.retired = 1
+    if x.users == 0 { inside_free(x) }
+}
+
+inside_count(x: *Inside) -> int { return x.n }
+inside_left_out(x: *Inside) -> int { return x.left_out }
+
+node_of(x: *Inside, path: string) -> int {
+    if map.map_has(x.by_path, path) == 0 { return -1 }
+    v, _e = map.get_string(x.by_path, path)
+    i, _e2 = string.to_int(v)
+    return i
+}
+
+// The folder a path is in, made if the archive never mentioned it: many
+// hold only their files. Returns -1 at the top.
+folder_for(x: *Inside, path: string) -> int {
+    cut = model.index_of_last(path, "/")
+    if cut < 0 { return -1 }
+    dir = string.substring(path, 0, cut)
+    at = node_of(x, dir)
+    if at >= 0 {
+        // Something that has things in it is a folder, whatever else the
+        // archive called it.
+        if x.nodes[at].kind != model.KIND_DIR {
+            x.left_out = x.left_out + 1
+            x.nodes[at].kind = model.KIND_DIR
+            x.nodes[at].at = -1
+            x.nodes[at].size = 0
+            x.nodes[at].mode = 0
+            x.nodes[at].link = ""
+        }
+        return at
+    }
+    return add(x, dir, model.KIND_DIR, 0, 0, 0, "", -1)
+}
+
+add(x: *Inside, path: string, kind: int, size: long, mtime: long, mode: int, link: string, pos: int) -> int {
+    at = node_of(x, path)
+    if at >= 0 {
+        // Said twice. A folder stays a folder, and takes what was said of
+        // it; of two files the later one counts, as it does unpacked.
+        if x.nodes[at].kind == model.KIND_DIR && kind != model.KIND_DIR {
+            x.left_out = x.left_out + 1
+            return at
+        }
+    } else {
+        up = folder_for(x, path)
+        at = x.n
+        if at >= x.nodes.len {
+            wider = make([]Node, at * 2)
+            for (i = 0; i < at; i++) { wider[i] = x.nodes[i] }
+            x.nodes = wider
+        }
+        x.nodes[at] = Node {
+            name: string.concat(fs.path_basename(path), ""), path: string.concat(path, ""),
+            parent: up, kind: kind, size: 0, mtime: 0, mode: 0, link: "", at: -1
+        }
+        x.n = at + 1
+        map.map_put(x.by_path, x.nodes[at].path, "${at}")
+    }
+    x.nodes[at].kind = kind
+    x.nodes[at].size = size
+    x.nodes[at].mtime = mtime
+    x.nodes[at].mode = mode
+    x.nodes[at].link = string.concat(link, "")
+    x.nodes[at].at = pos
+    return at
+}
+
+index_zip(x: *Inside, z: ptr) -> string {
+    n = zip.count(z)
+    if n > MAX_ENTRIES { return "more than a million entries" }
+    for (i = 0; i < n; i++) {
+        path = clean_name(zip.entry_name(z, i))
+        if string.length(path) == 0 { x.left_out = x.left_out + 1; continue }
+        if string.equals(path, ".") == 1 { continue }
+        if zip.entry_is_dir(z, i) == 1 {
+            _d = add(x, path, model.KIND_DIR, 0, 0, 0, "", i)
+        } else {
+            _f = add(x, path, model.KIND_FILE, zip.entry_size(z, i), 0, 0, "", i)
+        }
+    }
+    return ""
+}
+
+index_tar(x: *Inside, plain: string) -> string {
+    r, oerr = tar.reader_open(plain)
+    if string.length(oerr) != 0 { return string.concat(oerr, "") }
+    err = ""
+    pos = -1
+    while string.length(err) == 0 {
+        more, nerr = tar.reader_next(r)
+        if string.length(nerr) != 0 { err = string.concat(nerr, ""); break }
+        if more == 0 { break }
+        pos = pos + 1
+        if pos >= MAX_ENTRIES { err = "more than a million entries"; break }
+        path = clean_name(tar.entry_name(r))
+        kind = tar.entry_kind(r)
+        link = string.concat(tar.entry_link_name(r), "")
+        var size: long = tar.entry_size(r)
+        mtime = tar.entry_mtime(r)
+        mode = tar.entry_mode(r)
+        if string.length(path) == 0 { x.left_out = x.left_out + 1 }
+        else if string.equals(path, ".") == 1 { }
+        else if kind == tar.KIND_DIRECTORY {
+            _d = add(x, path, model.KIND_DIR, 0, mtime, mode, "", pos)
+        } else if kind == tar.KIND_FILE {
+            _f = add(x, path, model.KIND_FILE, size, mtime, mode, "", pos)
+        } else if kind == tar.KIND_SYMLINK {
+            _l = add(x, path, model.KIND_SYMLINK, 0, mtime, mode, link, pos)
+        } else {
+            // A hard link is another name for a file already given: it is
+            // read from there. Devices and pipes are not for copying.
+            first = -1
+            if string.length(link) > 0 { first = node_of(x, clean_name(link)) }
+            if first >= 0 && x.nodes[first].kind == model.KIND_FILE {
+                _h = add(x, path, model.KIND_FILE, x.nodes[first].size, mtime, mode, "", x.nodes[first].at)
+            } else {
+                x.left_out = x.left_out + 1
+            }
+        }
+        err = string.concat(tar.entry_skip(r), "")
+    }
+    tar.reader_close(r)
+    // A file that is no tar at all fails on its first header.
+    if string.length(err) != 0 && pos < 0 { return "it is not an archive Grove can read" }
+    return err
+}
+
+// Read what is in the archive `path` is in. Look at `err` first.
+look(path: string) -> *Inside {
+    s = source_open(path)
+    x = s.index
+    s.index = null
+    source_close(s)
+    return x
+}
+
+// Is this index still the archive's?
+fits(x: *Inside, path: string) -> int {
+    if x == null { return 0 }
+    if string.length(x.err) != 0 { return 0 }
+    a = archive_of(path)
+    if string.equals(a, x.archive) == 0 { return 0 }
+    size, mtime = own_stat(a)
+    if size != x.size || mtime != x.mtime { return 0 }
+    return 1
+}
+
+own_stat(archive: string) -> (long, long) {
+    real, _k, rerr = fs.realpath(archive)
+    if string.length(rerr) != 0 { return -1, 0 }
+    _k2, size, mtime, err = fs.file_stat(real)
+    if string.length(err) != 0 { return -1, 0 }
+    return size, mtime
+}
+
+// Is there such a place in the archive?
+there(x: *Inside, path: string) -> int {
+    inner = inner_of(path)
+    if string.length(inner) == 0 { return 1 }
+    if node_of(x, inner) < 0 { return 0 }
+    return 1
+}
+
+// Fill a folder with what is in one of the archive's, as model.list_into
+// does with one on the disk; sizes and dates come with it.
+list_at(x: *Inside, f: *model.Folder, path: string) { fill(x, f, path, 0) }
+
+// And with every thing below it, as model.flatten_into does.
+list_under(x: *Inside, f: *model.Folder, path: string) { fill(x, f, path, 1) }
+
+fill(x: *Inside, f: *model.Folder, path: string, deep: int) {
+    f.path = path
+    f.listed = 0
+    f.statted = 0
+    f.error = ""
+    f.count = 0
+    f.entries = make([]model.Entry, 0)
+    if string.length(x.err) != 0 { f.error = x.err; return }
+    inner = inner_of(path)
+    from = -1
+    if string.length(inner) > 0 {
+        from = node_of(x, inner)
+        if from < 0 { f.error = "${inner} is not in ${fs.path_basename(x.archive)}"; return }
+        if x.nodes[from].kind != model.KIND_DIR {
+            f.error = "${fs.path_basename(inner)} is not a folder"
+            return
+        }
+    }
+    under = marked(x, from)
+    count = 0
+    for (i = 0; i < x.n; i++) {
+        if (deep == 1 && under[i] == 1 && i != from) || (deep == 0 && x.nodes[i].parent == from) {
+            count = count + 1
+        }
+    }
+    f.entries = make([]model.Entry, count)
+    k = 0
+    for (i = 0; i < x.n; i++) {
+        if deep == 1 && (under[i] == 0 || i == from) { continue }
+        if deep == 0 && x.nodes[i].parent != from { continue }
+        d = x.nodes[i]
+        // Its own strings: the index stays on the thread that made it.
+        nm = string.concat(d.name, "")
+        f.entries[k].name = nm
+        f.entries[k].path = "${x.archive}/${d.path}"
+        f.entries[k].kind = d.kind
+        f.entries[k].size = d.size
+        f.entries[k].mtime = d.mtime
+        f.entries[k].sized = 1
+        f.entries[k].hidden = 0
+        if string.starts_with(nm, ".") == 1 { f.entries[k].hidden = 1 }
+        f.entries[k].idx = k
+        f.entries[k].nkey = model.nat_key(nm)
+        k = k + 1
+    }
+    f.count = count
+    f.listed = 1
+    f.statted = 1
+}
+
+// Which nodes are `from` or below it; all of them for -1.
+marked(x: *Inside, from: int) -> int[] {
+    m = make([]int, x.n)
+    for (i = 0; i < x.n; i++) {
+        up = x.nodes[i].parent
+        if from < 0 || i == from { m[i] = 1 }
+        else if up >= 0 { m[i] = m[up] }
+    }
+    return m
+}
+
+// ── Copying out ──────────────────────────────────────────────────────
+//
+// A source is an archive held open, so that copying a hundred things out of
+// a gzipped tar opens it out once and not a hundred times.
+
+struct Source {
+    index: *Inside
+    zip: ptr
+    tar: ptr               // a reader, part of the way along
+    pos: int               // the entry it is on
+    plain: string          // the tar it reads
+    tmp: string            // the folder to be deleted afterwards, or ""
+}
+
+source_open(path: string) -> *Source {
+    s = heap.new(Source)
+    archive = archive_of(path)
+    s.index = inside_new(archive)
+    s.zip = null
+    s.tar = null
+    s.pos = -1
+    s.plain = ""
+    s.tmp = ""
+    x = s.index
+    if string.length(archive) == 0 { x.err = "there is no archive there"; return s }
+    size, mtime = own_stat(archive)
+    x.size = size
+    x.mtime = mtime
+    f = packing.format_of(archive)
+    if f != packing.FMT_TAR && size > packing.LIMIT {
+        x.err = "more than a gigabyte, which is more than Grove can open"
+        return s
+    }
+    if f == packing.FMT_ZIP {
+        data, n, rerr = fs.read_binary(archive)
+        if string.length(rerr) != 0 { x.err = string.concat(rerr, ""); return s }
+        z, zerr = zip.open(string.bytes(data)[0..n])
+        if string.length(zerr) != 0 { x.err = "it is not an archive Grove can read"; return s }
+        s.zip = z
+        x.err = index_zip(x, z)
+        return s
+    }
+    s.plain = string.concat(archive, "")
+    if f == packing.FMT_TGZ {
+        dir, derr = fs.make_temp_dir("", "grove-inside")
+        if string.length(derr) != 0 { x.err = string.concat(derr, ""); return s }
+        s.tmp = string.concat(dir, "")
+        s.plain = "${s.tmp}/plain.tar"
+        x.err = packing.gunzip(archive, s.plain)
+        if string.length(x.err) != 0 { return s }
+    }
+    x.err = index_tar(x, s.plain)
+    return s
+}
+
+source_index(s: *Source) -> *Inside { return s.index }
+
+// Is this the source for that path, and the archive as it was?
+source_is(s: *Source, path: string) -> int {
+    if s == null { return 0 }
+    return fits(s.index, path)
+}
+
+source_close(s: *Source) {
+    if s == null { return }
+    if s.zip != null { zip.close(s.zip) }
+    if s.tar != null { tar.reader_close(s.tar) }
+    if string.length(s.tmp) > 0 { _r = fs.remove_tree(s.tmp) }
+    inside_free(s.index)
+    heap.free(s)
+}
+
+// Copy one thing out, a file or a folder and all that is in it, to `dst`.
+take(path: string, dst: string) -> string {
+    s = source_open(path)
+    err = take_from(s, path, dst)
+    source_close(s)
+    return err
+}
+
+// The same from a source that is open already. It is made under another
+// name and moved into place when it is whole. Returns "" or why not, and
+// leaves nothing half made. A file at `dst` is replaced and a folder is
+// added to: whoever calls this has asked.
+take_from(s: *Source, path: string, dst: string) -> string {
+    x = s.index
+    if string.length(x.err) != 0 { return "${fs.path_basename(x.archive)}: ${x.err}" }
+    from = node_of(x, inner_of(path))
+    if from < 0 { return "${fs.path_basename(path)} is not in ${fs.path_basename(x.archive)}" }
+    part = "${dst}.part"
+    if fs.exists(part) == 1 { return "${fs.path_basename(part)} is in the way" }
+    err = take_nodes(s, from, part)
+    if string.length(err) == 0 { err = into_place(part, dst, x.nodes[from].kind) }
+    if string.length(err) != 0 {
+        kept = string.concat(err, "")
+        if fs.exists(part) == 1 || fs.is_symlink(part) == 1 { _r = fs.remove_tree(part) }
+        return kept
+    }
+    return ""
+}
+
+into_place(part: string, dst: string, kind: int) -> string {
+    if fs.exists(dst) == 0 { return fs.rename(part, dst) }
+    k, _s, _m, _e = fs.file_stat(dst)
+    if kind != model.KIND_DIR {
+        if k == model.KIND_DIR { return "${fs.path_basename(dst)} is a folder there" }
+        return fs.rename(part, dst)
+    }
+    if k != model.KIND_DIR { return "${fs.path_basename(dst)} is not a folder there" }
+    err = fs.copy_tree(part, dst)
+    if string.length(err) != 0 { return err }
+    return fs.remove_tree(part)
+}
+
+// Where a node goes when `from` goes to `part`.
+place_of(x: *Inside, i: int, from: int, part: string) -> string {
+    if i == from { return part }
+    whole = string.length(x.nodes[from].path)
+    p = x.nodes[i].path
+    return "${part}${string.substring(p, whole, string.length(p))}"
+}
+
+take_nodes(s: *Source, from: int, part: string) -> string {
+    x = s.index
+    want = marked(x, from)
+    // What stops it is found before anything is written.
+    for (i = 0; i < x.n; i++) {
+        if want[i] == 0 { continue }
+        d = x.nodes[i]
+        if d.kind == model.KIND_SYMLINK && link_escapes(d.path, d.link) == 1 {
+            return "${d.name} is a link to outside the archive"
+        }
+        if s.zip != null && d.kind == model.KIND_FILE {
+            if zip.entry_is_encrypted(s.zip, d.at) == 1 { return "${d.name} has a password on it" }
+        }
+    }
+    for (i = 0; i < x.n; i++) {
+        if want[i] == 1 && x.nodes[i].kind == model.KIND_DIR {
+            err = fs.mkdir_p(place_of(x, i, from, part))
+            if string.length(err) != 0 { return string.concat(err, "") }
+        }
+    }
+    ferr = ""
+    if s.zip != null { ferr = files_of_zip(s, want, from, part) }
+    else { ferr = files_of_tar(s, want, from, part) }
+    if string.length(ferr) != 0 { return ferr }
+    // Links last, so that nothing is ever written through one.
+    for (i = 0; i < x.n; i++) {
+        if want[i] == 1 && x.nodes[i].kind == model.KIND_SYMLINK {
+            err = fs.symlink(x.nodes[i].link, place_of(x, i, from, part))
+            if string.length(err) != 0 { return string.concat(err, "") }
+        }
+    }
+    // And the folders' permissions after what is in them, the deepest
+    // first: one may be that nothing can be written there.
+    for (i = x.n - 1; i >= 0; i--) {
+        if want[i] == 1 && x.nodes[i].kind == model.KIND_DIR {
+            set_mode(place_of(x, i, from, part), x.nodes[i].mode)
+        }
+    }
+    return ""
+}
+
+// Read, write and run, and none of the bits that lend the owner's rights.
+set_mode(path: string, mode: int) {
+    if (mode & 511) == 0 { return }
+    _n, _k, _e = fs.chmod(path, mode & 511)
+}
+
+// Two names the disk takes for one, "A" and "a", would be one file over
+// another.
+taken(path: string) -> string {
+    if fs.exists(path) == 0 { return "" }
+    return "two things in it would both be ${fs.path_basename(path)} here"
+}
+
+files_of_zip(s: *Source, want: int[], from: int, part: string) -> string {
+    x = s.index
+    for (i = 0; i < x.n; i++) {
+        if want[i] == 0 || x.nodes[i].kind != model.KIND_FILE { continue }
+        to = place_of(x, i, from, part)
+        err = taken(to)
+        if string.length(err) != 0 { return err }
+        data, n, zerr = zip.entry_read(s.zip, x.nodes[i].at)
+        if string.length(zerr) != 0 { return "${x.nodes[i].name}: ${zerr}" }
+        werr = fs.write_binary(to, string.bytes(data)[0..n])
+        if string.length(werr) != 0 { return string.concat(werr, "") }
+    }
+    return ""
+}
+
+// One pass along the tar, from where the reader is if all of it is ahead.
+files_of_tar(s: *Source, want: int[], from: int, part: string) -> string {
+    x = s.index
+    top = -1
+    low = MAX_ENTRIES
+    for (i = 0; i < x.n; i++) {
+        if want[i] == 0 || x.nodes[i].kind != model.KIND_FILE { continue }
+        if x.nodes[i].at > top { top = x.nodes[i].at }
+        if x.nodes[i].at < low { low = x.nodes[i].at }
+    }
+    if top < 0 { return "" }
+    // Which node each entry is written as; a second name for one is copied
+    // from the first.
+    who = make([]int, top + 1)
+    for (i = 0; i <= top; i++) { who[i] = -1 }
+    for (i = 0; i < x.n; i++) {
+        if want[i] == 0 || x.nodes[i].kind != model.KIND_FILE { continue }
+        if who[x.nodes[i].at] < 0 { who[x.nodes[i].at] = i }
+    }
+    if s.tar != null && s.pos >= low { tar.reader_close(s.tar); s.tar = null }
+    if s.tar == null {
+        r, oerr = tar.reader_open(s.plain)
+        if string.length(oerr) != 0 { return string.concat(oerr, "") }
+        s.tar = r
+        s.pos = -1
+    }
+    while s.pos < top {
+        more, nerr = tar.reader_next(s.tar)
+        if string.length(nerr) != 0 { return string.concat(nerr, "") }
+        if more == 0 { return "the archive has changed since it was read" }
+        s.pos = s.pos + 1
+        i = who[s.pos]
+        err = ""
+        if i >= 0 {
+            to = place_of(x, i, from, part)
+            err = taken(to)
+            if string.length(err) == 0 { err = write_entry(s.tar, to, x.nodes[i].size) }
+            if string.length(err) == 0 { set_mode(to, x.nodes[i].mode) }
+        }
+        if string.length(err) == 0 { err = string.concat(tar.entry_skip(s.tar), "") }
+        if string.length(err) != 0 {
+            // The reader is no longer at the start of an entry.
+            tar.reader_close(s.tar)
+            s.tar = null
+            return err
+        }
+    }
+    for (i = 0; i < x.n; i++) {
+        if want[i] == 0 || x.nodes[i].kind != model.KIND_FILE { continue }
+        first = who[x.nodes[i].at]
+        if first == i { continue }
+        to = place_of(x, i, from, part)
+        cerr = taken(to)
+        if string.length(cerr) != 0 { return cerr }
+        _n, _k, perr = fs.copy(place_of(x, first, from, part), to)
+        if string.length(perr) != 0 { return string.concat(perr, "") }
+    }
+    return ""
+}
+
+write_entry(r: ptr, to: string, size: long) -> string {
+    fd, oerr = io.fd_open_write(to)
+    if string.length(oerr) != 0 { return string.concat(oerr, "") }
+    err = ""
+    var got: long = 0
+    while got < size {
+        block, n, rerr = tar.entry_read(r, CHUNK)
+        if string.length(rerr) != 0 { err = string.concat(rerr, ""); break }
+        if n == 0 { err = "the archive ends in the middle of ${fs.path_basename(to)}"; break }
+        if io.fd_write(fd, string.bytes(block)[0..n]) != 0 {
+            err = "${fs.path_basename(to)} could not be written"
+            break
+        }
+        got = got + n
+    }
+    io.fd_close(fd)
+    return err
+}

@@ -46,13 +46,15 @@ exports(
     saved_search_has, saved_search_label, saved_search_save, stash_up,
     bookmark_add, bookmark_go, bookmark_remove, bookmark_rename,
     bookmark_move, stash_add, stash_take, stash_clear, stash_show, stash_fill,
-    stash_bring
+    stash_bring, in_archive, keep_out, real_folder
 )
 
 import std.list
 import ui
 import model
 import tabs
+import fsops
+import inside
 import state (
     NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
@@ -61,7 +63,7 @@ import state (
     set_message, set_status, status_text, active_tab, tab_count,
     tab_active, tab_path_at, tab_name_at, tab_label_at, tab_can_close_at,
     tab_is_pinned_at, tab_is_locked_at, tab_is_frozen_at, tab_of_search,
-    stash_up
+    stash_up, in_archive, keep_out, real_folder
 )
 import listing (
     load, refresh, navigate, go_up, can_back, can_forward, go_back,
@@ -226,6 +228,12 @@ shell_transfer(s: *Shell, op: int) {
         set_message(src, "Nothing selected")
         return
     }
+    if in_archive(dst) == 1 {
+        set_message(src, "The other pane is in an archive, which Grove only reads")
+        return
+    }
+    // Out of an archive is a copy, and a move cannot be.
+    if op == fsops.OP_MOVE && keep_out(src) == 1 { return }
     src.shared.pending_cut = 0
     run_batch(src, begin_batch(src, op, dst.path, paths))
 }
@@ -259,7 +267,7 @@ shell_send_across(s: *Shell) {
         return
     }
     e = src.folder.entries[src.rows[r].index]
-    if e.kind != model.KIND_DIR && e.kind != model.KIND_SYMLINK {
+    if e.kind != model.KIND_DIR && e.kind != model.KIND_SYMLINK && inside.archive_at(e.path) == 0 {
         set_message(src, "The cursor is not on a folder")
         return
     }

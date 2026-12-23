@@ -1,0 +1,284 @@
+// spec_inside — an archive as a folder: what is in it, and copying it out.
+
+import std.spec
+import std.string
+import std.fs
+import std.os
+import std.zip
+import std.tar
+import model
+import packing
+import inside
+import fsops
+
+body_of(p: string) -> string {
+    t, _e = fs.read(p)
+    return t
+}
+
+// "name:kind:size ..." of what a place in an archive holds, by name.
+names_at(x: *inside.Inside, place: string, deep: int) -> string {
+    f = model.folder_new(place)
+    if deep == 1 { inside.list_under(x, f, place) } else { inside.list_at(x, f, place) }
+    if string.length(f.error) > 0 { return "error: ${f.error}" }
+    out = ""
+    for (i = 0; i < f.count; i++) {
+        e = f.entries[i]
+        k = "?"
+        if e.kind == model.KIND_FILE { k = "f" }
+        if e.kind == model.KIND_DIR { k = "d" }
+        if e.kind == model.KIND_SYMLINK { k = "l" }
+        if i > 0 { out = "${out} " }
+        out = "${out}${e.name}:${k}:${e.size}"
+    }
+    return out
+}
+
+has(all: string, one: string) { spec.assert_eq(string.contains(" ${all} ", " ${one} "), 1, "${one} in: ${all}") }
+
+tree(dir: string) -> string[] {
+    fs.mkdir_p("${dir}/box/deep")
+    fs.mkdir_p("${dir}/box/nothing")
+    fs.write("${dir}/box/café.txt", "a cup")
+    fs.write("${dir}/box/empty", "")
+    fs.write("${dir}/box/deep/one.txt", "1")
+    fs.write("${dir}/box/.secret", "shh")
+    fs.write("${dir}/loose.txt", "loose")
+    out = make([]string, 2)
+    out[0] = "${dir}/box"
+    out[1] = "${dir}/loose.txt"
+    return out
+}
+
+looks_right(dir: string, paths: string[], ending: string) {
+    a = "${dir}/a${ending}"
+    spec.assert_str_eq(packing.pack(paths, a), "", "packed")
+    x = inside.look(a)
+    spec.assert_str_eq(x.err, "", "read")
+    top = names_at(x, a, 0)
+    has(top, "box:d:0")
+    has(top, "loose.txt:f:5")
+    box = names_at(x, "${a}/box", 0)
+    has(box, "café.txt:f:5")
+    has(box, "empty:f:0")
+    has(box, "deep:d:0")
+    has(box, "nothing:d:0")
+    spec.assert_str_eq(names_at(x, "${a}/box/deep", 0), "one.txt:f:1", "the deep one")
+    spec.assert_str_eq(names_at(x, "${a}/box/nothing", 0), "", "the empty one")
+    has(names_at(x, a, 1), "one.txt:f:1")
+    spec.assert_str_eq(names_at(x, "${a}/nope", 0), "error: nope is not in a${ending}", "not there")
+    spec.assert_eq(inside.fits(x, "${a}/box"), 1, "still the archive's")
+    inside.inside_free(x)
+
+    // Out: a folder, a file, and nothing else of it.
+    out = "${dir}/out${ending}"
+    fs.mkdir_p(out)
+    spec.assert_str_eq(inside.take("${a}/box", "${out}/box"), "", "a folder out")
+    spec.assert_str_eq(body_of("${out}/box/café.txt"), "a cup", "a file")
+    spec.assert_str_eq(body_of("${out}/box/deep/one.txt"), "1", "a nested one")
+    spec.assert_eq(fs.exists("${out}/box/empty"), 1, "an empty one")
+    spec.assert_eq(fs.exists("${out}/box/nothing"), 1, "an empty folder")
+    spec.assert_eq(fs.exists("${out}/loose.txt"), 0, "and not the other")
+    spec.assert_str_eq(inside.take("${a}/box/deep/one.txt", "${out}/1.txt"), "", "a file out")
+    spec.assert_str_eq(body_of("${out}/1.txt"), "1", "what it says")
+    spec.assert_eq(fs.exists("${out}/box.part"), 0, "nothing half made")
+}
+
+main() {
+    fw = spec.init()
+    dir0, _e = fs.make_temp_dir("", "grove-insidespec")
+    dir, _k, _e2 = fs.realpath(dir0)
+    paths = tree(dir)
+
+    spec.describe(fw, "paths") {
+        spec.it("a place in an archive is the archive and the rest") callback {
+            _p = packing.pack(paths, "${dir}/p.zip")
+            at = "${dir}/p.zip/box/deep"
+            spec.assert_str_eq(inside.archive_of(at), "${dir}/p.zip", "the archive")
+            spec.assert_str_eq(inside.inner_of(at), "box/deep", "the rest")
+            spec.assert_eq(inside.is_inside(at), 1, "in it")
+            spec.assert_eq(inside.is_inside("${dir}/p.zip"), 0, "the archive is a file like any other")
+            spec.assert_eq(inside.archive_at("${dir}/p.zip"), 1, "but can be browsed")
+            spec.assert_eq(inside.is_inside("${dir}/box/deep"), 0, "a plain path")
+            spec.assert_eq(inside.is_inside("${dir}/gone.zip/x"), 0, "an archive that is not there")
+        }
+        spec.it("a folder called something.zip is a folder") callback {
+            fs.mkdir_p("${dir}/really.zip/in")
+            spec.assert_eq(inside.is_inside("${dir}/really.zip/in"), 0, "a folder")
+            spec.assert_eq(inside.archive_at("${dir}/really.zip"), 0, "not an archive")
+        }
+        spec.it("a link to an archive is followed") callback {
+            fs.symlink("${dir}/p.zip", "${dir}/l.zip")
+            spec.assert_str_eq(inside.real_path("${dir}/l.zip/box"), "${dir}/p.zip/box", "followed")
+        }
+    }
+
+    spec.describe(fw, "reading and copying out") {
+        spec.it("a zip") callback { looks_right(dir, paths, ".zip") }
+        spec.it("a tar") callback { looks_right(dir, paths, ".tar") }
+        spec.it("a gzipped tar") callback { looks_right(dir, paths, ".tar.gz") }
+        spec.it("many out of one open archive, in any order") callback {
+            s = inside.source_open("${dir}/a.tar.gz")
+            a = "${dir}/a.tar.gz"
+            spec.assert_str_eq(inside.take_from(s, "${a}/loose.txt", "${dir}/m1"), "", "the last")
+            spec.assert_str_eq(inside.take_from(s, "${a}/box/café.txt", "${dir}/m2"), "", "an early one")
+            spec.assert_str_eq(inside.take_from(s, "${a}/loose.txt", "${dir}/m3"), "", "the last again")
+            spec.assert_str_eq(body_of("${dir}/m1"), "loose", "one")
+            spec.assert_str_eq(body_of("${dir}/m2"), "a cup", "two")
+            spec.assert_str_eq(body_of("${dir}/m3"), "loose", "three")
+            tmp = string.concat(s.tmp, "")
+            spec.assert_eq(fs.exists(tmp), 1, "opened out somewhere")
+            inside.source_close(s)
+            spec.assert_eq(fs.exists(tmp), 0, "and tidied away")
+        }
+        spec.it("what the system's own zip and tar make") callback {
+            fs.symlink("one.txt", "${dir}/box/deep/again")
+            fs.hard_link("${dir}/loose.txt", "${dir}/same.txt")
+            _c = os.system("cd '${dir}' && chmod 750 box/café.txt && tar czf sys.tgz ./box loose.txt same.txt && zip -qr sys.zip box loose.txt")
+            x = inside.look("${dir}/sys.tgz")
+            spec.assert_str_eq(x.err, "", "the tar read")
+            has(names_at(x, "${dir}/sys.tgz", 0), "same.txt:f:5")
+            has(names_at(x, "${dir}/sys.tgz/box/deep", 0), "again:l:0")
+            z = inside.look("${dir}/sys.zip")
+            spec.assert_str_eq(z.err, "", "the zip read")
+            has(names_at(z, "${dir}/sys.zip/box", 0), "café.txt:f:5")
+            fs.mkdir_p("${dir}/sys")
+            spec.assert_str_eq(inside.take("${dir}/sys.tgz/same.txt", "${dir}/sys/same.txt"), "", "a second name for a file")
+            spec.assert_str_eq(body_of("${dir}/sys/same.txt"), "loose", "is the file")
+            spec.assert_str_eq(inside.take("${dir}/sys.tgz/box", "${dir}/sys/box"), "", "with a link in it")
+            to, _te = fs.readlink("${dir}/sys/box/deep/again")
+            spec.assert_str_eq(to, "one.txt", "the link")
+            same = os.system("cd '${dir}' && diff -r box sys/box && test -x sys/box/café.txt")
+            spec.assert_eq(same, 0, "as it was packed, and still may be run")
+        }
+    }
+
+    spec.describe(fw, "what is not to be trusted") {
+        spec.it("a name that climbs out is left out and counted") callback {
+            w = zip.writer_new()
+            _a = zip.writer_add(w, "ok/fine.txt", string.bytes("fine")[0..4], zip.METHOD_STORED, 0)
+            _b = zip.writer_add(w, "../out.txt", string.bytes("evil")[0..4], zip.METHOD_STORED, 0)
+            _c = zip.writer_add(w, "ok/../../out.txt", string.bytes("evil")[0..4], zip.METHOD_STORED, 0)
+            _d = zip.writer_add(w, "/abs.txt", string.bytes("evil")[0..4], zip.METHOD_STORED, 0)
+            _f = zip.writer_add(w, "ok\\..\\out.txt", string.bytes("evil")[0..4], zip.METHOD_STORED, 0)
+            data, n, _we = zip.writer_finish(w)
+            fs.write_binary("${dir}/bad.zip", string.bytes(data)[0..n])
+            zip.writer_free(w)
+            x = inside.look("${dir}/bad.zip")
+            spec.assert_str_eq(names_at(x, "${dir}/bad.zip", 1), "ok:d:0 fine.txt:f:4", "what is left")
+            spec.assert_eq(inside.inside_left_out(x), 4, "the rest counted")
+        }
+        spec.it("a link out of the archive is not made") callback {
+            fs.mkdir_p("${dir}/trick/in")
+            fs.symlink("../../loose.txt", "${dir}/trick/in/up")
+            fs.symlink("/etc/passwd", "${dir}/trick/abs")
+            _c = os.system("cd '${dir}' && tar cf trick.tar trick")
+            err = inside.take("${dir}/trick.tar/trick", "${dir}/tricked")
+            spec.assert_eq(string.contains(err, "outside the archive"), 1, "said so: ${err}")
+            spec.assert_eq(fs.exists("${dir}/tricked"), 0, "nothing there")
+            spec.assert_eq(fs.exists("${dir}/tricked.part"), 0, "nor half of it")
+        }
+        spec.it("nothing is written through a link in the archive") callback {
+            // The link `d`, and then a file said to be in it.
+            fs.mkdir_p("${dir}/w1")
+            fs.mkdir_p("${dir}/w2/d")
+            fs.symlink("..", "${dir}/w1/d")
+            fs.write("${dir}/w2/d/f", "through")
+            _c = os.system("cd '${dir}' && tar cf t.tar -C w1 d && tar rf t.tar -C ../'${fs.path_basename(dir)}'/w2 d/f")
+            x = inside.look("${dir}/t.tar")
+            spec.assert_str_eq(names_at(x, "${dir}/t.tar", 1), "d:d:0 f:f:7", "a folder, then")
+            fs.mkdir_p("${dir}/safe/here")
+            spec.assert_str_eq(inside.take("${dir}/t.tar/d", "${dir}/safe/here/d"), "", "out")
+            spec.assert_str_eq(body_of("${dir}/safe/here/d/f"), "through", "inside it")
+            spec.assert_eq(fs.exists("${dir}/safe/f"), 0, "and not above it")
+        }
+        spec.it("a password is said, not guessed at") callback {
+            _c = os.system("cd '${dir}' && zip -q -P pw locked.zip loose.txt")
+            has(names_at(inside.look("${dir}/locked.zip"), "${dir}/locked.zip", 0), "loose.txt:f:5")
+            err = inside.take("${dir}/locked.zip/loose.txt", "${dir}/unlocked")
+            spec.assert_str_eq(err, "loose.txt has a password on it", "why")
+        }
+        spec.it("a file that is no archive, and one cut short") callback {
+            fs.write("${dir}/no.zip", "this is not a zip, whatever it is called, and that is that")
+            fs.write("${dir}/no.tar", "nor is this a tar")
+            fs.write("${dir}/no.tgz", "nor this")
+            spec.assert_eq(string.length(inside.look("${dir}/no.zip").err) > 0, 1, "zip")
+            spec.assert_eq(string.length(inside.look("${dir}/no.tar").err) > 0, 1, "tar")
+            spec.assert_eq(string.length(inside.look("${dir}/no.tgz").err) > 0, 1, "tgz")
+            _c = os.system("cd '${dir}' && head -c 200 a.tar.gz > cut.tgz && head -c 700 a.zip > cut.zip")
+            spec.assert_eq(string.length(inside.look("${dir}/cut.tgz").err) > 0, 1, "a cut tgz")
+            spec.assert_eq(string.length(inside.look("${dir}/cut.zip").err) > 0, 1, "a cut zip")
+        }
+    }
+
+    spec.describe(fw, "in a plan") {
+        spec.it("a copy out is a copy, and can be taken back") callback {
+            fs.mkdir_p("${dir}/into")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, "${dir}/a.zip/box", "${dir}/into/box", fsops.CLASH_NONE)
+            fsops.plan_add(p, fsops.OP_COPY, "${dir}/a.zip/loose.txt", "${dir}/into/loose.txt", fsops.CLASH_NONE)
+            fsops.plan_add(p, fsops.OP_COPY, "${dir}/a.tar.gz/loose.txt", "${dir}/into/l2.txt", fsops.CLASH_NONE)
+            n, err = fsops.apply(p, null)
+            spec.assert_str_eq(err, "", "went")
+            spec.assert_eq(n, 3, "all three")
+            spec.assert_str_eq(body_of("${dir}/into/l2.txt"), "loose", "from the other archive")
+            spec.assert_eq(p.source == null, 1, "and the archive let go")
+            q = fsops.inverse(p)
+            spec.assert_eq(q.n, 3, "three to take back")
+            spec.assert_eq(q.changes[0].op, fsops.OP_TRASH, "to the trash")
+        }
+        spec.it("onto a folder that is there adds to it, and a file is replaced") callback {
+            fs.mkdir_p("${dir}/on/box")
+            fs.write("${dir}/on/box/mine.txt", "mine")
+            fs.write("${dir}/on/loose.txt", "old")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, "${dir}/a.zip/box", "${dir}/on/box", fsops.CLASH_NONE)
+            fsops.plan_add(p, fsops.OP_COPY, "${dir}/a.zip/loose.txt", "${dir}/on/loose.txt", fsops.CLASH_NONE)
+            spec.assert_eq(fsops.plan_clashes(p), 2, "both taken")
+            fsops.plan_resolve(p, fsops.CLASH_REPLACE)
+            _n, err = fsops.apply(p, null)
+            spec.assert_str_eq(err, "", "went")
+            spec.assert_str_eq(body_of("${dir}/on/box/mine.txt"), "mine", "mine is still there")
+            spec.assert_str_eq(body_of("${dir}/on/box/deep/one.txt"), "1", "beside theirs")
+            spec.assert_str_eq(body_of("${dir}/on/loose.txt"), "loose", "replaced")
+        }
+        spec.it("every other change to something in one is refused") callback {
+            held = "${dir}/a.zip/loose.txt"
+            ops = make([]int, 7)
+            ops[0] = fsops.OP_MOVE
+            ops[1] = fsops.OP_RENAME
+            ops[2] = fsops.OP_TRASH
+            ops[3] = fsops.OP_DELETE
+            ops[4] = fsops.OP_UNPACK
+            ops[5] = fsops.OP_LINK
+            ops[6] = fsops.OP_PACK
+            for (i = 0; i < ops.len; i++) {
+                p = fsops.plan_new()
+                fsops.plan_add(p, ops[i], held, "${dir}/never", fsops.CLASH_NONE)
+                _n, err = fsops.apply(p, null)
+                spec.assert_eq(string.contains(err, "in an archive"), 1, "op ${ops[i]}: ${err}")
+            }
+            into = make([]int, 4)
+            into[0] = fsops.OP_COPY
+            into[1] = fsops.OP_MOVE
+            into[2] = fsops.OP_NEW_DIR
+            into[3] = fsops.OP_NEW_FILE
+            for (i = 0; i < into.len; i++) {
+                p2 = fsops.plan_new()
+                fsops.plan_add(p2, into[i], "${dir}/loose.txt", "${dir}/a.zip/put", fsops.CLASH_NONE)
+                _n2, err2 = fsops.apply(p2, null)
+                spec.assert_eq(string.contains(err2, "in an archive"), 1, "into, op ${into[i]}: ${err2}")
+            }
+            spec.assert_eq(fs.exists("${dir}/never"), 0, "nothing made")
+            spec.assert_str_eq(body_of("${dir}/loose.txt"), "loose", "nothing moved")
+        }
+        spec.it("what a stopped copy had left can still be done") callback {
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, "${dir}/a.zip/box", "${dir}/later", fsops.CLASH_NONE)
+            spec.assert_eq(fsops.plan_rest(p).n, 1, "still to do")
+        }
+    }
+
+    _r = fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

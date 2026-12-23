@@ -30,6 +30,7 @@ import ui
 import model
 import search
 import tabs
+import inside
 import state (
     NCOLS, App, entry_at, is_selected, set_selected, clear_selection,
     set_message, set_status, status_text, count_visible, active_tab,
@@ -74,8 +75,10 @@ load(a: *App, path: string) {
     a.rows = make([]model.Row, 0)
     a.sel = make([]int, 0)
     a.nvis = 0
-    // The app owns the folder and the worker fills it, so no listing ever
-    // crosses the thread boundary as a pointer the app must keep.
+    // The worker fills a folder of its own and the window's thread takes
+    // what is in it, if this is still where the pane is: a listing that was
+    // slow must not be written into the folder that came after it, nor into
+    // one that has been freed.
     //
     // The folder being replaced belongs to this tab and to nobody else —
     // a pointer moves between the app and the active tab and nowhere else
@@ -95,15 +98,21 @@ load(a: *App, path: string) {
     a.opts.quick = 1
     refresh(a)
 
+    known = index_for(a, path)
+    if known != null { inside.inside_hold(known as *inside.Inside) }
+    flat = a.flat
     _job = ui.background(|| {
-        if a.flat == 1 {
-            model.flatten_into(a.folder, path)
-        } else {
-            _n = model.list_into(a.folder, path)
-        }
-        return null
+        return list_now(path, flat, known) as ptr
     }) callback |_result: ptr| {
-        if a.gen != mygen { return }
+        got = _result as *Listed
+        if known != null { inside.inside_let_go(known as *inside.Inside) }
+        if a.gen != mygen {
+            if got.index != known { inside.inside_retire(got.index as *inside.Inside) }
+            heap.free(got.folder)
+            heap.free(got)
+            return
+        }
+        take_listing(a, got)
         a.opts.quick = 0
         if a.folder.listed == 1 {
             // First paint: the names, in the order they came off the disk.
@@ -112,17 +121,23 @@ load(a: *App, path: string) {
             // of a second.
             rebuild(a)
             set_status(a, status_text(a))
-            // Second: the sizes, and then the order they settle into.
+            // Second: the sizes, and then the order they settle into. By
+            // way of a folder with the same entries, since the pane's own
+            // is freed when the pane goes somewhere else.
+            same = model.folder_new(path)
+            same.entries = a.folder.entries
+            same.count = a.folder.count
             _j2 = ui.background(|| {
-                model.stat_folder(a.folder, 0, -1)
+                model.stat_folder(same, 0, -1)
                 return null
             }) callback |_r2: ptr| {
+                heap.free(same)
                 if a.gen != mygen { return }
                 a.loading = 0
                 rebuild(a)
                 set_status(a, status_text(a))
             }
-            if _j2 == 0 { a.loading = 0 }
+            if _j2 == 0 { a.loading = 0; heap.free(same) }
         } else {
             a.loading = 0
             a.load_err = a.folder.error
@@ -132,11 +147,8 @@ load(a: *App, path: string) {
     }
     if _job == 0 {
         // No thread could be had; list on the spot rather than show nothing.
-        if a.flat == 1 {
-            model.flatten_into(a.folder, path)
-        } else {
-            _n = model.list_into(a.folder, path)
-        }
+        if known != null { inside.inside_let_go(known as *inside.Inside) }
+        take_listing(a, list_now(path, flat, known))
         a.opts.quick = 0
         if a.folder.listed == 1 {
             model.stat_folder(a.folder, 0, -1)
@@ -148,6 +160,65 @@ load(a: *App, path: string) {
         set_status(a, status_text(a))
         refresh(a)
     }
+}
+
+// What a listing brings back: the folder, and the index of the archive it
+// is in, or null for one on the disk.
+struct Listed {
+    folder: *model.Folder
+    index: ptr
+}
+
+// Into the pane's own folder, which a tab may be holding too.
+take_listing(a: *App, got: *Listed) {
+    a.folder.entries = got.folder.entries
+    a.folder.count = got.folder.count
+    a.folder.listed = got.folder.listed
+    a.folder.statted = got.folder.statted
+    a.folder.error = got.folder.error
+    keep_index(a, got.index)
+    heap.free(got.folder)
+    heap.free(got)
+}
+
+// The index of the archive this path is in, when the pane has it already.
+index_for(a: *App, path: string) -> ptr {
+    if a.inside == null { return null }
+    if inside.fits(a.inside as *inside.Inside, path) == 0 { return null }
+    return a.inside
+}
+
+keep_index(a: *App, x: @keep ptr) {
+    if x == null || x == a.inside { return }
+    inside.inside_retire(a.inside as *inside.Inside)
+    a.inside = x
+}
+
+// List `path`, on the disk or in an archive, whose index is `known` or is
+// made now. Runs on a worker, so it touches nothing of the pane's.
+list_now(path: string, flat: int, known: @keep ptr) -> *Listed {
+    out = heap.new(Listed)
+    out.folder = model.folder_new(path)
+    out.index = null
+    if inside.archive_at(path) == 0 {
+        if flat == 1 { model.flatten_into(out.folder, path) }
+        else { _n = model.list_into(out.folder, path) }
+        return out
+    }
+    x = known as *inside.Inside
+    if x == null { x = inside.look(path) }
+    if flat == 1 { inside.list_under(x, out.folder, path) }
+    else { inside.list_at(x, out.folder, path) }
+    out.index = x as ptr
+    return out
+}
+
+// The same for a folder opened in place in the tree.
+list_kid(a: *App, f: *model.Folder, path: string) {
+    if inside.is_inside(path) == 0 { _n = model.list_into(f, path); return }
+    x = index_for(a, path)
+    if x == null { x = inside.look(path) as ptr; keep_index(a, x) }
+    inside.list_at(x as *inside.Inside, f, path)
 }
 
 // Widen or shrink the selection's flag array to fit the rows now showing.
@@ -208,7 +279,7 @@ navigate(a: *App, path: string) {
     // Going somewhere ends the results view; `load` does the ending, and
     // does it for back and forward too, so there is one road out.
     real, _k, _e = fs.realpath(path)
-    if string.length(real) > 0 { path = real }
+    if string.length(real) > 0 { path = real } else { path = inside.real_path(path) }
     // Walking back through history and then forward again drops the
     // forward branch, the way a browser's does.
     if a.hpos < a.nhist - 1 {
@@ -537,7 +608,7 @@ toggle_expand(a: *App, r: int) {
         }
         if have == 0 {
             kid = model.Kid { path: e.path, folder: model.folder_new(e.path) }
-            model.list_into(kid.folder, e.path)
+            list_kid(a, kid.folder, e.path)
             a.tree_kids = tree_push_kid(a.tree_kids, kid)
         }
     }
@@ -579,7 +650,7 @@ tree_list_level(a: *App, entries: model.Entry[], n: int, depth: int) {
         }
         if have == 1 { continue }
         kid = model.Kid { path: e.path, folder: model.folder_new(e.path) }
-        model.list_into(kid.folder, e.path)
+        list_kid(a, kid.folder, e.path)
         a.tree_kids = tree_push_kid(a.tree_kids, kid)
         // Listed now, so its own children can be listed at the next depth.
         tree_list_level(a, kid.folder.entries, kid.folder.count, depth + 1)
@@ -738,13 +809,19 @@ activate_row(a: *App, r: int) {
         navigate(a, e.path)
         return
     }
+    if inside.is_inside(e.path) == 1 {
+        set_message(a, "${e.name} is in an archive: copy it out to open it")
+        return
+    }
     if e.kind == model.KIND_SYMLINK {
-        t, terr = fs.readlink(e.path)
-        if string.length(terr) == 0 && string.length(t) > 0 {
-            k2, _s2, _m2, _e2 = fs.file_stat(t)
-            if k2 == model.KIND_DIR { navigate(a, t); return }
+        to, _k, terr = fs.realpath(e.path)
+        if string.length(terr) == 0 {
+            k2, _s2, _m2, _e2 = fs.file_stat(to)
+            if k2 == model.KIND_DIR { navigate(a, to); return }
         }
     }
+    // An archive is looked into like a folder.
+    if inside.archive_at(e.path) == 1 { navigate(a, e.path); return }
     ui.open_url(e.path)
 }
 

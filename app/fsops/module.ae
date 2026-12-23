@@ -28,7 +28,7 @@ exports(
     Change, change_new,
     Clash, clash_new,
     Plan, plan_new, plan_add, plan_clashes, plan_resolve,
-    apply, run_slice, plan_finished, plan_rest, inverse, plan_target,
+    apply, run_slice, plan_close, plan_finished, plan_rest, inverse, plan_target,
     do_rename, do_new_folder, do_new_file, do_copy, do_move, do_trash,
     do_duplicate, do_link, do_delete_permanent,
     unique_name, trash_dir, put_back,
@@ -43,6 +43,7 @@ import std.time
 import std.os (os_getenv)
 import model
 import packing
+import inside
 
 // ── What a change does, and what happens on a clash ──────────────────
 
@@ -114,6 +115,7 @@ struct Plan {
     lost: int              // on an inverse: how many cannot be taken back
     title: string          // what it did, in words, when a step count would mislead
     unstash: int           // 1 when what it moves is to leave the stash
+    source: ptr            // the archive it is copying out of, held open
 }
 
 plan_new() -> *Plan {
@@ -132,6 +134,7 @@ plan_new() -> *Plan {
     p.lost = 0
     p.title = ""
     p.unstash = 0
+    p.source = null
     return p
 }
 
@@ -238,6 +241,18 @@ plan_target(p: *Plan, i: int) -> string {
 // looked before the prompt; this looks again, because the disk can have
 // changed while the prompt was up.
 refusal(c: Change, dst: string) -> string {
+    // Copied out of an archive, or nothing: what is in one is only read.
+    held = ""
+    if c.op != OP_COPY && c.op != OP_NEW_DIR && c.op != OP_NEW_FILE {
+        if inside.is_inside(c.src) == 1 { held = c.src }
+    }
+    if inside.is_inside(dst) == 1 { held = dst }
+    for (i = 0; i < c.more.len; i++) {
+        if inside.is_inside(c.more[i]) == 1 { held = c.more[i] }
+    }
+    if string.length(held) > 0 {
+        return "${fs.path_basename(held)} is in an archive, which Grove only reads"
+    }
     if c.op == OP_TRASH || c.op == OP_DELETE || c.op == OP_NEW_DIR { return "" }
     if c.op == OP_COPY || c.op == OP_MOVE {
         if string.starts_with(dst, "${c.src}/") == 1 {
@@ -291,6 +306,24 @@ run_slice(p: *Plan, budget_ms: int) {
         }
         if budget_ms > 0 && time.now_ms() - start > budget_ms { return }
     }
+    plan_close(p)
+}
+
+// Let go of the archive it was copying out of, if there was one. For a plan
+// that was stopped between two slices; one that ends by itself does it.
+plan_close(p: *Plan) {
+    if p.source == null { return }
+    inside.source_close(p.source as *inside.Source)
+    p.source = null
+}
+
+// Copy one thing out of an archive. The archive stays open for the next.
+copy_out(p: *Plan, src: string, dst: string) -> string {
+    if inside.source_is(p.source as *inside.Source, src) == 0 {
+        plan_close(p)
+        p.source = inside.source_open(src) as ptr
+    }
+    return inside.take_from(p.source as *inside.Source, src, dst)
 }
 
 // Write one change. Returns "" or why not, and leaves in `dst` where the
@@ -311,6 +344,7 @@ apply_one(p: *Plan, i: int) -> string {
     else if c.op == OP_UNPACK { err = packing.unpack(c.src, dst) }
     else if c.op == OP_NEW_DIR { err = fs.mkdir_p(dst) }
     else if c.op == OP_NEW_FILE { err = fs.write(dst, "") }
+    else if c.op == OP_COPY && inside.is_inside(c.src) == 1 { err = copy_out(p, c.src, dst) }
     else if c.op == OP_COPY { err = copy_one(c.src, dst) }
     else if c.op == OP_LINK {
         // Symbolic first, and a hard link where the filesystem will not
@@ -415,7 +449,7 @@ plan_rest(p: *Plan) -> *Plan {
         if c.done == 1 { continue }
         if c.clashed == 1 && c.clash == CLASH_SKIP { continue }
         _k, _sz, _mt, gone = fs.file_stat(c.src)
-        if string.length(gone) != 0 { continue }
+        if string.length(gone) != 0 && inside.is_inside(c.src) == 0 { continue }
         plan_add(q, c.op, c.src, c.dst, c.clash)
     }
     return q

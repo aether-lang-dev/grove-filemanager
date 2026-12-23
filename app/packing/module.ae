@@ -10,7 +10,10 @@
 // keeps no links, dates or permissions: a folder with links in it is refused
 // rather than packed without them, and gzipped tar keeps all three.
 
-exports(pack, unpack, can_unpack, pack_name, stem_of, LIMIT)
+exports(
+    pack, unpack, can_unpack, pack_name, stem_of, format_of, gunzip,
+    LIMIT, FMT_ZIP, FMT_TAR, FMT_TGZ
+)
 
 import std.fs
 import std.string
@@ -21,6 +24,8 @@ import model
 
 // The most that is read into memory at once: a gibibyte.
 const LIMIT = 1073741824
+// The library stops at ten thousand, which a source tree goes past.
+const MAX_ENTRIES = 1000000
 
 const FMT_NONE = 0
 const FMT_ZIP = 1
@@ -214,7 +219,9 @@ unpack(path: string, dst: string) -> string {
     err = fs.mkdir_p(part)
     if string.length(err) != 0 { return string.concat(err, "") }
     if f == FMT_ZIP {
-        err = zip.extract_file(path, part, zip.default_extract_options())
+        o = zip.default_extract_options()
+        o.max_entries = MAX_ENTRIES
+        err = zip.extract_file(path, part, o)
     } else if f == FMT_TAR {
         err = tar.extract(path, part, tar_options())
     } else {
@@ -231,6 +238,7 @@ unpack(path: string, dst: string) -> string {
 
 tar_options() -> tar.ExtractOptions {
     o = tar.default_extract_options()
+    o.max_entries = MAX_ENTRIES
     o.allow_symlinks = 1
     o.preserve_mode = 1
     o.preserve_mtime = 1
@@ -256,6 +264,17 @@ settle(part: string, dst: string) -> string {
 }
 
 unpack_tgz(path: string, part: string) -> string {
+    tmp = "${part}.tar"
+    if fs.exists(tmp) == 1 { return "${fs.path_basename(tmp)} is in the way" }
+    err = gunzip(path, tmp)
+    if string.length(err) == 0 { err = tar.extract(tmp, part, tar_options()) }
+    kept = string.concat(err, "")
+    if fs.exists(tmp) == 1 { _n, _k, _e = fs.unlink(tmp) }
+    return kept
+}
+
+// Open a gzipped file out into `to`.
+gunzip(path: string, to: string) -> string {
     data, n, rerr = fs.read_binary(path)
     if string.length(rerr) != 0 { return string.concat(rerr, "") }
     raw = string.bytes(data)[0..n]
@@ -273,13 +292,7 @@ unpack_tgz(path: string, part: string) -> string {
     var says: long = 0
     for (i = 1; i <= 4; i++) { says = says * 256 + (string.char_at(data, n - i) & 255) }
     if says != pn { return "it is in several parts, or cut short" }
-    tmp = "${part}.tar"
-    if fs.exists(tmp) == 1 { return "${fs.path_basename(tmp)} is in the way" }
-    err = fs.write_binary(tmp, string.bytes(plain)[0..pn])
-    if string.length(err) == 0 { err = tar.extract(tmp, part, tar_options()) }
-    kept = string.concat(err, "")
-    if fs.exists(tmp) == 1 { _n, _k, _e = fs.unlink(tmp) }
-    return kept
+    return fs.write_binary(to, string.bytes(plain)[0..pn])
 }
 
 // Where the deflated body starts in a gzip file (RFC 1952), or -1.

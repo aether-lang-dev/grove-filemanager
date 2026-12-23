@@ -186,7 +186,7 @@ app/
   state, listing, tabbing, jobs, finding   what session is made of, lowest first
   renaming, syncing, packing,
   hashing, duplicates, checksums,
-  comparing, keeping   the power tools, worked out with no window
+  comparing, keeping, inside   the power tools, worked out with no window
   sheets/            the windows of the power tools
   defaults.ae        the shipped configuration, in the DSL
 tests/
@@ -544,7 +544,7 @@ headless on a free port with a fresh `GROVE_STATE` per spec and runs every
 `spec_tabs`, `spec_panes`, `spec_palette`, `spec_views`, `spec_viewmodes`,
 `spec_gallery`, `spec_actions`, `spec_safety`, `spec_jobs`, `spec_tools`,
 `spec_folders`, `spec_hashes`, `spec_compare`,
-`spec_shelves`.
+`spec_shelves`, `spec_inside`.
 `./run_tests.sh` runs both, eight specs at a time (`GROVE_JOBS`);
 `./run_tests.sh ui jobs` runs the ones with that in the name.
 `tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into

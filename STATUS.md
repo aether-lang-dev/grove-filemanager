@@ -52,8 +52,10 @@ What is left, in the plan's order:
   the next and previous difference.
   Then **bookmarks** for folders, in the sidebar, and **the stash**: files put
   aside from many folders, shown as one list and copied or moved together.
-  Left: browsing an archive as a folder; saving and restoring a selection;
-  bookmarks in groups; dropping files onto the stash or a bookmark.
+  Then **archives browsed like folders**: a zip, tar or tar.gz opens in the
+  pane, read only, with the preview working, and files are copied out of it.
+  Left: saving and restoring a selection; bookmarks in groups; dropping
+  files onto the stash or a bookmark; changing an archive in place.
 - **Step 12 — the job queue and operations panel**. Its first slice landed
   on 2026-12-23, ahead of step 11 because the power tools want it: every
   batch runs off the UI thread, one at a time, with a panel to pause and
@@ -67,7 +69,7 @@ What is left, in the plan's order:
 - **Step 13 — look and polish**: dark/light, the theme editor, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **191 unit specs and 128 driver specs** (127 green, one
+Suite at wrap-up: **208 unit specs and 137 driver specs** (136 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.

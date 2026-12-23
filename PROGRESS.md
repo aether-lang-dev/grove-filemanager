@@ -596,6 +596,27 @@ Grove moves or renames; `shelving` is what the app does with them.
   and lost every saved set of tabs. The left pane's are what is written now,
   with the sets of both.
 
+## Step 11, another — looking into an archive
+
+`inside` reads an archive's entries into an index, and the pane lists from
+that as it would from the disk. A place in one has a path of its own,
+`/home/me/box.zip/deep/one.txt`, so back, up, the breadcrumb, tabs, tree,
+flat view and the clipboard work as they were.
+
+- Copying out is an ordinary queued copy, with the clash prompt and undo. It
+  unpacks only what was asked for. Every other change to such a path is
+  refused in `fsops`, whoever asks; the commands also say so up front.
+- An entry whose name climbs out, is absolute or has a backslash is left out
+  and counted on the status line. A folder holding a link to outside the
+  archive is not copied. Encrypted entries are listed and refused.
+- 12,885 entries, 317 MB: a tar lists in about 0.15 s, its tar.gz in 0.7 s.
+  What came out of tar, tar.gz and zip matched the original, by `diff -r`.
+- Not here: writing into an archive, searching in one, an archive in an
+  archive, opening a file straight from one, pictures in the gallery.
+- A listing's worker wrote into whatever folder the pane had by the time it
+  finished, and could use one that had been freed. It fills its own now.
+- "Extract here" stopped at the library's 10,000 entries. A million now.
+
 ## Tests
 
 ```

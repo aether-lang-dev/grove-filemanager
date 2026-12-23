@@ -26,6 +26,7 @@ import ui
 import ui (vstack, width, min_width, weight, bg_color, font_bold)
 import model
 import session
+import inside
 
 // ── The gallery ──────────────────────────────────────────────────────
 //
@@ -61,12 +62,16 @@ fill_gallery(app: *session.App) {
     for (i = 0; i < app.nrows && n < GALLERY_CAP; i++) {
         if app.rows[i].kind != model.ROW_ENTRY { continue }
         e = session.entry_at(app, i)
-        if looks_like_image(e.path) == 0 { continue }
+        if looks_like_image(e.path) == 0 || inside.is_inside(e.path) == 1 { continue }
         if row == ui.NO_WIDGET { row = ui.hstack(box as int, 8) }
         im = ui.image(row as int, e.path)
         ui.image_size(im, px, px)
         n = n + 1
         if n % GALLERY_PER_ROW == 0 { row = ui.NO_WIDGET }
+    }
+    if session.in_archive(app) == 1 {
+        _t0 = ui.text(box as int, "The gallery does not look into archives: the preview shows a picture in one")
+        return
     }
     if n == 0 {
         _t = ui.text(box as int, "No pictures in this folder")
@@ -183,7 +188,8 @@ cell_text(app: *session.App, r: int, c: int) -> string {
     }
     if c == session.C_KIND { return model.kind_label(e) }
     if c == session.C_MTIME {
-        if e.sized == 0 { return "" }
+        // A zip does not give its files' dates.
+        if e.sized == 0 || e.mtime == 0 { return "" }
         return model.format_date(e.mtime, app.now)
     }
     if c == session.C_EXT {
@@ -307,7 +313,14 @@ const PREVIEW_BYTES = 200000    // a text preview of more than this is a wall
 toggle_preview(app: *session.App) {
     if app.preview == ui.NO_WIDGET { return }
     app.show_preview = 1 - app.show_preview
+    // One preview for both panes, so whichever of them asked.
+    sh = app.shared.shell as *session.Shell
+    if sh != null {
+        sh.left.show_preview = app.show_preview
+        sh.right.show_preview = app.show_preview
+    }
     ui.set_hidden(app.preview, 1 - app.show_preview)
+    if app.show_preview == 1 { refresh_preview(app) }
 }
 
 // Is this the kind of file a picture viewer would open? The extension says
@@ -341,6 +354,7 @@ looks_like_text(path: string) -> int {
 refresh_preview(app: *session.App) {
     box = app.preview
     if box == ui.NO_WIDGET { return }
+    app.shared.peek_id = app.shared.peek_id + 1
     ui.clear_children(box)
 
     picked = 0
@@ -365,7 +379,7 @@ refresh_preview(app: *session.App) {
     e = session.entry_at(app, first)
     add_text(box, e.name) { ui.font_bold() }
     add_text(box, "${model.kind_label(e)} · ${model.format_size(e.size, app.shared.size_units)}")
-    if e.sized == 1 { add_text(box, "changed ${model.format_date(e.mtime, app.now)}") }
+    if e.sized == 1 && e.mtime != 0 { add_text(box, "changed ${model.format_date(e.mtime, app.now)}") }
     tags = session.tags_for(app, e.path)
     if string.length(tags) > 0 { add_text(box, "tags: ${tags}") }
 
@@ -373,18 +387,67 @@ refresh_preview(app: *session.App) {
         add_text(box, "A folder. Double-click to open it.")
         return
     }
-    if looks_like_image(e.path) == 1 {
-        _im = ui.image(box as int, e.path)
+    if inside.is_inside(e.path) == 1 { peek(app, box, e); return }
+    draw_file(app, box, e.path)
+}
+
+draw_file(app: *session.App, box: ui.Widget, path: string) {
+    if looks_like_image(path) == 1 {
+        _im = ui.image(box as int, path)
         ui.image_fill(_im, "contain")
         ui.image_size(_im, 300, 220)
         return
     }
-    if looks_like_text(e.path) == 1 {
-        show_text_preview(app, box, e.path)
+    if looks_like_text(path) == 1 {
+        show_text_preview(app, box, path)
         return
     }
-    show_hex(app, box, e.path)
+    show_hex(app, box, path)
 }
+
+// A file in an archive is copied out to look at, drawn, and thrown away.
+// One at a time, however fast the selection moves: the last one wins.
+const PEEK_MAX = 67108864
+
+peek(app: *session.App, box: ui.Widget, e: model.Entry) {
+    if app.show_preview == 0 { return }
+    if e.kind != model.KIND_FILE { add_text(box, "A link."); return }
+    if e.size > PEEK_MAX { add_text(box, "Too big to show from here: copy it out."); return }
+    add_text(box, "Reading…")
+    if app.shared.peeking == 1 { return }
+    path = string.concat(e.path, "")
+    name = string.concat(e.name, "")
+    mine = app.shared.peek_id
+    dir, derr = fs.make_temp_dir("", "grove-peek")
+    if string.length(derr) != 0 { add_text(box, derr); return }
+    at = "${dir}/${name}"
+    halt = heap.new(Peek)
+    halt.err = ""
+    app.shared.peeking = 1
+    _job = ui.background(|| {
+        halt.err = inside.take(path, at)
+        return null
+    }) callback |_r: ptr| {
+        app.shared.peeking = 0
+        if app.shared.peek_id == mine {
+            ui.clear_children(box)
+            add_text(box, name) { ui.font_bold() }
+            if string.length(halt.err) > 0 { add_text(box, halt.err) }
+            else { draw_file(app, box, at) }
+        }
+        _rm = fs.remove_tree(dir)
+        heap.free(halt)
+        // The selection moved on while this was being read.
+        if app.shared.peek_id != mine { refresh_preview(app) }
+    }
+    if _job == 0 {
+        app.shared.peeking = 0
+        _rm2 = fs.remove_tree(dir)
+        heap.free(halt)
+    }
+}
+
+struct Peek { err: string }
 
 // A widget that says one line, parented explicitly: this function is not
 // inside a builder block, so a bare `text(…)` would have nothing to

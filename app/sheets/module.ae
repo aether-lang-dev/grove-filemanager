@@ -18,6 +18,7 @@ import session
 import renaming
 import syncing
 import packing
+import inside
 import duplicates
 import checksums
 import comparing
@@ -62,6 +63,7 @@ struct RenameSheet {
 }
 
 rename_sheet(app: *session.App) {
+    if session.keep_out(app) == 1 { return }
     paths = paths_array(session.selected_paths(app))
     if paths.len == 0 {
         session.set_message(app, "Select what to rename first")
@@ -276,6 +278,7 @@ rename_style(s: *RenameSheet, r: int, c: int) -> string {
 // has, and comes out into a folder of its own.
 
 pack_selected(app: *session.App, ending: string) {
+    if session.keep_out(app) == 1 { return }
     paths = paths_array(session.selected_paths(app))
     if paths.len == 0 {
         session.set_message(app, "Select what to pack first")
@@ -293,6 +296,7 @@ pack_selected(app: *session.App, ending: string) {
 }
 
 unpack_selected(app: *session.App) {
+    if session.keep_out(app) == 1 { return }
     paths = paths_array(session.selected_paths(app))
     plan = fsops.plan_new()
     for (i = 0; i < paths.len; i++) {
@@ -334,6 +338,10 @@ sync_sheet(shell: *session.Shell) {
     app = session.shell_active(shell)
     if shell.n != 2 {
         session.set_message(app, "Open the second pane on the other folder first")
+        return
+    }
+    if session.in_archive(shell.left) == 1 || session.in_archive(shell.right) == 1 {
+        session.set_message(app, "Grove only reads what is in an archive: copy it out first")
         return
     }
     s = heap.new(SyncSheet)
@@ -562,6 +570,7 @@ struct DupsSheet {
 }
 
 dups_sheet(app: *session.App) {
+    if session.keep_out(app) == 1 { return }
     s = heap.new(DupsSheet)
     s.app = app
     s.root = string.concat(app.path, "")
@@ -735,6 +744,7 @@ struct SumsSheet {
 }
 
 sums_sheet(app: *session.App) {
+    if session.keep_out(app) == 1 { return }
     paths = paths_array(session.selected_paths(app))
     if paths.len == 0 {
         session.set_message(app, "Select what to make checksums of first")
@@ -744,6 +754,7 @@ sums_sheet(app: *session.App) {
 }
 
 verify_sheet(app: *session.App) {
+    if session.keep_out(app) == 1 { return }
     paths = paths_array(session.selected_paths(app))
     if paths.len != 1 {
         session.set_message(app, "Select one file of checksums first")
@@ -967,6 +978,10 @@ compare_sheet(shell: *session.Shell) {
     }
     if string.length(left) == 0 {
         session.set_message(app, "Select two files to compare, or one in each pane")
+        return
+    }
+    if inside.is_inside(left) == 1 || inside.is_inside(right) == 1 {
+        session.set_message(app, "To compare what is in an archive, copy it out first")
         return
     }
     if string.equals(left, right) == 1 {
