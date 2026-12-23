@@ -368,10 +368,9 @@ which `start` gives a window of its own; it takes a line of 2,900 letters.
 
 ### On Windows, what aether-ui does not do (2026-12-23)
 
-- **A split view kept the room of a pane that is hidden**: mended by aether-ui
-  `36438e9d`, which the pin now has. On a Mac it still does so once a position
-  was set (`AeuiSplitHold`): close the preview and the list stays as narrow as
-  it was beside it.
+- **A split view kept the room of a pane that is hidden**: mended in aether-ui,
+  on Windows by `36438e9d` and on a Mac, where closing the preview left the
+  list as narrow as it was beside it, by `0cf6a257`. The pin has both.
 - **`Cmd` and `Option` in a shortcut are not heard**: a keyboard says `Ctrl`
   and `Alt`, and only `Primary` is put into those words. A sign with Shift is
   heard as what Shift makes of it (`Ctrl+Shift+greater`). `keynames.win_key`

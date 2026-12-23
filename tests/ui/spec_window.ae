@@ -193,6 +193,29 @@ window_specs() {
             }
             _r = uidriver.resize_window(1280, 800)
         }
+        spec.it("the list has its width back when the preview closes") callback {
+            // A pane's room was kept while it was hidden, and then given to
+            // the sidebar; both were aether-ui's split view.
+            // The case before this one has only just put the window back.
+            sleep(500)
+            g = grid_id()
+            side = uidriver.widget_int_field_by_id(g, "x")
+            wide = uidriver.widget_int_field_by_id(g, "w")
+            for (i = 0; i < 2; i++) {
+                uidriver.click_widget(uidriver.widget_id_last_of("button", "Preview"))
+                spec.assert_eq(uidriver.wait_int_field_change(g, "w", wide, 40), 1, "the preview takes some of it")
+                sleep(400)
+                less = uidriver.widget_int_field_by_id(g, "w")
+                spec.assert_true(less < wide - 150, "a preview's worth (${less} of ${wide})")
+                uidriver.click_widget(uidriver.widget_id_last_of("button", "Preview"))
+                _w = uidriver.wait_int_field_change(g, "w", less, 40)
+                sleep(400)
+                back = uidriver.widget_int_field_by_id(g, "w")
+                spec.assert_true(back >= wide - 1, "all of it again (${back} of ${wide})")
+                x = uidriver.widget_int_field_by_id(g, "x")
+                spec.assert_eq(x, side, "and the sidebar is as it was")
+            }
+        }
         // The grid should FILL the pane and follow it down as well as
         // across. Two wrong turns and one open question sit here, and the
         // case is skipped over all of them until the question is answered.

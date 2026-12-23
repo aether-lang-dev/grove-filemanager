@@ -970,13 +970,16 @@ Running the window specs there brought out what the unit specs could not:
 And on a Mac: "Open in Terminal" had been looking for a system called "macos",
 which Aether calls "darwin", and so never found Terminal.
 
-On Windows 295 unit specs and 208 window specs pass. Not run there, for want
+Closing the preview on a Mac left the list as narrow as it had been beside it;
+aether-ui `0cf6a257` gives it the room back, with the sidebar where it was.
+
+On Windows 295 unit specs and 209 window specs pass. Not run there, for want
 of anybody logged on: dropping files, right clicks, typing into a field with
 real keys, and a very long Markdown page (Windows has room for about 1,800
 widgets then, for all that runs, which is also why the window specs run one at
 a time there). Nobody has yet looked at Grove on a Windows screen.
 
-A Mac has 299 unit specs and 235 window specs, and Linux 299 and 233.
+A Mac has 299 unit specs and 236 window specs, and Linux 299 and 234.
 
 ## Known shortfalls
 
