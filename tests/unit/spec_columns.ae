@@ -1,0 +1,39 @@
+// spec_columns — the columns as they are written down and read back.
+
+import std.spec
+import std.string
+import columns
+import state (NCOLS, C_NAME, C_SIZE, C_MTIME, C_MODE)
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "the columns") {
+        spec.it("come back as they were written") callback {
+            cols = columns.columns_default()
+            columns.columns_show(cols, C_MODE, 1)
+            cols[1].width = 200
+            back = columns.columns_from(columns.columns_text(cols))
+            spec.assert_eq(back.len, NCOLS, "all of them")
+            spec.assert_eq(back[1].width, 200, "the width")
+            spec.assert_eq(back[columns.columns_place(back, C_MODE)].shown, 1, "and what is shown")
+        }
+        spec.it("put up with a text from another version, or a mangled one") callback {
+            back = columns.columns_from(["size:90:1", "aura:50:1", "size:10:0", "name:9999:0", "modified"])
+            spec.assert_eq(back.len, NCOLS, "every column once")
+            spec.assert_eq(back[0].id, C_SIZE, "in the order it says")
+            spec.assert_eq(back[1].id, C_NAME, "then the next it knows")
+            spec.assert_eq(back[1].shown, 1, "the name is always shown")
+            spec.assert_eq(back[1].width, 460, "at a width that can be")
+        }
+        spec.it("are named in a configuration") callback {
+            cols = columns.columns_named("name, Modified, nonsense, permissions, name")
+            spec.assert_eq(cols[1].id, C_MTIME, "in order")
+            spec.assert_eq(cols[2].id, C_MODE, "past what is not one")
+            spec.assert_eq(cols[2].shown, 1, "shown")
+            shown = 0
+            for (i = 0; i < cols.len; i++) { shown = shown + cols[i].shown }
+            spec.assert_eq(shown, 3, "and no others")
+        }
+    }
+    return spec.run_summary(fw)
+}

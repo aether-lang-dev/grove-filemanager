@@ -84,6 +84,13 @@ looks_right(dir: string, paths: string[], ending: string) {
     spec.assert_eq(fs.exists("${out}/box.part"), 0, "nothing half made")
 }
 
+// Is there a zip program to make one with? Said out loud when there is not.
+zip_here() -> int {
+    if os.system("command -v zip >/dev/null 2>&1") == 0 { return 1 }
+    println("      (no zip program here: not checked against one)")
+    return 0
+}
+
 main() {
     fw = spec.init()
     dir0, _e = fs.make_temp_dir("", "grove-insidespec")
@@ -139,9 +146,11 @@ main() {
             spec.assert_str_eq(x.err, "", "the tar read")
             has(names_at(x, "${dir}/sys.tgz", 0), "same.txt:f:5")
             has(names_at(x, "${dir}/sys.tgz/box/deep", 0), "again:l:0")
-            z = inside.look("${dir}/sys.zip")
-            spec.assert_str_eq(z.err, "", "the zip read")
-            has(names_at(z, "${dir}/sys.zip/box", 0), "café.txt:f:5")
+            if zip_here() == 1 {
+                z = inside.look("${dir}/sys.zip")
+                spec.assert_str_eq(z.err, "", "the zip read")
+                has(names_at(z, "${dir}/sys.zip/box", 0), "café.txt:f:5")
+            }
             fs.mkdir_p("${dir}/sys")
             spec.assert_str_eq(inside.take("${dir}/sys.tgz/same.txt", "${dir}/sys/same.txt"), "", "a second name for a file")
             spec.assert_str_eq(body_of("${dir}/sys/same.txt"), "loose", "is the file")
@@ -193,6 +202,7 @@ main() {
             spec.assert_eq(fs.exists("${dir}/safe/f"), 0, "and not above it")
         }
         spec.it("a password is said, not guessed at") callback {
+            if zip_here() == 0 { return }
             _c = os.system("cd '${dir}' && zip -q -P pw locked.zip loose.txt")
             has(names_at(inside.look("${dir}/locked.zip"), "${dir}/locked.zip", 0), "loose.txt:f:5")
             err = inside.take("${dir}/locked.zip/loose.txt", "${dir}/unlocked")

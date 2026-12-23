@@ -7,7 +7,7 @@
 // what lets every module above depend on it.
 
 exports(
-    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, col_title,
+    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
     Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
     selected_count, selection_size, cursor_row, selected_paths, entry_of,
@@ -36,13 +36,14 @@ import inside
 // names the model's column each one sorts by, so a header click and the
 // model's comparator can never disagree about what "size" means.
 
-const NCOLS = 6
+const NCOLS = 7
 const C_NAME = 0
 const C_SIZE = 1
 const C_KIND = 2
 const C_MTIME = 3
 const C_EXT = 4
 const C_TAGS = 5
+const C_MODE = 6
 
 col_title(c: int) -> string {
     if c == C_NAME { return "Name" }
@@ -51,6 +52,7 @@ col_title(c: int) -> string {
     if c == C_MTIME { return "Modified" }
     if c == C_EXT { return "Extension" }
     if c == C_TAGS { return "Tags" }
+    if c == C_MODE { return "Permissions" }
     return ""
 }
 
@@ -60,6 +62,7 @@ col_sort_of(c: int) -> int {
     if c == C_KIND { return model.COL_KIND }
     if c == C_MTIME { return model.COL_MTIME }
     if c == C_EXT { return model.COL_EXT }
+    if c == C_MODE { return model.COL_MODE }
     return model.COL_NAME
 }
 // ── What is one, and what is two ─────────────────────────────────────
@@ -116,6 +119,11 @@ struct Shared {
     // tell it: tags, and when something appeared
     tags: ptr              // path -> tags, where the file could not carry them
     tag_cache: ptr         // path -> tags as read; emptied by every load
+    folder_sizes: int      // 1 to add up what is in every folder shown
+    dir_sizes: ptr         // path -> bytes, "+" after it when not all was read
+    col_quiet: int         // 1 while the app is moving them itself
+    columns: string[]      // the details view's, as columns.columns_text has
+                           // them; none until one was changed
     seen: ptr              // a std.map of path -> first-seen unix seconds
 
     // the look, and the sizes
@@ -129,6 +137,7 @@ struct Shared {
     on_tabs: fn            // not here — see App: the strip is per pane
     tab_menu: int          // the Tab menu, so a set saved at runtime can
                            // be offered there and not only next start
+    cols_menu: int         // the Columns menu, whose marks move
     search_menu: int       // the Search menu, for a search saved at run
                            // time to be offered there too
     actions_menu: int      // the Actions menu, refilled from the selection
@@ -264,6 +273,12 @@ struct App {
     stale: int             // 1 when something has happened there
     stale_since: long      // ms
     looking: int           // 1 while it is being listed again
+
+    // what is in its folders, while it is being added up (sizing)
+    col_off: int[]         // 1 for a column that is hidden
+    sizer: ptr             // a *sizing.Sizer, or null
+    sized_gen: int         // the listing it was done for; -gen when that was
+                           // listed again since
     inside: ptr            // the *inside.Inside of the archive last browsed
 
     // the widgets that follow this state. The grid is a ptr, not a Widget:
@@ -361,6 +376,10 @@ shared_new() -> *Shared {
     s.on_clash = null
     s.tags = map.map_new()
     s.tag_cache = map.map_new()
+    s.folder_sizes = 0
+    s.dir_sizes = map.map_new()
+    s.columns = make([]string, 0)
+    s.col_quiet = 0
     s.seen = map.map_new()
     s.rules = make([]model.ColourRule, 0)
     s.nrules = 0
@@ -369,6 +388,7 @@ shared_new() -> *Shared {
     s.title = 0
     s.tab_menu = 0
     s.search_menu = 0
+    s.cols_menu = 0
     s.actions_menu = 0
     s.name_bar = ui.NO_WIDGET
     s.name_field = ui.NO_WIDGET
@@ -457,6 +477,9 @@ app_new(path: string, shared: *Shared) -> *App {
     a.stale = 0
     a.stale_since = 0
     a.looking = 0
+    a.col_off = make([]int, NCOLS)
+    a.sizer = null
+    a.sized_gen = -1
     a.inside = null
     a.grid = null
     a.crumb = ui.NO_WIDGET
@@ -594,7 +617,8 @@ selection_size(a: *App) -> long {
     for (i = 0; i < a.nrows; i++) {
         if is_selected(a, i) == 0 { continue }
         e = entry_at(a, i)
-        if e.kind != model.KIND_DIR { total = total + e.size }
+        // A folder's is 0 until somebody has added it up.
+        total = total + e.size
     }
     return total
 }

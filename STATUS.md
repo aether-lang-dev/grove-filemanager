@@ -72,10 +72,13 @@ What is left, in the plan's order:
   Closing the window on a job ends it cleanly. Left: being *asked* before
   that (the toolkit cannot hold a window open, GAPS.md), and numbered queues
   side by side: there is one queue, so nothing fights over a disk.
+- **Columns** — a Columns menu shows and hides them, permissions among them;
+  their order and widths are remembered, for both panes, and a configuration
+  can say them (`columns_at`).
 - **Step 13 — look and polish**: dark/light, the theme editor, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **233 unit specs and 161 driver specs** (160 green, one
+Suite at wrap-up: **236 unit specs and 165 driver specs** (164 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
@@ -132,8 +135,10 @@ plan's "streamed async listing" became the session's two-pass listing,
 and the search slices chain the same way; **breadcrumb drop targets**,
 with the sidebar, tabs and folders' rows as well.
 
-Not landed: the background **folder-size column** (per-folder totals);
-**pseudo-paths** (the typed-path edit landed
+The **folder-size column** landed on 2026-12-23: off until asked for
+(View, Folder Sizes), added up in the background.
+
+Not landed: **pseudo-paths** (the typed-path edit landed
 in simpler form — a path state the breadcrumb and the location bar share);
 **out-of-process plugins** — never taken; Grove has no plugin surface.
 

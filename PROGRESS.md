@@ -682,6 +682,23 @@ for the folder to go quiet, but no longer than three seconds.
 The specs move folders between two real volumes: `run_tests.sh` makes a disk
 image, or uses `/dev/shm` on Linux.
 
+## Columns, and what is in a folder
+
+`columns` keeps which there are, their order and widths as one list for both
+panes. The grid is made to look like the list, and a header dragged wider or
+elsewhere is read back into it. The menu's marks are in the labels, since the
+toolkit's items have none.
+
+`sizing` adds folders up, off until it is asked for because it reads all
+there is below. It starts when a listing has been up for a moment, goes a
+slice at a time, and ends when the folder is left. Totals are kept, so
+coming back shows the last one while it is counted again. It stays on one
+volume, and says "+" when it could not read everything.
+
+Permissions cost nothing: `fs.stat` takes as long as `fs.file_stat` did.
+
+The unit specs were run on Linux too (CachyOS, 2026-12-23).
+
 ## Tests
 
 ```

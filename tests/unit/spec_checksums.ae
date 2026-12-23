@@ -51,7 +51,7 @@ main() {
             s = made(dir, all, "sha256")
             spec.assert_eq(checksums.sums_count(s), 4, "the folder is gone into")
             fs.write("${dir}/SHA256SUMS", checksums.sums_text(s))
-            out, _oe = exec("cd '${dir}' && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1 && echo agreed")
+            out, _oe = exec("cd '${dir}' && { shasum -a 256 -c SHA256SUMS || sha256sum -c SHA256SUMS; } >/dev/null 2>&1 && echo agreed")
             spec.assert_true(string.contains(out, "agreed") == 1, "shasum -c")
             c = checked("${dir}/SHA256SUMS")
             spec.assert_str_eq(c.err, "", "read back whole")

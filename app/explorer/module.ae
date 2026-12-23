@@ -31,6 +31,7 @@
 exports(
     explorer, Config, Cmd, cfg_new,
     start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
+    columns_at, folder_sizes_at,
     key, colour_rule, place, favourite, action, hide_action, rename_action,
     group_actions, action_when, apply_mods, saved_search, tab_set,
     run_explorer, expand,
@@ -72,6 +73,7 @@ import ui (Widget, progressbar, window, vstack, hstack, text, text_wrapped, btn,
     each, each_update, each_parent, reorderable, tooltip)
 import model
 import session
+import columns
 import inside
 import views
 import sheets
@@ -113,6 +115,8 @@ struct Config {
     start_hidden: int
     folders_first: int
     units: int
+    columns: string        // "name, size", or "" for all of them
+    folder_sizes: int
     cmds: Cmd[]
     ncmds: int
     // The modify layer, as recorded: the config's block runs before the
@@ -170,6 +174,8 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.start_hidden = 0
     c.folders_first = 1
     c.units = 1024
+    c.columns = ""
+    c.folder_sizes = 0
     c.cmds = make([]Cmd, 0)
     c.ncmds = 0
     c.mods = make([]string, 0)
@@ -214,6 +220,20 @@ show_hidden_at_start(_ctx: ptr) {
 folders_first_at(_ctx: ptr, on: int) {
     c = _ctx as *Config
     c.folders_first = on
+}
+
+// The columns, in their order: columns_at("name, size, modified"). The rest
+// are there to be shown from the Columns menu. What is changed in the window
+// is remembered and wins.
+columns_at(_ctx: ptr, names: string) {
+    c = _ctx as *Config
+    c.columns = string.concat(names, "")
+}
+
+// 1 to add up what is in every folder shown, from the start.
+folder_sizes_at(_ctx: ptr, on: int) {
+    c = _ctx as *Config
+    c.folder_sizes = on
 }
 
 size_units_at(_ctx: ptr, units: int) {
@@ -483,6 +503,10 @@ run_explorer(c: *Config) {
     app.show_hidden = c.start_hidden
     app2.show_hidden = c.start_hidden
     app.shared.size_units = c.units
+    app.shared.folder_sizes = c.folder_sizes
+    if string.length(c.columns) > 0 {
+        app.shared.columns = columns.columns_text(columns.columns_named(c.columns))
+    }
     app.opts.folders_first = c.folders_first
     app2.opts.folders_first = c.folders_first
     app.shared.rules = c.rules
@@ -760,6 +784,8 @@ run_explorer(c: *Config) {
         // however it was started: the first save writes the whole file,
         // and would otherwise write it without them.
         session.memory_restore(app)
+        views.columns_apply(app)
+        views.columns_apply(app2)
         refresh_shelves(shell)
         env_start = os_getenv("EXPLORER_START")
         restored = 0
@@ -1787,6 +1813,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.save_layout")
     add_item(viewm, c, "view.clear_layout")
     add_item(viewm, c, "view.flat")
+    add_item(viewm, c, "view.folder_sizes")
     add_item(viewm, c, "view.toggle_preview")
     add_item(viewm, c, "palette.open")
     add_item(viewm, c, "view.toggle_panes")
@@ -1798,6 +1825,12 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.group_size")
     add_item(viewm, c, "view.group_ext")
     ui.menu_bar_add(bar, viewm)
+
+    // Which columns there are, each with a mark when it is shown.
+    colm = ui.menu("Columns")
+    shell.shared.cols_menu = colm
+    fill_columns_menu(c, shell)
+    ui.menu_bar_add(bar, colm)
 
     panem = ui.menu("Pane")
     add_item(panem, c, "pane.copy_over")
@@ -2036,6 +2069,11 @@ declare_commands(c: *Config, shell: *session.Shell) {
         }))
     register(c, "view.flat", "Flat View", "Cmd+Shift+F", "View",
         ui.command("Flat View", "Cmd+Shift+F", || { session.toggle_flat(session.shell_active(shell)) }))
+    register(c, "view.folder_sizes", "Folder Sizes", "", "View",
+        ui.command("Folder Sizes", "", || {
+            session.sizes_toggle(session.shell_active(shell))
+            session.tab_save(session.shell_active(shell))
+        }))
     register(c, "view.group_none", "No grouping", "Cmd+Shift+G", "View",
         ui.command("No grouping", "Cmd+Shift+G", || { session.set_group(session.shell_active(shell), model.GROUP_NONE) }))
     register(c, "view.group_kind", "Group by kind", "", "View",
@@ -2450,6 +2488,31 @@ actions_tick(c: *Config, shell: *session.Shell) {
     actions_rebuild(c, shell)
 }
 
+fill_columns_menu(c: *Config, shell: *session.Shell) {
+    m = shell.shared.cols_menu
+    if m == 0 { return }
+    ui.menu_clear(m)
+    cols = columns.columns_from(shell.shared.columns)
+    for (i = 0; i < session.NCOLS; i++) {
+        if i == columns.SHOWN_ALWAYS { continue }
+        mark = "   "
+        if cols[columns.columns_place(cols, i)].shown == 1 { mark = "✓ " }
+        column_item(c, shell, m, "${mark}${session.col_title(i)}", i)
+    }
+    ui.menu_separator(m)
+    ui.menu_item(m, "As They Were", || {
+        views.columns_reset(session.shell_active(shell))
+        fill_columns_menu(c, shell)
+    })
+}
+
+column_item(c: *Config, shell: *session.Shell, m: int, label: string, id: int) {
+    ui.menu_item(m, label, || {
+        views.columns_toggle(session.shell_active(shell), id)
+        fill_columns_menu(c, shell)
+    })
+}
+
 // The operations panel, brought up to date. It only reads what the session
 // wrote down between slices: the plan itself is the worker's.
 ops_tick(s: *session.Shared) {
@@ -2501,6 +2564,8 @@ watch_tick(shell: *session.Shell) {
     }
     session.watch_pane(shell.left, busy)
     if shell.n == 2 { session.watch_pane(shell.right, busy) }
+    session.size_pane(shell.left)
+    if shell.n == 2 { session.size_pane(shell.right) }
 }
 
 // ── The keymap ───────────────────────────────────────────────────────

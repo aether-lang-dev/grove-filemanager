@@ -14,6 +14,7 @@
 // here is the pair of panes, which needs them all.
 
 exports(
+    size_pane, size_label, sizes_toggle, C_MODE,
     App, Shared, shared_new, shared_free, app_new, app_free, Shell,
     shell_new, shell_free, shell_active, shell_pane, shell_active_index,
     shell_set_active, shell_toggle, shell_swap, shell_other,
@@ -59,7 +60,7 @@ import tabs
 import fsops
 import inside
 import state (
-    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, col_title,
+    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
     Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
     selected_count, selection_size, cursor_row, selected_paths, entry_of,
@@ -106,6 +107,9 @@ import shelving (
 import dropping (
     take_dropped,     spot_add, spot_clear, carry, SPOT_STASH, SPOT_MARK, SPOT_TAB, SPOT_CRUMB,
     SPOT_PLACE
+)
+import sizing (
+    size_pane, size_label, sizes_toggle
 )
 import finding (
     start_search, stop_search, close_results

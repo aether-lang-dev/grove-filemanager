@@ -22,7 +22,7 @@ exports(
     Entry, entry_blank, entry_is_dir, entry_ext, kind_name,
     format_size, format_date, hhmm, ymd, pad2,
     Folder, folder_new, folder_find, folder_index_of_path,
-    list_folder, list_into, stat_folder, folder_size, join, read_prefix, tag_read, tag_write,
+    list_folder, list_into, stat_folder, join, read_prefix, tag_read, tag_write,
     flatten_into, FLAT_MAX_DEPTH,
     natural_cmp, nat_key, is_digit, fold_case_char, index_of_last, upper_first,
     SortKey, sort_key_new, cmp_entries, cmp_by, sort_indices, sort_by_keys,
@@ -34,7 +34,7 @@ exports(
     ColourRule, colour_rule_new, colour_for,
     tag_colour, tag_first, kind_glyph,
     Kid, build_tree_rows,
-    COL_NAME, COL_SIZE, COL_KIND, COL_MTIME, COL_EXT, COL_HIDDEN
+    COL_NAME, COL_SIZE, COL_KIND, COL_MTIME, COL_EXT, COL_HIDDEN, COL_MODE, mode_text
 )
 
 import std.fs
@@ -61,18 +61,19 @@ struct Entry {
     name: string      // the file's own name, never a path
     path: string      // its full path, parent joined with name
     kind: int         // KIND_FILE / KIND_DIR / KIND_SYMLINK / KIND_OTHER
-    size: long        // bytes; 0 for a directory until folder_size fills it
+    size: long        // bytes; 0 for a directory until sizing fills it
     mtime: long       // modified, unix seconds
     hidden: int       // 1 when the name begins with '.'
     sized: int        // 1 once stat_folder has seen this entry
     idx: int          // its place in the folder's own array
+    mode: int         // permission bits, or 0 when nobody said
     nkey: string      // the name in natural order, precomputed; see nat_key
 }
 
 entry_blank() -> Entry {
     return Entry {
         name: "", path: "", kind: KIND_FILE, size: 0,
-        mtime: 0, hidden: 0, sized: 0, idx: -1, nkey: ""
+        mtime: 0, hidden: 0, sized: 0, idx: -1, mode: 0, nkey: ""
     }
 }
 
@@ -497,45 +498,33 @@ stat_folder(f: *Folder, from: int, to: int) -> int {
     if end < 0 || end > f.count { end = f.count }
     for (i = from; i < end; i++) {
         if f.entries[i].sized == 1 { continue }
-        k, sz, mt, err = fs.file_stat(f.entries[i].path)
-        if string.length(err) != 0 { continue }
-        f.entries[i].size = sz
-        f.entries[i].mtime = mt
-        if k != 0 { f.entries[i].kind = k }
+        st, got, _e = fs.stat(f.entries[i].path, 0)
+        if got != fs.KIND_OK { continue }
+        f.entries[i].size = st.size
+        // A folder's own entry has a size, which is nobody's business.
+        if st.kind == KIND_DIR { f.entries[i].size = 0 }
+        f.entries[i].mtime = st.mtime_ns / 1000000000
+        f.entries[i].mode = st.mode
+        if st.kind != 0 { f.entries[i].kind = st.kind }
         f.entries[i].sized = 1
     }
     return end
 }
 
-// A folder's own size: everything below it, summed. Deliberately a second
-// pass the user asks for — the size column says "…" until then — because
-// walking a tree of 100,000 files is not something to do behind anyone's
-// back. `stop_at` cuts the walk short once the total passes it, for a
-// "bigger than this, I don't care" answer.
-folder_size(path: string, stop_at: long) -> (long, int) {
-    long total = 0
-    stopped = 0
-    lst, _lerr = fs.list_dir(path)
-    if lst == null { return 0, 0 }
-    n = fs.dir_list_count(lst)
-    for (i = 0; i < n; i++) {
-        nm = fs.dir_list_get(lst, i)
-        p = join(path, nm)
-        k, sz, _mt, _e = fs.file_stat(p)
-        if k == KIND_DIR {
-            sub, s2 = folder_size(p, stop_at)
-            total = total + sub
-            stopped = stopped + s2
-        } else {
-            total = total + sz
+// "rwxr-xr-x", as ls has it.
+mode_text(mode: int) -> string {
+    out = ""
+    for (i = 0; i < 9; i++) {
+        bit = (mode >> (8 - i)) & 1
+        ch = "-"
+        if bit == 1 {
+            if i % 3 == 0 { ch = "r" }
+            if i % 3 == 1 { ch = "w" }
+            if i % 3 == 2 { ch = "x" }
         }
-        if stop_at > 0 && total > stop_at {
-            fs.dir_list_free(lst)
-            return total, 1
-        }
+        out = "${out}${ch}"
     }
-    fs.dir_list_free(lst)
-    return total, stopped
+    return out
 }
 
 join(dir: string, name: string) -> string {
@@ -704,6 +693,7 @@ const COL_KIND = 2
 const COL_MTIME = 3
 const COL_EXT = 4
 const COL_HIDDEN = 5
+const COL_MODE = 6
 
 struct SortKey {
     col: int
@@ -729,6 +719,7 @@ cmp_by(a: Entry, b: Entry, col: int, fold: int) -> int {
         if a.size > b.size { return 1 }
         return 0
     }
+    if col == COL_MODE { return a.mode - b.mode }
     if col == COL_KIND {
         r = natural_cmp(kind_label(a), kind_label(b), 1)
         if r != 0 { return r }
@@ -836,6 +827,7 @@ str_component(s: string) -> string {
 key_component(e: Entry, key: SortKey) -> string {
     if key.col == COL_SIZE { return num_component(e.size, key.desc) }
     if key.col == COL_MTIME { return num_component(e.mtime, key.desc) }
+    if key.col == COL_MODE { return num_component(e.mode as long, key.desc) }
     if key.col == COL_HIDDEN { return num_component(e.hidden as long, key.desc) }
     if key.col == COL_KIND { return str_component(nat_key(kind_label(e))) }
     if key.col == COL_EXT { return str_component(nat_key(entry_ext(e))) }

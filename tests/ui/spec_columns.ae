@@ -1,0 +1,236 @@
+// spec_columns — which columns there are, and what is in the folders.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
+            par = uidriver.field_int(w, "parent")
+            pw = 0
+            if par != 0 { pw = uidriver.widget_int_field_by_id(par, "w") }
+            if pw >= 100 { g = uidriver.field_int(w, "id") }
+        }
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gy = uidriver.widget_int_field_by_id(g, "y")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    gh = uidriver.widget_int_field_by_id(g, "h")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        y = uidriver.field_int(w, "y")
+        if x < gx || x > gx + gw { continue }
+        if y < gy || y > gy + gh { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+grid_up(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        id = grid_cell(t)
+        if id != 0 { return id }
+        sleep(100)
+    }
+    return 0
+}
+
+by_id_raw(v: ptr, id: int) -> ptr {
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { return w }
+    }
+    return null
+}
+
+at(name: string) -> string {
+    dir = os_getenv("EXPLORER_START")
+    return "${dir}/${name}"
+}
+
+body_of(path: string) -> string {
+    b, _e = fs.read(path)
+    return b
+}
+
+pick(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(300)
+}
+
+press(label: string) {
+    // The last of the name: the bars that are hidden have a Cancel too, and
+    // the sheet was built after them.
+    id = uidriver.widget_id_last_of("button", label)
+    spec.assert_true(id != 0, "there is a ${label} button")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(500)
+}
+
+// Is something with this text in the window? A dismissed sheet's body is
+// gone from the registry, so this answers "is the sheet up".
+up(t: string) -> int {
+    if uidriver.widget_id_by_text(t) != 0 { return 1 }
+    return 0
+}
+
+
+// Wait for the panel to be up (1) or gone (0). Hidden widgets stay in the
+// tree, so it is the bar's own flag that says.
+panel(want: int) -> int {
+    for (i = 0; i < 100; i++) {
+        id = uidriver.widget_id_by_text("Stop job")
+        bar = uidriver.widget_int_field_by_id(id, "parent")
+        if uidriver.widget_bool_by_id(bar, "visible") == want { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+// Wait for a file to be there (1) or not (0).
+settled(path: string, want: int) -> int {
+    for (i = 0; i < 60; i++) {
+        if fs.exists(path) == want { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+go_into(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    uidriver.post_ok("/widget/${id}/click", "pick ${name}")
+    uidriver.window_key("Return")
+    sleep(500)
+}
+
+
+
+state_has(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        s, _e = fs.read(os_getenv("GROVE_STATE"))
+        if string.contains(s, t) == 1 { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+// Press a header and let go where it was; or drag it.
+tap(label: string) { drag(label, 0) }
+
+drag(label: string, dx: int) {
+    // The first of the name: the pane that is hidden has the same, after it.
+    id = uidriver.widget_id_by_text(label)
+    uidriver.post_ok("/widget/${id}/drag?x=20&y=5&dx=${dx}&dy=0", "the ${label} header")
+    sleep(600)
+}
+
+column_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "the columns") {
+        spec.it("one that is hidden is shown from the menu, and what is in it") callback {
+            spec.assert_eq(grid_cell("Permissions"), 0, "not there to begin with")
+            uidriver.menu_activate_item("   Permissions")
+            uidriver.menu_activate_item("✓ Kind")
+            uidriver.menu_activate_item("✓ Tags")
+            sleep(400)
+            spec.assert_true(grid_up("Permissions") != 0, "its header")
+            spec.assert_true(grid_up("rw-r--r--") != 0, "a file's")
+            spec.assert_true(grid_up("rwxr-xr-x") != 0, "a folder's")
+            spec.assert_eq(grid_cell("Kind"), 0, "and one is hidden")
+        }
+        spec.it("and is remembered") callback {
+            spec.assert_eq(state_has("permissions:100:1"), 1, "shown")
+            spec.assert_eq(state_has("kind:110:0"), 1, "hidden")
+            drag("Modified", 0 - 60)
+            spec.assert_eq(state_has("\"modified:150:1\",\"size:90:1\""), 1, "and where one was dragged to")
+            uidriver.menu_activate_item("As They Were")
+            sleep(400)
+            spec.assert_true(grid_up("Kind") != 0, "back as it was")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+size_specs() {
+    fw = spec.init()
+    fs.write(at("Documents/six hundred"), pad(600))
+    fs.mkdir_p(at("Documents/deep/deeper"))
+    fs.write(at("Documents/deep/deeper/more"), pad(400))
+    spec.describe(fw, "folder sizes") {
+        spec.it("say nothing until they are asked for") callback {
+            uidriver.menu_activate_item("Folder Sizes")
+            spec.assert_true(grid_up_long("0 B") != 0, "the empty one")
+            spec.assert_eq(state_has("\"folder_sizes\":1"), 1, "and that is remembered")
+            n = folder_bytes(at("Documents"))
+            spec.assert_true(n >= 1000, "what is deep in it counts")
+        }
+        spec.it("put the folders in order when they are what is sorted by") callback {
+            fs.write(at("Pictures/heavy"), pad(300000))
+            uidriver.window_key("Cmd+R")
+            sleep(2500)
+            // Twice: the second turns it round.
+            tap("Size")
+            tap("Size")
+            pics = uidriver.widget_int_field_by_id(grid_up("Pictures"), "y")
+            docs = uidriver.widget_int_field_by_id(grid_up("Documents"), "y")
+            none_in = uidriver.widget_int_field_by_id(grid_up("Empty Folder"), "y")
+            spec.assert_true(pics < docs && docs < none_in, "the heaviest first (${pics}, ${docs}, ${none_in})")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+pad(n: int) -> string {
+    s = "x"
+    while string.length(s) < n { s = "${s}${s}" }
+    return string.substring(s, 0, n)
+}
+
+folder_bytes(dir: string) -> long {
+    long total = 0
+    lst, _e = fs.list_dir(dir)
+    for (i = 0; i < fs.dir_list_count(lst); i++) {
+        p = "${dir}/${fs.dir_list_get(lst, i)}"
+        st, _k, _se = fs.stat(p, 0)
+        if st.kind == 2 { total = total + folder_bytes(p) } else { total = total + st.size }
+    }
+    fs.dir_list_free(lst)
+    return total
+}
+
+grid_up_long(t: string) -> int {
+    for (i = 0; i < 60; i++) {
+        id = grid_cell(t)
+        if id != 0 { return id }
+        sleep(100)
+    }
+    return 0
+}
+
+main() {
+    bad = column_specs()
+    bad = bad + size_specs()
+    return bad
+}

@@ -77,6 +77,10 @@ struct Saved {
     stash: string[]
     // the saved selections: name, folder, how many, and that many paths
     picks: string[]
+    // the details view's columns, "size:90:1" each, and whether folders are
+    // added up
+    columns: string[]
+    folder_sizes: int
 
     // the named sets: one name and one active index per set, and every
     // set's paths end to end in `set_paths`
@@ -105,6 +109,8 @@ saved_new() -> *Saved {
     s.bookmarks = make([]string, 0)
     s.stash = make([]string, 0)
     s.picks = make([]string, 0)
+    s.columns = make([]string, 0)
+    s.folder_sizes = -1
     s.set_names = make([]string, 0)
     s.set_active = make([]int, 0)
     s.set_counts = make([]int, 0)
@@ -241,6 +247,9 @@ state_read(path: string) -> *Saved {
     s.bookmarks = read_strings(doc, "bookmarks")
     s.stash = read_strings(doc, "stash")
     s.picks = read_strings(doc, "selections")
+    s.columns = read_strings(doc, "columns")
+    fsv, _fsv = json.object_get(doc, "folder_sizes")
+    if fsv != null { s.folder_sizes = json.json_get_int(fsv) }
     sv, _v = json.object_get(doc, "searches")
     if sv != null {
         n = json.json_array_size(sv)
@@ -373,6 +382,12 @@ state_write(path: string, s: *Saved) -> string {
     picks = json.arr()
     for (i = 0; i < s.picks.len; i++) { _pk = json.push(picks, json.str(s.picks[i])) }
     _pks = json.set(root, "selections", picks)
+    if s.columns.len > 0 {
+        cols = json.arr()
+        for (i = 0; i < s.columns.len; i++) { _co = json.push(cols, json.str(s.columns[i])) }
+        _cos = json.set(root, "columns", cols)
+    }
+    _fz = json.set(root, "folder_sizes", json.from_int(s.folder_sizes))
     sets = json.arr()
     for (i = 0; i < s.set_names.len; i++) {
         st = json.obj()

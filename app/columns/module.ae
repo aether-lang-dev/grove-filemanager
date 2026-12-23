@@ -1,0 +1,133 @@
+// columns — which columns the details view has, in what order and how wide.
+//
+// One set for both panes. It is kept as text in the state file, one column
+// each: "size:90:1" is its name, its width and whether it is shown. A column
+// the text does not name, because it is newer, goes on the end hidden or
+// shown as it is out of the box; a name nobody knows is dropped.
+
+exports(
+    Column, columns_default, columns_from, columns_text, columns_named,
+    columns_show, columns_place, column_name, SHOWN_ALWAYS
+)
+
+import std.string
+import state (
+    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE
+)
+
+const SHOWN_ALWAYS = C_NAME        // a file with no name is nothing to look at
+
+struct Column {
+    id: int                // state's C_*
+    width: int
+    shown: int
+}
+
+// What a column is called in the state file and in a configuration.
+column_name(id: int) -> string {
+    if id == C_NAME { return "name" }
+    if id == C_SIZE { return "size" }
+    if id == C_KIND { return "kind" }
+    if id == C_MTIME { return "modified" }
+    if id == C_EXT { return "extension" }
+    if id == C_TAGS { return "tags" }
+    if id == C_MODE { return "permissions" }
+    return ""
+}
+
+column_id(name: string) -> int {
+    for (i = 0; i < NCOLS; i++) {
+        if string.equals(column_name(i), name) == 1 { return i }
+    }
+    return -1
+}
+
+columns_default() -> Column[] {
+    out = make([]Column, NCOLS)
+    widths = [460, 90, 110, 150, 90, 130, 100]
+    for (i = 0; i < NCOLS; i++) {
+        on = 1
+        if i == C_MODE { on = 0 }
+        out[i] = Column { id: i, width: widths[i], shown: on }
+    }
+    return out
+}
+
+columns_text(cols: Column[]) -> string[] {
+    out = make([]string, cols.len)
+    for (i = 0; i < cols.len; i++) {
+        out[i] = "${column_name(cols[i].id)}:${cols[i].width}:${cols[i].shown}"
+    }
+    return out
+}
+
+columns_from(text: string[]) -> Column[] {
+    base = columns_default()
+    out = make([]Column, NCOLS)
+    used = make([]int, NCOLS)
+    n = 0
+    for (i = 0; i < text.len; i++) {
+        parts = string.string_split(text[i], ":")
+        id = -1
+        w = 0
+        on = 1
+        if string.string_array_size(parts) == 3 {
+            id = column_id(string.string_array_get(parts, 0))
+            got, werr = string.to_int(string.string_array_get(parts, 1))
+            if string.length(werr) == 0 { w = got }
+            if string.equals(string.string_array_get(parts, 2), "0") == 1 { on = 0 }
+        }
+        string.string_array_free(parts)
+        if id < 0 || used[id] == 1 { continue }
+        used[id] = 1
+        if w < 24 || w > 1000 { w = base[id].width }
+        if id == SHOWN_ALWAYS { on = 1 }
+        out[n] = Column { id: id, width: w, shown: on }
+        n = n + 1
+    }
+    for (i = 0; i < NCOLS; i++) {
+        if used[i] == 0 { out[n] = base[i]; n = n + 1 }
+    }
+    return out
+}
+
+// "name, size, modified": those, in that order, and the rest hidden.
+columns_named(names: string) -> Column[] {
+    base = columns_default()
+    parts = string.string_split(names, ",")
+    count = string.string_array_size(parts)
+    text = make([]string, NCOLS)
+    n = 0
+    for (i = 0; i < count && n < NCOLS; i++) {
+        id = column_id(string.to_lower(string.trim(string.string_array_get(parts, i))))
+        if id < 0 { continue }
+        again = 0
+        for (k = 0; k < n; k++) {
+            if string.starts_with(text[k], "${column_name(id)}:") == 1 { again = 1 }
+        }
+        if again == 1 { continue }
+        text[n] = "${column_name(id)}:${base[id].width}:1"
+        n = n + 1
+    }
+    string.string_array_free(parts)
+    out = columns_from(text[0..n])
+    for (i = n; i < NCOLS; i++) {
+        if out[i].id != SHOWN_ALWAYS { out[i].shown = 0 }
+    }
+    return out
+}
+
+columns_show(cols: Column[], id: int, on: int) {
+    if id == SHOWN_ALWAYS { return }
+    for (i = 0; i < cols.len; i++) {
+        if cols[i].id == id { cols[i].shown = on }
+    }
+}
+
+// Where a column is.
+columns_place(cols: Column[], id: int) -> int {
+    for (i = 0; i < cols.len; i++) {
+        if cols[i].id == id { return i }
+    }
+    return -1
+}

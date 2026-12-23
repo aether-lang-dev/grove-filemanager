@@ -32,7 +32,7 @@ import search
 import tabs
 import inside
 import state (
-    NCOLS, App, entry_at, is_selected, set_selected, clear_selection,
+    NCOLS, C_NAME, App, entry_at, is_selected, set_selected, clear_selection,
     set_message, set_status, status_text, count_visible, active_tab,
     tab_label_at, stash_up, in_archive
 )
@@ -543,9 +543,13 @@ cycle_gallery_size(a: *App) {
 // name alone in list and icons.
 apply_view_columns(a: *App) {
     if a.grid == null { return }
-    plain = a.view_mode != 0
-    for (c = 1; c < NCOLS; c++) {
-        ui.datagrid_hide_col(a.grid, c, plain)
+    for (v = 0; v < NCOLS; v++) {
+        // By the column and not by its place: they can be dragged about.
+        c = ui.datagrid_col_model(a.grid, v)
+        if c == C_NAME { continue }
+        off = a.col_off[c]
+        if a.view_mode != 0 { off = 1 }
+        ui.datagrid_hide_col(a.grid, v, off)
     }
 }
 
@@ -1066,6 +1070,7 @@ look_again(a: *App) {
             return
         }
         take_listing(a, got)
+        if a.sized_gen == a.gen { a.sized_gen = 0 - a.gen }
         rebuild(a)
     }
     if _job == 0 { a.looking = 0 }

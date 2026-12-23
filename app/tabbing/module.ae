@@ -567,6 +567,8 @@ tab_save(a: *App) {
     s.bookmarks = keeping.shelf_flat(a.shared.bookmarks)
     s.stash = keeping.shelf_flat(a.shared.stash)
     s.picks = keeping.picks_flat(a.shared.picks)
+    s.columns = a.shared.columns
+    s.folder_sizes = a.shared.folder_sizes
     s.tags = pairs_of(a.shared.tags)
     s.trashed = pairs_of(a.shared.trashed)
     nsearches = saved_search_count(a)
@@ -631,6 +633,8 @@ memory_restore(a: *App) {
     keeping.shelf_from(a.shared.bookmarks, saved.bookmarks)
     keeping.shelf_from(a.shared.stash, saved.stash)
     keeping.picks_from(a.shared.picks, saved.picks)
+    if saved.columns.len > 0 { a.shared.columns = saved.columns }
+    if saved.folder_sizes >= 0 { a.shared.folder_sizes = saved.folder_sizes }
     pairs_into(a.shared.tags, saved.tags)
     pairs_into(a.shared.trashed, saved.trashed)
     // The sets come back with their own names and their paths. The names

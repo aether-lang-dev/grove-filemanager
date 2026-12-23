@@ -12,7 +12,8 @@
 // each other. So the app keeps a flag per row and paints it through
 // cell_style, and the grid's rectangle is left to be the keyboard cursor.
 
-exports(details_grid, apply_selection_painting, selection_style, row_style,
+exports(columns_apply, columns_toggle, columns_reset,
+    details_grid, apply_selection_painting, selection_style, row_style,
     preview_pane, refresh_preview, toggle_preview, looks_like_image, looks_like_text,
     build_gallery, fill_gallery)
 
@@ -26,6 +27,7 @@ import ui
 import ui (vstack, width, min_width, weight, bg_color, font_bold)
 import model
 import session
+import columns
 import inside
 
 // ── The gallery ──────────────────────────────────────────────────────
@@ -146,17 +148,74 @@ details_grid(app: *session.App) -> ptr {
             header_clicked(app, c)
         }
     }
-    _w = ui.datagrid_set_col_width(g, session.C_NAME, 460)
-    _w2 = ui.datagrid_set_col_width(g, session.C_SIZE, 90)
-    _w3 = ui.datagrid_set_col_width(g, session.C_KIND, 110)
-    _w4 = ui.datagrid_set_col_width(g, session.C_MTIME, 150)
-    _w5 = ui.datagrid_set_col_width(g, session.C_EXT, 90)
-    _w6 = ui.datagrid_set_col_width(g, session.C_TAGS, 130)
     app.grid = g
+    columns_apply(app)
+    _r = ui.datagrid_on_col_resize(g, |_c: int, _w: int| { columns_read(app) })
+    _m = ui.datagrid_on_col_move(g, |_from: int, _to: int| { columns_read(app) })
     _d = ui.on_drag(ui.datagrid_widget(g)) callback |phase: int, x: float, y: float| {
         session.carry(app, phase, x as int, y as int)
     }
     return g
+}
+
+// ── The columns ──────────────────────────────────────────────────────
+
+// The grid, made to look as `shared.columns` says.
+columns_apply(app: *session.App) {
+    g = app.grid
+    if g == null { return }
+    cols = columns.columns_from(app.shared.columns)
+    // Moving one calls back as a drag does.
+    app.shared.col_quiet = 1
+    for (i = 0; i < cols.len; i++) {
+        at = i
+        for (v = i; v < cols.len; v++) {
+            if ui.datagrid_col_model(g, v) == cols[i].id { at = v }
+        }
+        if at != i { _m = ui.datagrid_move_col(g, at, i) }
+        _w = ui.datagrid_set_col_width(g, i, cols[i].width)
+        app.col_off[cols[i].id] = 1 - cols[i].shown
+        // Only the details view has more than the name.
+        off = app.col_off[cols[i].id]
+        if app.view_mode != 0 && cols[i].id != session.C_NAME { off = 1 }
+        _h = ui.datagrid_hide_col(g, i, off)
+    }
+    app.shared.col_quiet = 0
+}
+
+// One was dragged wider, or somewhere else: the other pane follows, and it
+// is remembered.
+columns_read(app: *session.App) {
+    if app.shared.col_quiet == 1 { return }
+    was = columns.columns_from(app.shared.columns)
+    now = make([]columns.Column, was.len)
+    for (i = 0; i < was.len; i++) {
+        id = ui.datagrid_col_model(app.grid, i)
+        now[i] = was[columns.columns_place(was, id)]
+        now[i].width = ui.datagrid_col_width(app.grid, i)
+    }
+    app.shared.columns = columns.columns_text(now)
+    columns_changed(app, app)
+}
+
+columns_toggle(app: *session.App, id: int) {
+    cols = columns.columns_from(app.shared.columns)
+    at = columns.columns_place(cols, id)
+    columns.columns_show(cols, id, 1 - cols[at].shown)
+    app.shared.columns = columns.columns_text(cols)
+    columns_changed(app, null)
+}
+
+columns_reset(app: *session.App) {
+    app.shared.columns = columns.columns_text(columns.columns_default())
+    columns_changed(app, null)
+}
+
+columns_changed(app: *session.App, not_this: ptr) {
+    sh = app.shared.shell as *session.Shell
+    if sh.left != not_this { columns_apply(sh.left); session.refresh(sh.left) }
+    if sh.right != not_this { columns_apply(sh.right); session.refresh(sh.right) }
+    session.tab_save(app)
 }
 
 // What a cell says.
@@ -185,7 +244,7 @@ cell_text(app: *session.App, r: int, c: int) -> string {
         return "${pre}${glyph}${e.name}"
     }
     if c == session.C_SIZE {
-        if e.kind == model.KIND_DIR { return "" }
+        if e.kind == model.KIND_DIR { return session.size_label(app, e.path) }
         if e.sized == 0 { return "…" }
         return model.format_size(e.size, app.shared.size_units)
     }
@@ -203,6 +262,10 @@ cell_text(app: *session.App, r: int, c: int) -> string {
     if c == session.C_TAGS {
         return session.tags_for(app, e.path)
     }
+    if c == session.C_MODE {
+        if e.sized == 0 || e.mode == 0 { return "" }
+        return model.mode_text(e.mode)
+    }
     return ""
 }
 
@@ -216,8 +279,7 @@ cell_style(app: *session.App, r: int, c: int) -> string {
     // so a column of tags reads at a glance rather than as a column of
     // words. The selection still wins over it, as it wins over everything.
     if c == session.C_TAGS && string.length(base) == 0 {
-        t, _te = map.get_string(app.shared.tags, session.entry_at(app, r).path)
-        first = model.tag_first(t)
+        first = model.tag_first(session.tags_for(app, session.entry_at(app, r).path))
         if string.length(first) > 0 { base = model.tag_colour(first) }
     }
     if session.is_selected(app, r) == 1 {
