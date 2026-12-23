@@ -5,6 +5,7 @@ import std.spec
 import std.string
 import std.fs
 import std.list
+import pathname
 import model
 import session
 
@@ -18,6 +19,7 @@ row_named(a: *session.App, name: string) -> int {
 app_over(dir: string) -> *session.App {
     a = session.app_new(dir, session.shared_new())
     a.folder = model.list_folder(dir)
+    a.opts.quick = 0       // sorted, and not as the disk has them
     session.rebuild(a)
     return a
 }
@@ -43,7 +45,7 @@ acts_on(a: *session.App) -> string {
 
 main() {
     fw = spec.init()
-    dir, _e = fs.make_temp_dir("", "grove-selspec")
+    dir, _e = pathname.temp_dir("", "grove-selspec")
     for (i = 1; i <= 5; i++) { fs.write("${dir}/n${i}.txt", "n") }
     fs.mkdir_p("${dir}/sub/deep")
     fs.write("${dir}/sub/inner.txt", "inner")
@@ -90,6 +92,25 @@ main() {
             pick(a, "other.txt")
             session.toggle_expand(a, row_named(a, "sub"))
             spec.assert_str_eq(acts_on(a), "n2.txt", "and closing it lets go of what was in it")
+        }
+        spec.it("a tree is in order, however the disk lists it") callback {
+            many, _me = pathname.temp_dir("", "grove-order")
+            names = ["m", "c", "x", "a", "k", "z", "b", "q", "e", "t"]
+            for (i = 0; i < names.len; i++) { fs.write("${many}/${names[i]}", "") }
+            a = app_over(many)
+            // The other way round first, which no disk has them in already.
+            for (i = 0; i < a.folder.count / 2; i++) {
+                e = a.folder.entries[i]
+                a.folder.entries[i] = a.folder.entries[a.folder.count - 1 - i]
+                a.folder.entries[a.folder.count - 1 - i] = e
+            }
+            for (i = 0; i < a.folder.count; i++) { a.folder.entries[i].idx = i }
+            a.tree = 1
+            session.rebuild(a)
+            out = ""
+            for (r = 0; r < a.nrows; r++) { out = "${out}${session.entry_at(a, r).name}" }
+            spec.assert_str_eq(out, "abcekmqtxz", "by name")
+            fs.remove_tree(many)
         }
         spec.it("a folder in an opened folder opens too") callback {
             a = app_over(dir)

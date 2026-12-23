@@ -22,6 +22,7 @@ import std.fs
 import std.string
 import std.map
 import std.encoding
+import pathname
 import model
 import hashing
 
@@ -133,18 +134,18 @@ compare_run(c: *Compare) {
 }
 
 usable(c: *Compare, s: *Side) -> int {
-    k, size, _m, err = fs.file_stat(s.path)
-    if string.length(err) != 0 { c.err = "${fs.path_basename(s.path)} is not there"; return 0 }
+    k, size, _m, err = pathname.look(s.path)
+    if string.length(err) != 0 { c.err = "${pathname.leaf(s.path)} is not there"; return 0 }
     // A link is what it leads to, here: it is only being read.
     if k == model.KIND_SYMLINK {
-        real, _rk, rerr = fs.realpath(s.path)
-        if string.length(rerr) != 0 { c.err = "${fs.path_basename(s.path)} leads nowhere"; return 0 }
+        real, _rk, rerr = pathname.real(s.path)
+        if string.length(rerr) != 0 { c.err = "${pathname.leaf(s.path)} leads nowhere"; return 0 }
         s.path = string.concat(real, "")
-        k2, size2, _m2, _e2 = fs.file_stat(s.path)
+        k2, size2, _m2, _e2 = pathname.look(s.path)
         k = k2
         size = size2
     }
-    if k != model.KIND_FILE { c.err = "${fs.path_basename(s.path)} is not a file"; return 0 }
+    if k != model.KIND_FILE { c.err = "${pathname.leaf(s.path)} is not a file"; return 0 }
     s.size = size
     return 1
 }
@@ -153,11 +154,11 @@ usable(c: *Compare, s: *Side) -> int {
 // is a difference.
 first_difference(c: *Compare) -> long {
     fa = fs.file_open_raw(c.left.path, "rb")
-    if fa == null { c.err = "${fs.path_basename(c.left.path)} cannot be read"; return -1 }
+    if fa == null { c.err = "${pathname.leaf(c.left.path)} cannot be read"; return -1 }
     fb = fs.file_open_raw(c.right.path, "rb")
     if fb == null {
         fs.file_close_raw(fa)
-        c.err = "${fs.path_basename(c.right.path)} cannot be read"
+        c.err = "${pathname.leaf(c.right.path)} cannot be read"
         return -1
     }
     var at: long = 0
@@ -415,10 +416,10 @@ by_bytes(c: *Compare) {
 
 held(c: *Compare, s: *Side, want: int) -> int {
     f = fs.file_open_raw(s.path, "rb")
-    if f == null { c.err = "${fs.path_basename(s.path)} cannot be read"; return 0 }
+    if f == null { c.err = "${pathname.leaf(s.path)} cannot be read"; return 0 }
     data, n, err = fs.pread(f, want, c.base)
     fs.file_close_raw(f)
-    if string.length(err) != 0 { c.err = "${fs.path_basename(s.path)} cannot be read"; return 0 }
+    if string.length(err) != 0 { c.err = "${pathname.leaf(s.path)} cannot be read"; return 0 }
     s.data = data
     s.n = n
     return 1

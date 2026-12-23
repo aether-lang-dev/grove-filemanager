@@ -9,6 +9,7 @@
 import std.spec
 import std.string
 import std.fs
+import pathname
 import model
 import search
 
@@ -196,7 +197,7 @@ filters() {
 
 tree() {
     fw = spec.init()
-    dir, derr = fs.make_temp_dir("", "grove-search")
+    dir, derr = pathname.temp_dir("", "grove-search")
     if string.length(derr) != 0 {
         println("cannot make a fixture directory: ${derr}")
         return 1
@@ -269,7 +270,7 @@ tree() {
             search.search_free(s)
         }
         spec.it("content search reads UTF-16 and Windows-1252, not only bytes") callback {
-            d2, _de = fs.make_temp_dir("", "grove-enc")
+            d2, _de = pathname.temp_dir("", "grove-enc")
             // "a needle" in UTF-16 with its mark, and "café needle" in 1252.
             _w1 = fs.write("${d2}/wide.txt", "\xFF\xFEa\x00 \x00n\x00e\x00e\x00d\x00l\x00e\x00")
             _w2 = fs.write("${d2}/old.txt", "caf\xE9 needle")
@@ -362,6 +363,8 @@ tree() {
             search.search_free(s)
         }
         spec.it("an unreadable folder is skipped, not fatal") callback {
+            // A mode shuts nothing on Windows.
+            if pathname.windows() == 1 { return }
             locked = join(dir, "locked")
             fs.create_dir(locked)
             fs.write(join(locked, "inside.txt"), "x")

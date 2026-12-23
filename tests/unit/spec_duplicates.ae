@@ -4,6 +4,7 @@ import std.spec
 import std.string
 import std.fs
 import std.os (setenv)
+import pathname
 import duplicates
 import fsops
 
@@ -30,7 +31,7 @@ long_text(fill: string, n: int, tail: string) -> string {
 
 main() {
     fw = spec.init()
-    dir, _e = fs.make_temp_dir("", "grove-dups")
+    dir, _e = pathname.temp_dir("", "grove-dups")
     _se = setenv("GROVE_TRASH", "${dir}/bin")
     if string.equals(fsops.trash_dir(), "${dir}/bin") == 0 { return 1 }
     r = "${dir}/r"

@@ -22,6 +22,7 @@ import std.fs
 import std.encoding
 import std.bytes
 import std.map
+import pathname
 import ui
 // The in-block words, bare: a dotted `ui.width(320)` inside a block
 // compiles and sizes nothing.
@@ -518,7 +519,7 @@ refresh_preview(app: *session.App) {
         return
     }
     if inside.is_inside(e.path) == 1 { peek(app, box, e); return }
-    draw_file(app, box, e.path, fs.path_dirname(e.path))
+    draw_file(app, box, e.path, pathname.parent(e.path))
 }
 
 // Several at once: what they come to.
@@ -591,7 +592,7 @@ peek(app: *session.App, box: ui.Widget, e: model.Entry) {
     path = string.concat(e.path, "")
     name = string.concat(e.name, "")
     mine = app.shared.peek_id
-    dir, derr = fs.make_temp_dir("", "grove-peek")
+    dir, derr = pathname.temp_dir("", "grove-peek")
     if string.length(derr) != 0 { add_text(box, derr); return }
     at = "${dir}/${name}"
     halt = heap.new(Peek)
@@ -634,7 +635,7 @@ add_text(box: ui.Widget, label: string) {
 const PAGE_BYTES = 65536   // more than this is drawn as far as this
 
 looks_like_markdown(path: string) -> int {
-    name = string.to_lower(fs.path_basename(path))
+    name = string.to_lower(pathname.leaf(path))
     if string.ends_with(name, ".md") == 1 || string.ends_with(name, ".markdown") == 1 { return 1 }
     if string.ends_with(name, ".mdown") == 1 || string.ends_with(name, ".mkd") == 1 { return 1 }
     return 0
@@ -698,7 +699,7 @@ follow(app: *session.App, beside: string, to: string) {
     cut = string.index_of(to, "#")
     if cut >= 0 { to = string.substring(to, 0, cut) }
     path = typed.tidy(model.join(beside, to))
-    if string.starts_with(to, "/") == 1 { path = typed.tidy(to) }
+    if pathname.is_absolute(to) == 1 { path = typed.tidy(to) }
     if fs.exists(path) == 0 { path = typed.from_address("file://${path}") }
     st, k, _e = fs.stat(path, 1)
     if k != fs.KIND_OK { session.set_message(app, "${path} is not there"); return }
@@ -728,7 +729,7 @@ encoding_label(name: string) -> string {
 // What the choice is kept under: ".txt", or the name of a file with no
 // ending, "Makefile".
 encoding_key(path: string) -> string {
-    name = string.to_lower(fs.path_basename(path))
+    name = string.to_lower(pathname.leaf(path))
     dot = model.index_of_last(name, ".")
     if dot <= 0 { return name }
     return string.substring(name, dot, string.length(name))

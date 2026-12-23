@@ -19,6 +19,7 @@ import std.fs
 import std.list
 import std.string
 import std.map
+import pathname
 import ui
 import model
 import tabs
@@ -41,7 +42,7 @@ bookmark_add(a: *App) {
         return
     }
     kept(a)
-    set_message(a, "Bookmarked ${fs.path_basename(a.path)}")
+    set_message(a, "Bookmarked ${pathname.leaf(a.path)}")
 }
 
 // A heading to put bookmarks under, by dragging them there.
@@ -175,9 +176,9 @@ stash_fill(a: *App) {
     f.entries = make([]model.Entry, n)
     for (i = 0; i < n; i++) {
         path = keeping.shelf_path(s, i)
-        k, size, mtime, _e = fs.file_stat(path)
+        k, size, mtime, _e = pathname.look(path)
         e = model.entry_blank()
-        e.name = string.concat(fs.path_basename(path), "")
+        e.name = string.concat(pathname.leaf(path), "")
         e.path = string.concat(path, "")
         e.kind = k
         if k != model.KIND_DIR { e.size = size }
@@ -213,7 +214,7 @@ prune(a: *App) -> int {
     n = 0
     for (i = keeping.shelf_count(s) - 1; i >= 0; i--) {
         // By stat and not `exists`, which says a broken link is not there.
-        _k, _s, _m, err = fs.file_stat(keeping.shelf_path(s, i))
+        _k, _s, _m, err = pathname.look(keeping.shelf_path(s, i))
         if string.length(err) == 0 { continue }
         keeping.shelf_remove(s, i)
         n = n + 1
@@ -243,15 +244,15 @@ bring(a: *App, op: int, dest: string, all: ptr, unstash: int) -> int {
     paths = list.list_new()
     for (i = 0; i < list.list_size(all); i++) {
         p, _e = list.get_string(all, i)
-        if string.equals(fs.path_dirname(p), dest) == 1 { continue }
+        if string.equals(pathname.parent(p), dest) == 1 { continue }
         if string.equals(p, dest) == 1 || string.starts_with(dest, "${p}/") == 1 {
-            set_message(a, "${fs.path_basename(p)} cannot go inside itself")
+            set_message(a, "${pathname.leaf(p)} cannot go inside itself")
             return 0
         }
         list.list_add(paths, string.concat(p, ""))
     }
     if list.list_size(paths) == 0 {
-        set_message(a, "All of it is in ${fs.path_basename(dest)} already")
+        set_message(a, "All of it is in ${pathname.leaf(dest)} already")
         return 0
     }
     a.shared.pending_cut = 0

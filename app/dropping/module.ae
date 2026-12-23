@@ -20,6 +20,7 @@ import std.fs
 import std.list
 import std.os
 import std.string
+import pathname
 import ui
 import model
 import keeping
@@ -304,8 +305,7 @@ saying(a: *App, d: *Carry) -> string {
     if d.to == TO_NOTHING { return "${what} — let go over a folder, a bookmark or the stash" }
     if d.to == TO_STASH { return "Stash ${what}" }
     if is_trash(d.dest) == 1 { return "Move ${what} to the trash" }
-    name = fs.path_basename(d.dest)
-    if string.equals(d.dest, "/") == 1 { name = "/" }
+    name = pathname.leaf(d.dest)
     if verb(d) == fsops.OP_COPY { return "Copy ${what} to ${name}" }
     key = "Alt"
     if string.equals(os.platform(), "macos") == 1 { key = "Option" }

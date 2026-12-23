@@ -19,6 +19,7 @@ import std.string
 import std.fs
 import std.list
 import std.map
+import pathname
 import ui
 import model
 import search
@@ -199,7 +200,7 @@ show_banner(a: *App) {
 // A folder that is already open in a tab goes to that tab rather than
 // opening a second one, unless the caller asked for a new tab whatever.
 tab_open(a: *App, path: string, background: int, reuse: int) -> int {
-    real, _k, _e = fs.realpath(path)
+    real, _k, _e = pathname.real(path)
     if string.length(real) > 0 { path = real } else { path = inside.real_path(path) }
     if reuse == 1 {
         at = tabs.tabs_index_of_path(a.tabs, path)

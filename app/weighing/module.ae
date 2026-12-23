@@ -24,6 +24,7 @@ import std.map
 import std.set
 import std.time
 import std.bytes
+import pathname
 import model
 
 extern malloc(size: int) -> ptr
@@ -111,7 +112,7 @@ tree_new(path: string) -> *Tree {
     t.bytes = 0
     t.changed = 0
     st, k, _e = fs.stat(path, 1)
-    top = put(t, NONE, fs.path_basename(path), 1, 0, 0)
+    top = put(t, NONE, pathname.leaf(path), 1, 0, 0)
     if k != fs.KIND_OK { t.unread = 1; return t }
     t.dev = st.dev
     if string.equals(path, "/") == 1 {

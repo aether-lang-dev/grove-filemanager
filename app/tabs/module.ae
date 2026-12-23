@@ -36,8 +36,8 @@ exports(
 )
 
 import std.string
-import std.fs
 import std.list
+import pathname
 import model
 
 // ── One tab ──────────────────────────────────────────────────────────
@@ -156,8 +156,7 @@ tab_free(t: *Tab) {
 // name, the root as "/", and nothing at all for an empty path.
 tab_default_name(path: string) -> string {
     if string.length(path) == 0 { return "New tab" }
-    if string.equals(path, "/") == 1 { return "/" }
-    base = fs.path_basename(path)
+    base = pathname.leaf(path)
     if string.length(base) == 0 { return path }
     return base
 }

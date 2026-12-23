@@ -40,6 +40,7 @@ import std.time
 import std.regex
 import std.encoding
 import std.map
+import pathname
 import model
 
 // The kind mask: which kinds a search reports. A bit per kind, AND-ed
@@ -370,9 +371,9 @@ search_slice(s: ptr) -> int {
                 // instead of walking forever.
                 t, terr = fs.readlink(p)
                 if string.length(terr) == 0 && string.length(t) > 0 {
-                    tk, _ts, _tm, _te = fs.file_stat(t)
+                    tk, _ts, _tm, _te = pathname.look(t)
                     if tk == model.KIND_DIR {
-                        rt, _rk, rerr = fs.realpath(t)
+                        rt, _rk, rerr = pathname.real(t)
                         if string.length(rerr) == 0 && string.length(rt) > 0 {
                             if x.visited == null { x.visited = map.map_new() }
                             if map.map_has(x.visited, rt) == 0 {
@@ -397,7 +398,7 @@ search_slice(s: ptr) -> int {
             e.idx = -1
             e.nkey = model.nat_key(nm)
             if string.starts_with(nm, ".") == 1 { e.hidden = 1 }
-            k2, sz, mt, serr = fs.file_stat(p)
+            k2, sz, mt, serr = pathname.look(p)
             if string.length(serr) == 0 {
                 e.size = sz
                 e.mtime = mt

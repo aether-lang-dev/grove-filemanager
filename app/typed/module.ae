@@ -20,6 +20,7 @@ exports(
 import std.string
 import std.fs
 import std.os (os_getenv)
+import pathname
 import model
 import inside
 
@@ -71,10 +72,10 @@ is_name_byte(b: int) -> int {
 expand(p: string) -> string {
     n = string.length(p)
     if n == 0 { return p }
-    home = os_getenv("HOME")
+    home = pathname.home()
     if string.length(home) > 0 {
         if string.equals(p, "~") == 1 { return string.concat(home, "") }
-        if string.starts_with(p, "~/") == 1 { p = "${home}${part(p, 1, n)}" }
+        if string.starts_with(pathname.ours(p), "~/") == 1 { p = "${home}${part(p, 1, n)}" }
     }
     if string.contains(p, "$") == 0 { return p }
     out = ""
@@ -143,7 +144,10 @@ from_address(s: string) -> string {
     if string.starts_with(s, "file://") == 0 { return s }
     p = part(s, 7, string.length(s))
     if string.starts_with(p, "localhost/") == 1 { p = part(p, 9, string.length(p)) }
-    if string.starts_with(p, "/") == 0 { return s }
+    // file:///C:/a is C:/a.
+    bare = part(p, 1, string.length(p))
+    if pathname.windows() == 1 && pathname.is_absolute(bare) == 1 { p = string.concat(bare, "") }
+    if pathname.is_absolute(p) == 0 { return s }
     n = string.length(p)
     out = ""
     from = 0
@@ -161,7 +165,10 @@ from_address(s: string) -> string {
 
 // Without ".", "..", doubled slashes or one at the end.
 tidy(p: string) -> string {
-    parts = string.string_split(p, "/")
+    p = pathname.ours(p)
+    root = pathname.root_of(p)
+    if string.length(root) == 0 { root = "/" }
+    parts = string.string_split(part(p, string.length(root), string.length(p)), "/")
     n = string.string_array_size(parts)
     keep = make([]string, n + 1)
     k = 0
@@ -177,9 +184,12 @@ tidy(p: string) -> string {
     }
     string.string_array_free(parts)
     out = ""
-    for (i = 0; i < k; i++) { out = "${out}/${keep[i]}" }
-    if k == 0 { return "/" }
-    return out
+    for (i = 0; i < k; i++) {
+        if i > 0 { out = "${out}/" }
+        out = "${out}${keep[i]}"
+    }
+    if k == 0 { return root }
+    return pathname.join(root, out)
 }
 
 there(p: string) -> int {
@@ -189,7 +199,8 @@ there(p: string) -> int {
 
 // Where it is from here, taken as a plain path and nothing more.
 from_here(p: string, here: string) -> string {
-    if string.starts_with(p, "/") == 1 { return tidy(p) }
+    p = pathname.ours(p)
+    if pathname.is_absolute(p) == 1 { return tidy(p) }
     return tidy(model.join(here, p))
 }
 
@@ -225,7 +236,7 @@ by_name(t: string, places: Short[]) -> string {
     end = n
     while end > 0 {
         i = shorts_find(places, part(t, 0, end))
-        if i >= 0 { return tidy("${places[i].path}/${part(t, end, n)}") }
+        if i >= 0 { return tidy("${pathname.ours(places[i].path)}/${part(t, end, n)}") }
         end = end - 1
         while end > 0 && string.char_at(t, end) != 47 { end = end - 1 }
     }
@@ -236,10 +247,12 @@ by_name(t: string, places: Short[]) -> string {
 
 // What is being typed: after the last slash, and up to and with it.
 leaf_of(t: string) -> string {
+    t = pathname.ours(t)
     return part(t, model.index_of_last(t, "/") + 1, string.length(t))
 }
 
 stem_of(t: string) -> string {
+    t = pathname.ours(t)
     return part(t, 0, model.index_of_last(t, "/") + 1)
 }
 
@@ -298,6 +311,7 @@ opens(e: model.Entry) -> int {
 // The places whose names could be what is being typed. Only while there is
 // something typed and no slash in it.
 offers_named(places: Short[], typed: string, most: int) -> Offer[] {
+    typed = pathname.ours(typed)
     n = 0
     if string.length(typed) > 0 && string.contains(typed, "/") == 0 {
         for (i = 0; i < places.len; i++) { n = n + starts_like(places[i].name, typed) }

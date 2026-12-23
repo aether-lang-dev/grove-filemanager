@@ -16,7 +16,7 @@ exports(
 
 import std.string
 import std.list
-import std.fs
+import pathname
 
 struct Mark {
     label: string
@@ -79,8 +79,7 @@ shelf_add(s: *Shelf, label: string, path: string) -> int {
 }
 
 own_name(path: string) -> string {
-    if string.equals(path, "/") == 1 { return "/" }
-    return string.concat(fs.path_basename(path), "")
+    return string.concat(pathname.leaf(path), "")
 }
 
 // Put aside to be acted on together, so nothing is in it twice over: a file
@@ -96,11 +95,7 @@ shelf_stash(s: *Shelf, path: string) -> int {
 }
 
 // Is `path` `dir` itself, or anywhere below it?
-inside(path: string, dir: string) -> int {
-    if string.equals(path, dir) == 1 { return 1 }
-    if string.equals(dir, "/") == 1 { return 1 }
-    return string.starts_with(path, "${dir}/")
-}
+inside(path: string, dir: string) -> int { return pathname.under(path, dir) }
 
 shelf_remove(s: *Shelf, i: int) {
     if i < 0 || i >= shelf_count(s) { return }

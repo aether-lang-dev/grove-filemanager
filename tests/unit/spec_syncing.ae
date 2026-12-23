@@ -4,6 +4,7 @@ import std.spec
 import std.string
 import std.fs
 import std.os (setenv)
+import pathname
 import syncing
 import fsops
 
@@ -33,7 +34,7 @@ compared(l: string, r: string) -> *syncing.Sync {
 
 main() {
     fw = spec.init()
-    dir, _e = fs.make_temp_dir("", "grove-syncing")
+    dir, _e = pathname.temp_dir("", "grove-syncing")
     _se = setenv("GROVE_TRASH", "${dir}/bin")
     if string.equals(fsops.trash_dir(), "${dir}/bin") == 0 { return 1 }
     l = "${dir}/left"
@@ -89,6 +90,8 @@ main() {
             spec.assert_true(string.length(compared(l, "${dir}/nowhere").err) > 0, "not there")
         }
         spec.it("a folder it cannot read is not taken for an empty one") callback {
+            // A mode shuts nothing on Windows.
+            if pathname.windows() == 1 { return }
             fs.mkdir_p("${l}/shut")
             fs.mkdir_p("${r}/shut")
             fs.write("${l}/shut/precious", "p")

@@ -12,6 +12,7 @@ import std.string
 import std.list
 import std.fs
 import std.time
+import pathname
 import ui
 import ui (vstack, hstack, text, btn, spacer, textfield, height, width, weight)
 import session
@@ -307,8 +308,8 @@ unpack_selected(app: *session.App) {
     plan = fsops.plan_new()
     for (i = 0; i < paths.len; i++) {
         if packing.can_unpack(paths[i]) == 0 { continue }
-        dir = fs.path_dirname(paths[i])
-        to = model.join(dir, packing.stem_of(fs.path_basename(paths[i])))
+        dir = pathname.parent(paths[i])
+        to = model.join(dir, packing.stem_of(pathname.leaf(paths[i])))
         // Beside what is there, and beside what this same batch will make.
         fsops.plan_add(plan, fsops.OP_UNPACK, paths[i], to, fsops.CLASH_KEEP)
     }
@@ -718,9 +719,9 @@ dups_cell(s: *DupsSheet, r: int, c: int) -> string {
         if duplicates.dup_marked(s.dups, r) == 1 { return "to the trash" }
         return "keep"
     }
-    if c == 1 { return fs.path_basename(path) }
+    if c == 1 { return pathname.leaf(path) }
     if c == 2 {
-        dir = fs.path_dirname(path)
+        dir = pathname.parent(path)
         if string.equals(dir, s.root) == 1 { return "." }
         n = string.length(s.root)
         if string.ends_with(s.root, "/") == 0 { n = n + 1 }
@@ -799,7 +800,7 @@ sums_open(app: *session.App, paths: string[], file: string) {
     sh = ui.sheet_create(title, 900, 480)
     body = vstack(8) {
         if checking == 1 {
-            text("What ${fs.path_basename(file)} says, against the files")
+            text("What ${pathname.leaf(file)} says, against the files")
         } else {
             hstack(8) {
                 height(30)
@@ -1075,7 +1076,7 @@ compare_sheet(shell: *session.Shell) {
 
 // The file's name, or as much of its path as tells it from the other.
 compare_name(s: *CompareSheet, mine: string, other: string) -> string {
-    if string.equals(fs.path_basename(mine), fs.path_basename(other)) == 0 { return fs.path_basename(mine) }
+    if string.equals(pathname.leaf(mine), pathname.leaf(other)) == 0 { return pathname.leaf(mine) }
     return mine
 }
 

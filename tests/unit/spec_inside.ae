@@ -6,6 +6,8 @@ import std.fs
 import std.os
 import std.zip
 import std.tar
+import std.list
+import pathname
 import model
 import packing
 import inside
@@ -85,16 +87,27 @@ looks_right(dir: string, paths: string[], ending: string) {
 }
 
 // Is there a zip program to make one with? Said out loud when there is not.
+// A line of sh, on Windows too, where os.system is cmd.exe: there is an sh
+// there when this is run by run_tests.sh.
+sh(line: string) -> int {
+    argv = list.list_new()
+    list.list_add(argv, "-c")
+    list.list_add(argv, line)
+    rc = os.run("sh", argv, null)
+    list.list_free(argv)
+    return rc
+}
+
 zip_here() -> int {
-    if os.system("command -v zip >/dev/null 2>&1") == 0 { return 1 }
+    if sh("command -v zip >/dev/null 2>&1") == 0 { return 1 }
     println("      (no zip program here: not checked against one)")
     return 0
 }
 
 main() {
     fw = spec.init()
-    dir0, _e = fs.make_temp_dir("", "grove-insidespec")
-    dir, _k, _e2 = fs.realpath(dir0)
+    dir0, _e = pathname.temp_dir("", "grove-insidespec")
+    dir, _k, _e2 = pathname.real(dir0)
     paths = tree(dir)
 
     spec.describe(fw, "paths") {
@@ -141,7 +154,7 @@ main() {
         spec.it("what the system's own zip and tar make") callback {
             fs.symlink("one.txt", "${dir}/box/deep/again")
             fs.hard_link("${dir}/loose.txt", "${dir}/same.txt")
-            _c = os.system("cd '${dir}' && chmod 750 box/café.txt && tar czf sys.tgz ./box loose.txt same.txt && zip -qr sys.zip box loose.txt")
+            _c = sh("cd '${dir}' && chmod 750 box/café.txt && tar czf sys.tgz ./box loose.txt same.txt && zip -qr sys.zip box loose.txt")
             x = inside.look("${dir}/sys.tgz")
             spec.assert_str_eq(x.err, "", "the tar read")
             has(names_at(x, "${dir}/sys.tgz", 0), "same.txt:f:5")
@@ -157,7 +170,9 @@ main() {
             spec.assert_str_eq(inside.take("${dir}/sys.tgz/box", "${dir}/sys/box"), "", "with a link in it")
             to, _te = fs.readlink("${dir}/sys/box/deep/again")
             spec.assert_str_eq(to, "one.txt", "the link")
-            same = os.system("cd '${dir}' && diff -r box sys/box && test -x sys/box/café.txt")
+            kept = " && test -x sys/box/café.txt"
+            if pathname.windows() == 1 { kept = "" }
+            same = sh("cd '${dir}' && diff -r box sys/box${kept}")
             spec.assert_eq(same, 0, "as it was packed, and still may be run")
         }
     }
@@ -181,7 +196,7 @@ main() {
             fs.mkdir_p("${dir}/trick/in")
             fs.symlink("../../loose.txt", "${dir}/trick/in/up")
             fs.symlink("/etc/passwd", "${dir}/trick/abs")
-            _c = os.system("cd '${dir}' && tar cf trick.tar trick")
+            _c = sh("cd '${dir}' && tar cf trick.tar trick")
             err = inside.take("${dir}/trick.tar/trick", "${dir}/tricked")
             spec.assert_eq(string.contains(err, "outside the archive"), 1, "said so: ${err}")
             spec.assert_eq(fs.exists("${dir}/tricked"), 0, "nothing there")
@@ -193,7 +208,7 @@ main() {
             fs.mkdir_p("${dir}/w2/d")
             fs.symlink("..", "${dir}/w1/d")
             fs.write("${dir}/w2/d/f", "through")
-            _c = os.system("cd '${dir}' && tar cf t.tar -C w1 d && tar rf t.tar -C ../'${fs.path_basename(dir)}'/w2 d/f")
+            _c = sh("cd '${dir}' && tar cf t.tar -C w1 d && tar rf t.tar -C ../'${fs.path_basename(dir)}'/w2 d/f")
             x = inside.look("${dir}/t.tar")
             spec.assert_str_eq(names_at(x, "${dir}/t.tar", 1), "d:d:0 f:f:7", "a folder, then")
             fs.mkdir_p("${dir}/safe/here")
@@ -203,7 +218,7 @@ main() {
         }
         spec.it("a password is said, not guessed at") callback {
             if zip_here() == 0 { return }
-            _c = os.system("cd '${dir}' && zip -q -P pw locked.zip loose.txt")
+            _c = sh("cd '${dir}' && zip -q -P pw locked.zip loose.txt")
             has(names_at(inside.look("${dir}/locked.zip"), "${dir}/locked.zip", 0), "loose.txt:f:5")
             err = inside.take("${dir}/locked.zip/loose.txt", "${dir}/unlocked")
             spec.assert_str_eq(err, "loose.txt has a password on it", "why")
@@ -215,7 +230,7 @@ main() {
             spec.assert_eq(string.length(inside.look("${dir}/no.zip").err) > 0, 1, "zip")
             spec.assert_eq(string.length(inside.look("${dir}/no.tar").err) > 0, 1, "tar")
             spec.assert_eq(string.length(inside.look("${dir}/no.tgz").err) > 0, 1, "tgz")
-            _c = os.system("cd '${dir}' && head -c 200 a.tar.gz > cut.tgz && head -c 700 a.zip > cut.zip")
+            _c = sh("cd '${dir}' && head -c 200 a.tar.gz > cut.tgz && head -c 700 a.zip > cut.zip")
             spec.assert_eq(string.length(inside.look("${dir}/cut.tgz").err) > 0, 1, "a cut tgz")
             spec.assert_eq(string.length(inside.look("${dir}/cut.zip").err) > 0, 1, "a cut zip")
         }

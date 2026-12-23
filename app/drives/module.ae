@@ -5,6 +5,7 @@ exports(Drive, drive_wanted, drives_among, drives_now, drives_same)
 
 import std.string
 import std.fs
+import pathname
 
 struct Drive {
     path: string
@@ -14,9 +15,9 @@ struct Drive {
 
 // The root, and what a person has plugged in or connected to: under /Volumes
 // on a Mac, /media and /run/media on Linux, and /mnt where people put their
-// own. The rest of a mount table is the system's.
+// own. The rest of a mount table is the system's. On Windows, every drive.
 drive_wanted(path: string) -> int {
-    if string.equals(path, "/") == 1 || string.equals(path, "/mnt") == 1 { return 1 }
+    if pathname.is_root(path) == 1 || string.equals(path, "/mnt") == 1 { return 1 }
     homes = ["/Volumes/", "/media/", "/run/media/", "/mnt/"]
     for (i = 0; i < homes.len; i++) {
         if string.starts_with(path, homes[i]) == 1 && string.length(path) > string.length(homes[i]) { return 1 }
@@ -34,7 +35,7 @@ drives_among(points: string[]) -> string[] {
         ok = 1
         for (j = 0; j < points.len; j++) {
             if j < i && string.equals(points[i], points[j]) == 1 { ok = 0 }
-            if string.equals(points[j], "/") == 1 || drive_wanted(points[j]) == 0 { continue }
+            if pathname.is_root(points[j]) == 1 || drive_wanted(points[j]) == 0 { continue }
             if string.starts_with(points[i], "${points[j]}/") == 1 { ok = 0 }
         }
         keep[i] = ok
@@ -54,13 +55,18 @@ drives_now() -> Drive[] {
     n, _err = fs.mounts()
     if n < 0 { n = 0 }
     points = make([]string, n)
-    for (i = 0; i < n; i++) { points[i] = string.concat(fs.mount_point(i), "") }
+    for (i = 0; i < n; i++) { points[i] = pathname.ours(string.concat(fs.mount_point(i), "")) }
     want = drives_among(points)
     all = make([]Drive, want.len)
     k = 0
     for (i = 0; i < want.len; i++) {
         tot, fr, _av, serr = fs.statvfs(want[i])
-        if string.length(serr) != 0 { continue }
+        // Aether cannot ask Windows how full a disk is, but it is there.
+        if string.length(serr) != 0 {
+            if pathname.windows() == 0 || fs.exists(want[i]) == 0 { continue }
+            tot = 0
+            fr = 0
+        }
         all[k] = Drive { path: want[i], total: tot, free: fr }
         k = k + 1
     }

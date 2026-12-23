@@ -14,14 +14,16 @@
 import std.spec
 import std.string
 import std.fs
+import pathname
 import model
 import session
 import explorer
+import acting
 
 // A folder with the kinds the conditions talk about: two text files, a
 // markdown file, a subfolder.
 action_fixture() -> string {
-    dir, err = fs.make_temp_dir("", "grove-actions")
+    dir, err = pathname.temp_dir("", "grove-actions")
     if string.length(err) != 0 { return "" }
     fs.write(model.join(dir, "a.txt"), "a")
     fs.write(model.join(dir, "b.txt"), "b")
@@ -220,7 +222,7 @@ condition_specs() {
                 path: "/home/pa/a.txt", name: "a.txt", ext: ".txt", dir: "/home/pa"
             }
             out = explorer.template_expand(
-                "cd \${sel.dir} && open \${sel.path} — \${sel.name}\${sel.ext}", sp)
+                "cd \${sel.dir} && open \${sel.path} — \${sel.name}\${sel.ext}", sp, acting.SH)
             spec.assert_str_eq(out,
                 "cd '/home/pa' && open '/home/pa/a.txt' — 'a.txt''.txt'",
                 "the whole line, filled, each value one word to the shell")
@@ -229,23 +231,23 @@ condition_specs() {
             sp = explorer.SelParts {
                 path: "/t/it's; echo $(id).txt", name: "", ext: "", dir: "/t/with spaces"
             }
-            spec.assert_str_eq(explorer.template_expand("open \${sel.path}", sp),
+            spec.assert_str_eq(explorer.template_expand("open \${sel.path}", sp, acting.SH),
                 "open '/t/it'\\''s; echo $(id).txt'", "quoted, its own quote too")
-            spec.assert_str_eq(explorer.template_expand("touch \${sel.dir}/m", sp),
+            spec.assert_str_eq(explorer.template_expand("touch \${sel.dir}/m", sp, acting.SH),
                 "touch '/t/with spaces'/m", "and a space is only a space")
         }
         spec.it("a name that spells a token is not filled again") callback {
             sp = explorer.SelParts {
                 path: "/t/\${sel.name}", name: "x' ; id '", ext: "", dir: "/t"
             }
-            spec.assert_str_eq(explorer.template_expand("open \${sel.path}", sp),
+            spec.assert_str_eq(explorer.template_expand("open \${sel.path}", sp, acting.SH),
                 "open '/t/\${sel.name}'", "the value is a value")
         }
         spec.it("a token with nothing to fill it reads as empty") callback {
             sp = explorer.SelParts { path: "", name: "", ext: "", dir: "/home/pa" }
-            out = explorer.template_expand("cd \${sel.dir}", sp)
+            out = explorer.template_expand("cd \${sel.dir}", sp, acting.SH)
             spec.assert_str_eq(out, "cd '/home/pa'", "the folder on the screen")
-            out = explorer.template_expand("\${sel.name}", sp)
+            out = explorer.template_expand("\${sel.name}", sp, acting.SH)
             spec.assert_str_eq(out, "''", "and the name is an empty word, not half-substituted")
         }
     }

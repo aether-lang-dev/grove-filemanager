@@ -53,7 +53,7 @@ second_volume() {
             hdiutil attach -quiet -nobrowse -mountpoint "$WORK/second" "$WORK/second.dmg" &&
             OTHER="$WORK/second"
         [ -n "$OTHER" ] && export GROVE_OTHER_VOLUME="$OTHER"
-    elif [ -w /dev/shm ]; then
+    elif [ "$(uname)" = Linux ] && [ -w /dev/shm ]; then
         OTHER="$(mktemp -d /dev/shm/grove-tests.XXXXXX)"
         export GROVE_OTHER_VOLUME="$OTHER"
     fi

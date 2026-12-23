@@ -18,6 +18,7 @@ import std.fs
 import std.list
 import std.time
 import std.map
+import pathname
 import ui
 import model
 import fsops
@@ -210,7 +211,7 @@ rename_at(a: *App, r: int, newname: string) {
 rename_path(a: *App, from: string, newname: string) {
     if keep_out(a) == 1 || string.length(from) == 0 { return }
     path = string.concat(from, "")
-    if string.equals(fs.path_basename(path), newname) == 1 { return }
+    if string.equals(pathname.leaf(path), newname) == 1 { return }
     dst, err = fsops.do_rename(path, newname)
     if string.length(err) != 0 { set_message(a, err); return }
     if moved_to(a.shared, path, dst) == 1 { tab_save(a); shelves_changed(a) }
@@ -224,7 +225,7 @@ new_folder(a: *App) {
     dst, err = fsops.do_new_folder(a.path, "New Folder")
     if string.length(err) != 0 { set_message(a, err); return }
     note_undo(a, fsops.OP_TRASH, dst, "")
-    set_message(a, "New folder ${fs.path_basename(dst)}")
+    set_message(a, "New folder ${pathname.leaf(dst)}")
     reload(a)
 }
 
@@ -233,7 +234,7 @@ new_file(a: *App) {
     dst, err = fsops.do_new_file(a.path, "New File.txt")
     if string.length(err) != 0 { set_message(a, err); return }
     note_undo(a, fsops.OP_TRASH, dst, "")
-    set_message(a, "New file ${fs.path_basename(dst)}")
+    set_message(a, "New file ${pathname.leaf(dst)}")
     reload(a)
 }
 
@@ -248,7 +249,7 @@ duplicate_selected(a: *App) {
     for (i = 0; i < n; i++) {
         src, _e = list.get_string(paths, i)
         fsops.plan_add(p, fsops.OP_COPY, string.concat(src, ""),
-            model.join(a.path, fs.path_basename(src)), fsops.CLASH_KEEP)
+            model.join(a.path, pathname.leaf(src)), fsops.CLASH_KEEP)
     }
     queue_plan(a, p, 0, 0)
 }
@@ -306,7 +307,7 @@ put_back_picked(a: *App) {
         origin, _oe = map.get_string(a.shared.trashed, p)
         if string.length(origin) == 0 { continue }
         to = string.concat(origin, "")
-        dir = fs.path_dirname(to)
+        dir = pathname.parent(to)
         if fs.exists(dir) == 0 { _md = fs.mkdir_p(dir) }
         fsops.plan_add(plan, fsops.OP_MOVE, string.concat(p, ""), to, fsops.CLASH_KEEP)
     }
@@ -328,7 +329,7 @@ begin_batch(a: *App, op: int, destdir: string, paths: ptr) -> int {
     n = list.list_size(paths)
     for (i = 0; i < n; i++) {
         src, _e = list.get_string(paths, i)
-        name = fs.path_basename(src)
+        name = pathname.leaf(src)
         // The plan outlives this call and the list it came from.
         fsops.plan_add(p, op, string.concat(src, ""), model.join(destdir, name), fsops.CLASH_NONE)
     }
@@ -415,7 +416,7 @@ job_note(s: *Shared, j: *Job) {
     total = fsops.plan_total(p)
     if total <= 0 {
         s.job_part = (p.at as float) / (p.n as float)
-        s.job_line = "${word}${which} — ${fs.path_basename(c.src)}"
+        s.job_line = "${word}${which} — ${pathname.leaf(c.src)}"
         return
     }
     done = fsops.plan_copied(p)
@@ -423,7 +424,7 @@ job_note(s: *Shared, j: *Job) {
     s.job_part = (done as float) / (total as float)
     if s.job_part > 1.0 { s.job_part = 1.0 }
     far = "${model.format_size(done, s.size_units)} of ${model.format_size(total, s.size_units)}"
-    s.job_line = "${word}${which} · ${far}${job_pace(s, total - done)} — ${fs.path_basename(c.src)}"
+    s.job_line = "${word}${which} · ${far}${job_pace(s, total - done)} — ${pathname.leaf(c.src)}"
 }
 
 // How fast it goes, looked at about twice a second and evened out: a disk
@@ -516,8 +517,8 @@ job_done(s: *Shared, j: *Job) {
         for (i = 0; i < p.n; i++) {
             c = p.changes[i]
             if c.done == 0 { continue }
-            list.list_add(dirs, fs.path_dirname(c.src))
-            if string.length(c.dst) > 0 { list.list_add(dirs, fs.path_dirname(c.dst)) }
+            list.list_add(dirs, pathname.parent(c.src))
+            if string.length(c.dst) > 0 { list.list_add(dirs, pathname.parent(c.dst)) }
         }
         call(s.on_done, dirs)
     }
@@ -559,7 +560,7 @@ job_record(s: *Shared, j: *Job) -> int {
                 save = 1
             }
             // Undone again, it is back in there.
-            if string.equals(fs.path_dirname(c.dst), fsops.trash_dir()) == 1 {
+            if string.equals(pathname.parent(c.dst), fsops.trash_dir()) == 1 {
                 map.map_put(s.trashed, c.dst, c.src)
                 save = 1
             }
@@ -583,8 +584,8 @@ job_touched(a: *App, j: *Job) -> int {
     for (i = 0; i < p.n; i++) {
         c = p.changes[i]
         if c.done == 0 { continue }
-        if string.equals(fs.path_dirname(c.src), a.path) == 1 { return 1 }
-        if string.equals(fs.path_dirname(c.dst), a.path) == 1 { return 1 }
+        if string.equals(pathname.parent(c.src), a.path) == 1 { return 1 }
+        if string.equals(pathname.parent(c.dst), a.path) == 1 { return 1 }
         if deep == 1 {
             if string.starts_with(c.src, under) == 1 { return 1 }
             if string.starts_with(c.dst, under) == 1 { return 1 }
@@ -600,7 +601,7 @@ job_outcome(j: *Job) -> string {
     done = p.written
     all = p.n
     for (i = 0; i < p.n; i++) {
-        if string.starts_with(fs.path_basename(p.changes[i].dst), fsops.ASIDE) == 0 { continue }
+        if string.starts_with(pathname.leaf(p.changes[i].dst), fsops.ASIDE) == 0 { continue }
         all = all - 1
         if p.changes[i].done == 1 { done = done - 1 }
     }
@@ -692,9 +693,9 @@ jobs_wait_text(s: *Shared, i: int) -> string {
     line = fsops.describe_plan(p)
     if string.length(p.title) > 0 && j.undoing == 0 { line = p.title }
     if p.n > 0 {
-        to = fs.path_dirname(p.changes[0].dst)
+        to = pathname.parent(p.changes[0].dst)
         if p.changes[0].op == fsops.OP_COPY || p.changes[0].op == fsops.OP_MOVE {
-            line = "${line} to ${fs.path_basename(to)}"
+            line = "${line} to ${pathname.leaf(to)}"
         }
     }
     if j.undoing == UNDO { line = "Undo: ${line}" }
@@ -773,8 +774,8 @@ note_undo(a: *App, op: int, src: string, dst: string) {
     // It was done already, and by no job.
     if a.shared.on_done == null { return }
     dirs = list.list_new()
-    list.list_add(dirs, fs.path_dirname(src))
-    if string.length(dst) > 0 { list.list_add(dirs, fs.path_dirname(dst)) }
+    list.list_add(dirs, pathname.parent(src))
+    if string.length(dst) > 0 { list.list_add(dirs, pathname.parent(dst)) }
     call(a.shared.on_done, dirs)
 }
 

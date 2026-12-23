@@ -18,6 +18,7 @@ import std.string
 import std.list
 import std.sort
 import std.time
+import pathname
 import model
 import hashing
 
@@ -103,7 +104,7 @@ sums_of(base: string, paths: string[], algo: string) -> *Sums {
 
 gather(s: *Sums, base: string, path: string, algo: string, depth: int) {
     if s.halt.on == 1 { return }
-    k, _z, _m, err = fs.file_stat(path)
+    k, _z, _m, err = pathname.look(path)
     name = path
     if string.starts_with(path, "${base}/") == 1 {
         name = string.substring(path, string.length(base) + 1, string.length(path))
@@ -129,12 +130,12 @@ gather(s: *Sums, base: string, path: string, algo: string, depth: int) {
 sums_from(file: string) -> *Sums {
     s = blank()
     s.checking = 1
-    k, size, _m, serr = fs.file_stat(file)
+    k, size, _m, serr = pathname.look(file)
     if string.length(serr) != 0 || k != model.KIND_FILE { s.err = "it cannot be read"; return s }
     if size > 67108864 { s.err = "it is too big to be a list of checksums"; return s }
     text, rerr = fs.read(file)
     if string.length(rerr) != 0 { s.err = "it cannot be read"; return s }
-    dir = fs.path_dirname(file)
+    dir = pathname.parent(file)
     from = 0
     n = string.length(text)
     odd = 0
@@ -182,7 +183,7 @@ read_line(s: *Sums, dir: string, file: string, line0: string) -> int {
     // A digest and nothing else: "photo.zip.sha256" is about "photo.zip".
     d = clean_digest(line)
     if string.length(d) > 0 {
-        base = fs.path_basename(file)
+        base = pathname.leaf(file)
         dot = model.index_of_last(base, ".")
         if dot > 0 { return put(s, dir, string.substring(base, 0, dot), d, 0) }
     }
@@ -193,7 +194,7 @@ put(s: *Sums, dir: string, name0: string, digest: string, escaped: int) -> int {
     name = name0
     if escaped == 1 { name = unescape(name) }
     path = name
-    if string.starts_with(name, "/") == 0 { path = model.join(dir, name) }
+    if pathname.is_absolute(name) == 0 { path = model.join(dir, name) }
     add(s, name, path, algo_of(digest), digest)
     if string.length(algo_of(digest)) == 0 { s.rows[s.n - 1].verdict = UNKNOWN }
     return 1
@@ -300,7 +301,7 @@ sums_text(s: *Sums) -> string {
 }
 
 sums_file_name(s: *Sums, algo: string) -> string {
-    if s.n == 1 { return "${fs.path_basename(s.rows[0].path)}.${algo}" }
+    if s.n == 1 { return "${pathname.leaf(s.rows[0].path)}.${algo}" }
     return "${string.to_upper(algo)}SUMS"
 }
 

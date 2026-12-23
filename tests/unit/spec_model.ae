@@ -7,6 +7,7 @@
 import std.spec
 import std.string
 import std.fs
+import pathname
 import model
 
 // ── fixtures ─────────────────────────────────────────────────────────
@@ -83,7 +84,7 @@ natural_order() {
 
 listing() {
     fw = spec.init()
-    dir, derr = fs.make_temp_dir("", "grove-model")
+    dir, derr = pathname.temp_dir("", "grove-model")
     if string.length(derr) != 0 {
         println("cannot make a fixture directory: ${derr}")
         return 1
@@ -159,7 +160,7 @@ listing() {
 
 views() {
     fw = spec.init()
-    dir, derr = fs.make_temp_dir("", "grove-view")
+    dir, derr = pathname.temp_dir("", "grove-view")
     if string.length(derr) != 0 { return 1 }
     make_fixture(dir)
     f = model.list_folder(dir)
@@ -313,7 +314,7 @@ views() {
 
 flat_specs() {
     fw = spec.init()
-    dir, derr = fs.make_temp_dir("", "grove-flat")
+    dir, derr = pathname.temp_dir("", "grove-flat")
     if string.length(derr) != 0 { return 1 }
     fs.write(model.join(dir, "top.txt"), "t")
     fs.create_dir(model.join(dir, "a"))
@@ -398,7 +399,7 @@ flat_specs() {
 // not be read whole to show a page of it.
 prefix_specs() {
     fw = spec.init()
-    dir, err = fs.make_temp_dir("", "grove-prefix")
+    dir, err = pathname.temp_dir("", "grove-prefix")
     if string.length(err) != 0 { return 1 }
 
     spec.describe(fw, "reading only the start of a file") {

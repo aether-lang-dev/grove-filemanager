@@ -22,6 +22,7 @@ import std.fs
 import std.list
 import std.time
 import std.map
+import pathname
 import ui
 import model
 import search
@@ -715,10 +716,10 @@ selected_paths(a: *App) -> ptr {
 
 // Is any folder above this one, up to `top`, in the map?
 under_one(picked: ptr, path: string, top: string) -> int {
-    up = fs.path_dirname(path)
+    up = pathname.parent(path)
     while string.length(up) > string.length(top) {
         if map.map_has(picked, up) == 1 { return 1 }
-        up = fs.path_dirname(up)
+        up = pathname.parent(up)
     }
     return 0
 }
@@ -770,7 +771,7 @@ keep_out(a: *App) -> int {
 // is in.
 real_folder(a: *App) -> string {
     if inside.archive_at(a.path) == 0 { return a.path }
-    return fs.path_dirname(inside.archive_of(a.path))
+    return pathname.parent(inside.archive_of(a.path))
 }
 
 status_text(a: *App) -> string {

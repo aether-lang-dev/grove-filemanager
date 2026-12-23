@@ -32,6 +32,7 @@ import std.string
 import std.fs
 import std.os (os_getenv)
 import std.json
+import pathname
 
 // Bumped when the shape changes, so a file written by an older build can
 // be recognised rather than half-read.
@@ -139,7 +140,7 @@ state_path() -> string {
     if string.length(p) > 0 { return p }
     xdg = os_getenv("XDG_STATE_HOME")
     if string.length(xdg) > 0 { return "${xdg}/grove/state.json" }
-    home = os_getenv("HOME")
+    home = pathname.home()
     if string.length(home) > 0 { return "${home}/.config/grove/state.json" }
     return "grove-state.json"
 }
@@ -424,7 +425,7 @@ state_write(path: string, s: *Saved) -> string {
     text, enc_err = json.encode(root)
     json.json_free(root)
     if string.length(enc_err) != 0 { return enc_err }
-    dir = fs.path_dirname(path)
+    dir = pathname.parent(path)
     if string.length(dir) > 0 { _m = fs.mkdir_p(dir) }
     return fs.write_atomic(path, string.bytes(text))
 }

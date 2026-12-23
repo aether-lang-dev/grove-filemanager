@@ -13,11 +13,12 @@ import std.spec
 import std.string
 import std.fs
 import std.map
+import pathname
 import session
 import model
 
 tree_fixture() -> string {
-    dir, err = fs.make_temp_dir("", "grove-layout")
+    dir, err = pathname.temp_dir("", "grove-layout")
     if string.length(err) != 0 { return "" }
     fs.write(model.join(dir, "top.txt"), "t")
     fs.create_dir(model.join(dir, "a"))

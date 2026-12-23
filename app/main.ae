@@ -5,7 +5,9 @@
 // `my-explorer.ae` imports the explorer, says what it wants differently,
 // and is the program's entry point:
 //
-//   import explorer (*)
+//   import pathname
+import explorer (*)
+import pathname
 //
 //   main() {
 //       explorer("My Files") {
@@ -22,9 +24,15 @@
 // state file, which is not here.
 
 import explorer (*)
+import pathname
 import std.string
-import std.fs
 import std.os (os_getenv, args_count, args_get)
+
+// PowerShell has no touch.
+marker_line() -> string {
+    if pathname.windows() == 1 { return "New-Item -Force \${sel.dir}/grove-marker" }
+    return "touch \${sel.dir}/grove-marker"
+}
 
 main() {
     explorer("Grove") {
@@ -77,7 +85,7 @@ main() {
         // A program of the user's own: drop a marker file in the folder
         // under the cursor. Shown only while exactly one FILE is selected.
         action("tools.marker", "Drop a marker file", "", "program",
-               "touch \${sel.dir}/grove-marker")
+               marker_line())
         action_when("tools.marker", "one", "file", "")
 
         // One of the app's own, re-listed in the Actions menu under a

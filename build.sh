@@ -64,6 +64,19 @@ STAGED="$STAGE/$(basename "$SOURCE")"
 # The toolkit's build.sh writes to build/ relative to the CURRENT directory,
 # so run it from here and the binary lands in this repo's build/ already.
 mkdir -p "$ROOT/build"
+
+# Windows reads a program's narrow strings in the machine's old code page
+# unless the program's manifest says UTF-8, and then a file called café.txt is
+# not found. Aether has that manifest, but neither its Windows release nor
+# aether-ui's build links it, so it is made here. EXTRA_INCLUDES is the one
+# thing aether-ui's build hands to gcc as it stands.
+case "$(uname -s)" in
+    MINGW*|MSYS*)
+        rc="$(dirname "$(dirname "$(command -v ae)")")/share/aether/runtime/windows"
+        (cd "$rc" && windres aether.rc -O coff -o "$ROOT/build/manifest.o")
+        export EXTRA_INCLUDES="$ROOT/build/manifest.o" ;;
+esac
+
 (cd "$ROOT" && "$UI/build.sh" "$STAGED" "$NAME") > "$ROOT/build/.last_build.log" 2>&1 || {
     cat "$ROOT/build/.last_build.log" >&2
     exit 1

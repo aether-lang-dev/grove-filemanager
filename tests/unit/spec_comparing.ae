@@ -3,6 +3,7 @@
 import std.spec
 import std.string
 import std.fs
+import pathname
 import comparing
 
 compared(dir: string, a: string, b: string, spaces: int) -> *comparing.Compare {
@@ -33,7 +34,7 @@ says(c: *comparing.Compare, what: string) -> int {
 
 main() {
     fw = spec.init()
-    dir, _e = fs.make_temp_dir("", "grove-comparing")
+    dir, _e = pathname.temp_dir("", "grove-comparing")
 
     spec.describe(fw, "by lines") {
         spec.it("the same, one changed, one gone, one come") callback {

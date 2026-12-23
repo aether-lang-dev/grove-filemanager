@@ -26,6 +26,7 @@ import std.map
 import std.list
 import std.sort
 import std.time
+import pathname
 import model
 import hashing
 import fsops
@@ -132,7 +133,7 @@ walk_one(d: *Dups) {
         name = string.concat(fs.dir_list_get(lst, i), "")
         if d.hidden == 0 && string.starts_with(name, ".") == 1 { continue }
         path = model.join(dir, name)
-        k, size, mtime, serr = fs.file_stat(path)
+        k, size, mtime, serr = pathname.look(path)
         if string.length(serr) != 0 { d.unread = d.unread + 1; continue }
         if k == model.KIND_DIR {
             if package(name) == 1 { d.packages = d.packages + 1 }
@@ -379,7 +380,7 @@ dup_plan(d: *Dups) -> (*fsops.Plan, int) {
 }
 
 as_it_was(f: File) -> int {
-    k, size, mtime, err = fs.file_stat(f.path)
+    k, size, mtime, err = pathname.look(f.path)
     if string.length(err) != 0 || k != model.KIND_FILE { return 0 }
     if size != f.size || mtime != f.mtime { return 0 }
     return 1

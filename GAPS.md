@@ -338,10 +338,33 @@ window; the slower one is simply slower.
 `os.spawn_detached` starts it and lets it go. The other side of that: the
 app can say it started, not how it ended.
 
-### The terminal kind — on Windows still to come
+### The terminal kind — one way on each system
 
 Terminal.app through AppleScript on a Mac. On Linux `$TERMINAL`, or the first
-that is there of `xdg-terminal-exec` and eight more. Nothing on Windows yet.
+that is there of `xdg-terminal-exec` and eight more. On Windows PowerShell,
+which `start` gives a window of its own; it takes a line of 2,900 letters.
+
+### On Windows, what Aether 0.1020.0 does not do
+
+- **Text is read in the machine's old code page.** Aether has a manifest that
+  says UTF-8 (`runtime/windows/aether.manifest`), and `ae build` links it when
+  `aether_manifest.o` is in its `lib`, but the Windows release has no such file
+  and aether-ui's `build.sh` never links it. Without it a file called
+  `café.txt` cannot be opened, and one that is made gets another name. Grove's
+  `build.sh` makes the object and passes it to gcc in `EXTRA_INCLUDES`. Fix:
+  put the object in the release, and link it in aether-ui.
+- **`fs.statvfs` always fails** ("no statvfs on Windows"). The drives are
+  listed, and not how full they are; `GetDiskFreeSpaceExW` has all three
+  numbers.
+- **`fs.file_stat` follows a link**, where it does not on a Unix. `fs.stat`
+  can be told not to, and Grove uses that throughout (`pathname.look`).
+- **`os.spawn_detached` of PowerShell does nothing and reports nothing**: it is
+  given no console, and PowerShell ends without one. Grove starts it through
+  `conhost.exe --headless`.
+- **`fs.path_dirname("C:/a")` is `C:`**, which is not the drive's root but
+  wherever the program was on it. And on every system `path_basename` and
+  `path_dirname` cut at a backslash, which on a Unix is a letter like any
+  other: `a\b.txt` came out as `b.txt`. `app/pathname` has its own of both.
 
 ### A bar with an Edit menu keeps it — and loses the standard Edit menu
 

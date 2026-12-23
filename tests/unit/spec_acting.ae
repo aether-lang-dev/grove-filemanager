@@ -5,6 +5,7 @@ import std.spec
 import std.string
 import std.list
 import std.fs
+import pathname
 import acting
 import explorer
 import session
@@ -63,33 +64,59 @@ main() {
     spec.describe(fw, "a command line") {
         spec.it("is once for all of them") callback {
             spec.assert_str_eq(
-                acting.command_for("rm \${sel.paths} # \${sel.names} \${sel.count}", paths_of("/a/x y", "/a/it's"), "/a", 0, ""),
+                acting.command_for("rm \${sel.paths} # \${sel.names} \${sel.count}", paths_of("/a/x y", "/a/it's"), "/a", 0, "", acting.SH),
                 "rm '/a/x y' '/a/it'\\''s' # 'x y' 'it'\\''s' 2", "each a word")
         }
         spec.it("or once for each, in a shell of its own") callback {
             spec.assert_str_eq(
-                acting.command_for("cp \${sel.path} \${sel.dir}/b", paths_of("/a/x", "/c/y"), "/z", 1, ""),
+                acting.command_for("cp \${sel.path} \${sel.dir}/b", paths_of("/a/x", "/c/y"), "/z", 1, "", acting.SH),
                 "(cp '/a/x' '/a'/b); (cp '/c/y' '/c'/b)", "in turn")
-            spec.assert_str_eq(acting.command_for("cd \${sel.dir}", paths_of("/a/x", ""), "/z", 1, ""),
+            spec.assert_str_eq(acting.command_for("cd \${sel.dir}", paths_of("/a/x", ""), "/z", 1, "", acting.SH),
                 "cd '/a'", "one needs none")
         }
         spec.it("has the folder on the screen when nothing is selected") callback {
-            spec.assert_str_eq(acting.command_for("cd \${sel.dir}; ls \${sel.paths}", paths_of("", ""), "/z", 0, ""),
+            spec.assert_str_eq(acting.command_for("cd \${sel.dir}; ls \${sel.paths}", paths_of("", ""), "/z", 0, "", acting.SH),
                 "cd '/z'; ls ", "and no words for no files")
         }
         spec.it("has what was typed as one word, whatever that is") callback {
-            spec.assert_str_eq(acting.command_for("ln -s \${sel.path} \${answer}", paths_of("/a", ""), "/", 0, "b; rm \${sel.path}"),
+            spec.assert_str_eq(acting.command_for("ln -s \${sel.path} \${answer}", paths_of("/a", ""), "/", 0, "b; rm \${sel.path}", acting.SH),
                 "ln -s '/a' 'b; rm \${sel.path}'", "not a command, and not filled again")
         }
         spec.it("leaves the shell's own to the shell") callback {
-            spec.assert_str_eq(acting.command_for("\${HOME}/bin/x \${sel.what} \${", paths_of("/a", ""), "/", 0, ""),
+            spec.assert_str_eq(acting.command_for("\${HOME}/bin/x \${sel.what} \${", paths_of("/a", ""), "/", 0, "", acting.SH),
                 "\${HOME}/bin/x \${sel.what} \${", "as it was")
         }
         spec.it("is refused when it is too long to be one") callback {
             l = list.list_new()
             for (i = 0; i < 4000; i++) { list.list_add(l, string.concat("/a/folder/with/a/long/name/number/${i}", "")) }
-            line = acting.command_for("true \${sel.paths}", l, "/", 0, "")
+            line = acting.command_for("true \${sel.paths}", l, "/", 0, "", acting.SH)
             spec.assert_true(string.length(acting.start_program(line)) > 0, "and says so")
+        }
+        spec.it("is written another way for PowerShell") callback {
+            spec.assert_str_eq(
+                acting.command_for("rm \${sel.paths} # \${sel.names} \${sel.count}", paths_of("C:/a/x y", "C:/a/it's"), "C:/a", 0, "", acting.POWER),
+                "rm 'C:\\a\\x y' 'C:\\a\\it''s' # 'x y' 'it''s' 2", "each a word")
+            spec.assert_str_eq(acting.shell_quote("a’; rm b", acting.POWER), "'a’’; rm b'", "a curly quote closes one too")
+            spec.assert_str_eq(
+                acting.command_for("cp \${sel.path} \${sel.dir}/b.\${answer}; ls", paths_of("C:/d/x", ""), "C:/d", 0, "it's", acting.POWER),
+                "cp 'C:\\d\\x' 'C:\\d/b.it''s'; ls", "what runs on is in the same word")
+            spec.assert_str_eq(
+                acting.command_for("cp \${sel.path} b", paths_of("C:/x", "C:/y"), "C:/", 1, "", acting.POWER),
+                "Push-Location; & { cp 'C:\\x' b }; Pop-Location; Push-Location; & { cp 'C:\\y' b }; Pop-Location", "in turn")
+            spec.assert_str_eq(acting.power_coded("aé€😀"), "YQDpAKwgPdgA3g==", "UTF-16, low byte first")
+        }
+        spec.it("is run, whatever is in a name") callback {
+            top, _te = pathname.temp_dir("", "grove acting")
+            odd = "it's \$(x) %TEMP% ’é.txt"
+            fs.write("${top}/${odd}", "yes")
+            line = acting.command_for("cp \${sel.path} \${sel.dir}/\${answer}", paths_of("${top}/${odd}", ""), top, 0, "${odd} 2", acting.shell_here())
+            spec.assert_str_eq(acting.start_program(line), "", "started")
+            for (i = 0; i < 100; i++) {
+                if fs.exists("${top}/${odd} 2") == 1 { break }
+                sleep(100)
+            }
+            spec.assert_eq(fs.exists("${top}/${odd} 2"), 1, "and it did it")
+            fs.remove_tree(top)
         }
         spec.it("reads without quotes in a question") callback {
             spec.assert_str_eq(acting.template_say("Delete \${sel.names}?", paths_of("/a/x y", "/a/z"), "/a"),
@@ -103,7 +130,7 @@ main() {
         }
     }
 
-    dir, _de = fs.make_temp_dir("", "grove-right")
+    dir, _de = pathname.temp_dir("", "grove-right")
     fs.write(model.join(dir, "a.txt"), "a")
     fs.write(model.join(dir, "b.txt"), "b")
     fs.write(model.join(dir, "pic.png"), "p")

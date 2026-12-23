@@ -24,6 +24,7 @@ import std.fs
 import std.string
 import std.map
 import std.sort
+import pathname
 import model
 import fsops
 
@@ -106,8 +107,8 @@ sync_acting(s: *Sync, act: int) -> int {
 sync_compare(s: *Sync) {
     s.n = 0
     s.err = ""
-    l, _lk, _le = fs.realpath(s.left)
-    r, _rk, _re = fs.realpath(s.right)
+    l, _lk, _le = pathname.real(s.left)
+    r, _rk, _re = pathname.real(s.right)
     if string.length(l) == 0 || string.length(r) == 0 {
         s.err = "one of the folders is not there"
     } else if string.equals(l, r) == 1 {
@@ -188,18 +189,18 @@ look(s: *Sync, rel: string, where: string, depth: int) {
     lk = -1
     rk = -1
     if string.equals(where, "r") == 0 {
-        k, z, t, e = fs.file_stat(lp)
+        st, _ok, e = fs.stat(lp, 0)
         if string.length(e) != 0 { alone(s, p, "cannot be read"); return }
-        lk = k
-        p.lsize = z
-        p.ltime = t
+        lk = st.kind
+        p.lsize = st.size
+        p.ltime = st.mtime_ns / 1000000000
     }
     if string.equals(where, "l") == 0 {
-        k, z, t, e = fs.file_stat(rp)
+        st, _ok, e = fs.stat(rp, 0)
         if string.length(e) != 0 { alone(s, p, "cannot be read"); return }
-        rk = k
-        p.rsize = z
-        p.rtime = t
+        rk = st.kind
+        p.rsize = st.size
+        p.rtime = st.mtime_ns / 1000000000
     }
     if odd(lk) == 1 || odd(rk) == 1 { alone(s, p, "a link, left alone"); return }
     if lk == model.KIND_DIR || rk == model.KIND_DIR { p.dir = 1 }

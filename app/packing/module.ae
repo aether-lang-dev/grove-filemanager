@@ -20,6 +20,7 @@ import std.string
 import std.zip
 import std.tar
 import std.zlib
+import pathname
 import model
 
 // The most that is read into memory at once: a gibibyte.
@@ -61,7 +62,7 @@ stem_of(name: string) -> string {
 
 // What to call an archive of these.
 pack_name(paths: string[], ending: string) -> string {
-    if paths.len == 1 { return "${fs.path_basename(paths[0])}${ending}" }
+    if paths.len == 1 { return "${pathname.leaf(paths[0])}${ending}" }
     return "Archive${ending}"
 }
 
@@ -74,13 +75,13 @@ pack(paths: string[], dst: string) -> string {
     if f == FMT_NONE { return "not a kind of archive Grove can make" }
     for (i = 0; i < paths.len; i++) {
         for (j = i + 1; j < paths.len; j++) {
-            if string.equals(fs.path_basename(paths[i]), fs.path_basename(paths[j])) == 1 {
-                return "two of these are called ${fs.path_basename(paths[i])}"
+            if string.equals(pathname.leaf(paths[i]), pathname.leaf(paths[j])) == 1 {
+                return "two of these are called ${pathname.leaf(paths[i])}"
             }
         }
     }
     part = "${dst}.part"
-    if fs.exists(part) == 1 { return "${fs.path_basename(part)} is in the way" }
+    if fs.exists(part) == 1 { return "${pathname.leaf(part)} is in the way" }
     err = ""
     if f == FMT_ZIP { err = pack_zip(paths, part) }
     else if f == FMT_TAR { err = pack_tar(paths, part) }
@@ -100,7 +101,7 @@ pack_zip(paths: string[], part: string) -> string {
     var total: long = 0
     err = ""
     for (i = 0; i < paths.len; i++) {
-        t, e = zip_add(w, paths[i], fs.path_basename(paths[i]), total)
+        t, e = zip_add(w, paths[i], pathname.leaf(paths[i]), total)
         total = t
         if string.length(e) != 0 { err = e; break }
     }
@@ -116,7 +117,7 @@ pack_zip(paths: string[], part: string) -> string {
 // One file or folder into the zip, and everything in it. Returns how many
 // bytes have been read by now.
 zip_add(w: ptr, path: string, name: string, sofar: long) -> (long, string) {
-    k, size, _mt, serr = fs.file_stat(path)
+    k, size, _mt, serr = pathname.look(path)
     if string.length(serr) != 0 { return sofar, string.concat(serr, "") }
     if k == model.KIND_DIR {
         lst, lerr = fs.list_dir(path)
@@ -150,7 +151,7 @@ pack_tar(paths: string[], part: string) -> string {
     if string.length(werr) != 0 { return werr }
     err = ""
     for (i = 0; i < paths.len; i++) {
-        err = tar_add(w, paths[i], fs.path_basename(paths[i]))
+        err = tar_add(w, paths[i], pathname.leaf(paths[i]))
         if string.length(err) != 0 { break }
     }
     if string.length(err) != 0 { tar.writer_abort(w); return err }
@@ -158,7 +159,7 @@ pack_tar(paths: string[], part: string) -> string {
 }
 
 tar_add(w: ptr, path: string, name: string) -> string {
-    k, _size, mtime, serr = fs.file_stat(path)
+    k, _size, mtime, serr = pathname.look(path)
     if string.length(serr) != 0 { return string.concat(serr, "") }
     if k == model.KIND_FILE { return tar.writer_add_file(w, name, path) }
     if k == model.KIND_SYMLINK {
@@ -184,7 +185,7 @@ pack_tgz(paths: string[], part: string) -> string {
     plain = "${part}.tar"
     err = pack_tar(paths, plain)
     if string.length(err) == 0 {
-        _k, size, _m, _e = fs.file_stat(plain)
+        _k, size, _m, _e = pathname.look(plain)
         if size > LIMIT { err = "more than a gigabyte: use a plain tar" }
     }
     if string.length(err) == 0 {
@@ -206,16 +207,16 @@ pack_tgz(paths: string[], part: string) -> string {
 // folder, that folder is what is left, not a folder in a folder. Returns
 // "" or why not, and leaves nothing behind when it is not.
 unpack(path: string, dst: string) -> string {
-    if fs.exists(dst) == 1 { return "${fs.path_basename(dst)} is already there" }
+    if fs.exists(dst) == 1 { return "${pathname.leaf(dst)} is already there" }
     f = format_of(path)
     if f == FMT_NONE { return "not a kind of archive Grove can open" }
-    k, size, _m, serr = fs.file_stat(path)
+    k, size, _m, serr = pathname.look(path)
     if string.length(serr) != 0 { return string.concat(serr, "") }
-    if k != model.KIND_FILE { return "${fs.path_basename(path)} is not a file" }
+    if k != model.KIND_FILE { return "${pathname.leaf(path)} is not a file" }
     if f != FMT_TAR && size > LIMIT { return "more than a gigabyte, which is more than Grove can open" }
 
     part = "${dst}.part"
-    if fs.exists(part) == 1 { return "${fs.path_basename(part)} is in the way" }
+    if fs.exists(part) == 1 { return "${pathname.leaf(part)} is in the way" }
     err = fs.mkdir_p(part)
     if string.length(err) != 0 { return string.concat(err, "") }
     if f == FMT_ZIP {
@@ -253,7 +254,7 @@ settle(part: string, dst: string) -> string {
     if n == 1 { only = model.join(part, fs.dir_list_get(lst, 0)) }
     fs.dir_list_free(lst)
     if string.length(only) > 0 {
-        k, _s, _m, _e = fs.file_stat(only)
+        k, _s, _m, _e = pathname.look(only)
         if k == model.KIND_DIR {
             err = fs.rename(only, dst)
             if string.length(err) != 0 { return err }
@@ -265,7 +266,7 @@ settle(part: string, dst: string) -> string {
 
 unpack_tgz(path: string, part: string) -> string {
     tmp = "${part}.tar"
-    if fs.exists(tmp) == 1 { return "${fs.path_basename(tmp)} is in the way" }
+    if fs.exists(tmp) == 1 { return "${pathname.leaf(tmp)} is in the way" }
     err = gunzip(path, tmp)
     if string.length(err) == 0 { err = tar.extract(tmp, part, tar_options()) }
     kept = string.concat(err, "")

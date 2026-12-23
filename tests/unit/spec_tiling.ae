@@ -6,6 +6,7 @@ import std.string
 import std.fs
 import std.mem
 import std.time
+import pathname
 import weighing
 import tiling
 
@@ -30,8 +31,8 @@ bright(px: ptr, w: int, x: int, y: int) -> int {
 
 main() {
     fw = spec.init()
-    raw, _e = fs.make_temp_dir("", "grove-tile")
-    d, _k, _e2 = fs.realpath(raw)
+    raw, _e = pathname.temp_dir("", "grove-tile")
+    d, _k, _e2 = pathname.real(raw)
     _m = fs.mkdir_p("${d}/in/ner")
     _m2 = fs.mkdir_p("${d}/empty")
     file("${d}/half.mov", 600)

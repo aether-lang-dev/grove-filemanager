@@ -346,7 +346,7 @@ tree_level(entries: Entry[], n: int, o: *ViewOpts, open: string[],
         order[i] = i
         keys[i] = composite_key(kept[i], o)
     }
-    tree_shell_sort(order, kept.len, keys)
+    sort_by_keys(order, kept.len, keys)
     out = make([]Row, 0)
     for (i = 0; i < order.len; i++) {
         e = kept[order[i]]
@@ -393,29 +393,6 @@ tree_push_e(out: Entry[], e: Entry) -> Entry[] {
     for (i = 0; i < out.len; i++) { fresh[i] = out[i] }
     fresh[out.len] = e
     return fresh
-}
-
-tree_shell_sort(order: int[], n: int, keys: string[]) {
-    gap = n / 2
-    while gap >= 1 {
-        i = gap
-        while i < n {
-            tmp = order[i]
-            j = i
-            moved = 0
-            while j >= gap {
-                if string.compare(keys[order[j - gap]], keys[tmp]) > 0 {
-                    order[j] = order[j - gap]
-                    j = j - gap
-                    moved = 1
-                } else { break }
-            }
-            if moved == 0 { break }
-            order[j] = tmp
-            i = i + 1
-        }
-        gap = gap / 2
-    }
 }
 
 // ── Tags ─────────────────────────────────────────────────────────────

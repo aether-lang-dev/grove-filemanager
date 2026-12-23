@@ -16,6 +16,7 @@ exports(map_focus, map_build, map_fill, map_reload, map_touched, map_key, map_lo
 import std.string
 import std.list
 import std.fs
+import pathname
 import ui
 import ui (vstack, hstack, splitview, text, btn, spacer, height, width, weight, min_width, font_size, font_bold, split_set_position)
 import session
@@ -752,7 +753,7 @@ tell_pane(m: *Map) {
     if k != fs.KIND_OK {
         session.clear_selection(a)
         session.set_message(a, "${weighing.tree_name(t, m.pick)} is not there now")
-        list.list_add(m.due, fs.path_dirname(path))
+        list.list_add(m.due, pathname.parent(path))
         look(m)
         return
     }

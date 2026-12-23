@@ -49,6 +49,7 @@ import std.list
 import std.time
 import std.os
 import std.os (os_getenv)
+import pathname
 import ui
 import fsops
 import keeping
@@ -605,10 +606,10 @@ run_explorer(c: *Config) {
     env_start = os_getenv("EXPLORER_START")
     if string.length(env_start) > 0 { start = env_start }
     if string.length(start) == 0 {
-        home = os_getenv("HOME")
+        home = pathname.home()
         if string.length(home) > 0 { start = home } else { start = "/" }
     }
-    start = expand(start)
+    start = pathname.ours(expand(start))
 
     // The shell holds the two panes and the one shared state. One pane at
     // a time to begin with; the toggle splits it.
@@ -942,7 +943,7 @@ run_explorer(c: *Config) {
         ui.on_file_drop(|paths: ptr, n: int| {
             got = list.list_new()
             for (i = 0; i < n; i++) {
-                list.list_add(got, string.concat(string.string_array_get(paths, i), ""))
+                list.list_add(got, pathname.ours(string.concat(string.string_array_get(paths, i), "")))
             }
             session.take_dropped(session.shell_active(shell), got)
         })
@@ -1629,6 +1630,7 @@ drives_draw(shell: *session.Shell, d: *Shown, now: drives.Drive[]) {
 drive_says(v: drives.Drive) -> string {
     long used = 0
     if v.total > 0 { used = (v.total - v.free) * 100 / v.total }
+    if v.total == 0 { return "" }
     return "   ${model.format_size(v.free, 1024)} free · ${used}% used"
 }
 
@@ -1685,9 +1687,9 @@ place_names(c: *Config) -> typed.Short[] {
             expand(string.substring(c.places[i], at + 1, string.length(c.places[i]))))
     }
     l = typed.shorts_add(l, "Trash", fsops.trash_dir())
-    l = typed.shorts_add(l, "Computer", "/")
+    l = typed.shorts_add(l, "Computer", pathname.root_of(pathname.ours(os.temp_dir())))
     if fs.exists("/Volumes") == 1 { l = typed.shorts_add(l, "Volumes", "/Volumes") }
-    l = typed.shorts_add(l, "Temp", os.temp_dir())
+    l = typed.shorts_add(l, "Temp", pathname.ours(os.temp_dir()))
     return l
 }
 
@@ -1708,7 +1710,8 @@ rebuild_crumb(app: *session.App) {
     clear_children(box)
     path = app.path
     if string.length(path) == 0 { return }
-    parts = string.string_split(path, "/")
+    root = pathname.root_of(path)
+    parts = string.string_split(string.substring(path, string.length(root), string.length(path)), "/")
     n = string.string_array_size(parts)
     // A leading empty piece is the root's; the root button stands for it.
     first = 0
@@ -1717,13 +1720,13 @@ rebuild_crumb(app: *session.App) {
     // not inside a builder block, so there is no ambient receiver for a
     // bare `btn(…)` to attach to, and without the handle the buttons would
     // be made and left floating at the end of the window.
-    crumb_to(app, box, "/", "/")
+    crumb_to(app, box, root, root)
     shown_from = first
     if app.crumb_full == 0 && n - first > CRUMB_FIT {
         // The first segments, a fold, and the last few.
         for (i = first; i < first + 2; i++) {
             seg = string.string_array_get(parts, i)
-            prefix = path_upto(parts, i)
+            prefix = path_upto(root, parts, i)
             crumb_to(app, box, seg, prefix)
         }
         btn(box as int, "…") callback {
@@ -1736,7 +1739,7 @@ rebuild_crumb(app: *session.App) {
     for (i = shown_from; i < n; i++) {
         seg = string.string_array_get(parts, i)
         if string.length(seg) == 0 { continue }
-        prefix = path_upto(parts, i)
+        prefix = path_upto(root, parts, i)
         crumb_to(app, box, seg, prefix)
     }
     string.string_array_free(parts)
@@ -1748,14 +1751,12 @@ crumb_to(app: *session.App, box: Widget, label: string, path: string) {
 }
 
 // The path up to and including segment `i`.
-path_upto(parts: ptr, i: int) -> string {
-    out = ""
+path_upto(root: string, parts: ptr, i: int) -> string {
+    out = root
     for (k = 0; k <= i; k++) {
         seg = string.string_array_get(parts, k)
-        if string.length(seg) == 0 { continue }
-        if string.length(out) == 0 { out = "/${seg}" } else { out = "${out}/${seg}" }
+        if string.length(seg) > 0 { out = pathname.join(out, seg) }
     }
-    if string.length(out) == 0 { return "/" }
     return out
 }
 
@@ -1813,7 +1814,7 @@ ask_delete(app: *session.App) {
     what = "${n} items"
     if n == 1 {
         only, _e = list.get_string(paths, 0)
-        what = fs.path_basename(only)
+        what = pathname.leaf(only)
     }
     // Made before its body: a button's closure takes the handle as it is
     // when the button is made, and a 0 taken early dismisses nothing.
@@ -2632,7 +2633,7 @@ run_user_action(c: *Config, at: int, shell: *session.Shell) {
 // be reported is that it started.
 start_action(c: *Config, at: int, a: *session.App, paths: ptr, dir: string, answer: string) {
     cm = c.cmds[at]
-    line = acting.command_for(cm.arg, paths, dir, cm.each, answer)
+    line = acting.command_for(cm.arg, paths, dir, cm.each, answer, acting.shell_here())
     err = ""
     if string.equals(cm.kind, "terminal") == 1 {
         err = acting.start_terminal(line)

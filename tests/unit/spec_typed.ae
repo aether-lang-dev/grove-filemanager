@@ -5,12 +5,13 @@ import std.string
 import std.fs
 import std.os
 import std.os (os_getenv)
+import pathname
 import model
 import typed
 
 made() -> string {
-    dir, _e = fs.make_temp_dir("", "grove-typed")
-    real, _k, _r = fs.realpath(dir)
+    dir, _e = pathname.temp_dir("", "grove-typed")
+    real, _k, _r = pathname.real(dir)
     top = string.concat(real, "")
     fs.mkdir_p("${top}/src/deep")
     fs.mkdir_p("${top}/src-old")
@@ -39,11 +40,11 @@ main() {
             spec.assert_str_eq(typed.resolve("src/deep", top, "", known), "${top}/src/deep", "from here")
             spec.assert_str_eq(typed.resolve("..", "${top}/src", "", known), top, "up")
             spec.assert_str_eq(typed.resolve("${top}//src/./deep/../", "/", "", known), "${top}/src", "in full")
-            spec.assert_str_eq(typed.resolve("../../../../../../../../..", top, "", known), "/", "no further than the top")
+            spec.assert_str_eq(typed.resolve("../../../../../../../../..", top, "", known), pathname.root_of(top), "no further than the top")
             spec.assert_str_eq(typed.resolve("  ", top, "", known), top, "nothing typed is here")
         }
         spec.it("knows ~ and what is in the environment") callback {
-            home = os_getenv("HOME")
+            home = pathname.home()
             _s = os.setenv("GROVE_T", top)
             spec.assert_str_eq(typed.expand("~/x"), "${home}/x", "home")
             spec.assert_str_eq(typed.expand("$GROVE_T/src"), "${top}/src", "a name")

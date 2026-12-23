@@ -933,6 +933,36 @@ now. Linux showed it, in a test that failed one time in a few.
 
 288 unit specs and 232 driver specs.
 
+## Windows (2026-12-23)
+
+Built and tried on Windows 11 for the first time. It built as it was; what
+assumed a Unix is now in one module, `app/pathname`: what a root is, a parent,
+a name, where home is. Grove writes every path with "/", and one from outside
+is turned round as it comes in.
+
+- A person's own actions are run by PowerShell there, with its own quoting: a
+  name is one word to it, whatever is in it. A template that uses a Unix
+  command (`touch`, `chmod`) has to be written for the shell it is run by.
+- The drives are in the sidebar; how full they are is not (`GAPS.md`).
+- `build.sh` makes the program read text as UTF-8, or no file with an accent
+  in its name could be opened.
+- A link is never followed when folders are gone down into.
+- The trash is Grove's own there too, `.Trash` in the home folder, and not the
+  Recycle Bin.
+
+Two faults it brought out were on every system. **The tree was not in order**:
+its sort stopped at the first name already in its place. And a name with a
+backslash in it lost what was before the backslash.
+
+The unit specs pass there: 286 in the last whole run, and the four that still
+had a failure since, one by one. The window specs run, in a session with no
+desktop, and about half of the cases in the first fifteen fail: some wait less
+than that machine needs, and the disk map's canvas is not found at all. Which
+of them are Grove's is the next thing to find out. Nobody has yet looked at
+Grove on a Windows screen.
+
+296 unit specs on a Mac and Linux; 232 driver specs on a Mac and 230 on Linux.
+
 ## Known shortfalls
 
 `GAPS.md` has every one, with the smallest API that would fix it. The two

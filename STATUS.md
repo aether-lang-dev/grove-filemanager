@@ -86,6 +86,9 @@ on an open question to aether-ui; closing it is a one-word edit).
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
 
+Windows: builds and works, unit specs green, window specs not yet
+(`PROGRESS.md`, "Windows"). Use an MSYS2 MINGW64 shell.
+
 Aether: 0.1020.0 or later, as released: it is the first with
 [aether#4171](https://github.com/aether-lang-dev/aether/pull/4171). `build.sh`
 uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was

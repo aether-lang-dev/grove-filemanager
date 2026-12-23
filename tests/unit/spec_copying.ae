@@ -7,6 +7,7 @@ import std.spec
 import std.string
 import std.fs
 import std.os (os_getenv)
+import pathname
 import copying
 import fsops
 import model
@@ -66,7 +67,7 @@ tree(dir: string) -> string {
 
 pieces() {
     fw = spec.init()
-    dir, _e = fs.make_temp_dir("", "grove-copying")
+    dir, _e = pathname.temp_dir("", "grove-copying")
     spec.describe(fw, "copying a piece at a time") {
         spec.it("a big file comes out the same, and says how far it is on the way") callback {
             src = model.join(dir, "big")
@@ -139,7 +140,7 @@ pieces() {
 
 folders() {
     fw = spec.init()
-    dir, _e = fs.make_temp_dir("", "grove-copying")
+    dir, _e = pathname.temp_dir("", "grove-copying")
     spec.describe(fw, "copying a folder") {
         spec.it("links stay links, and permissions and attributes come along") callback {
             t = tree(dir)
@@ -152,7 +153,9 @@ folders() {
             spec.assert_str_eq(a, "deep", "a link to a folder")
             b, _be = fs.readlink(model.join(dst, "to-nothing"))
             spec.assert_str_eq(b, "nowhere", "and one to nothing")
-            spec.assert_eq(mode_of(model.join(dst, "run.sh")), 493, "it can still be run")
+            want = 493
+            if pathname.windows() == 1 { want = 438 }      // which has no such bit
+            spec.assert_eq(mode_of(model.join(dst, "run.sh")), want, "it can still be run")
             spec.assert_eq(same(join2(t, "deep", "one.txt"), join2(dst, "deep", "one.txt")), 1, "what is deep in it")
             v, k, _ve = fs.getxattr(model.join(t, "run.sh"), "user.grove.test")
             if k == fs.KIND_OK {
@@ -193,7 +196,7 @@ folders() {
 
 volumes() {
     fw = spec.init()
-    dir, _e = fs.make_temp_dir("", "grove-copying")
+    dir, _e = pathname.temp_dir("", "grove-copying")
     other = string.concat(os_getenv("GROVE_OTHER_VOLUME"), "")
     spec.describe(fw, "moving to another volume") {
         if string.length(other) == 0 {

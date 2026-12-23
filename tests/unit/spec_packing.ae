@@ -8,6 +8,7 @@ import std.tar
 import packing
 import fsops
 import std.os (setenv)
+import pathname
 
 body_of(p: string) -> string {
     t, _e = fs.read(p)
@@ -50,7 +51,7 @@ there_and_back(dir: string, paths: string[], ending: string) {
 
 main() {
     fw = spec.init()
-    dir, _e = fs.make_temp_dir("", "grove-packing")
+    dir, _e = pathname.temp_dir("", "grove-packing")
     paths = tree(dir)
 
     spec.describe(fw, "there and back") {

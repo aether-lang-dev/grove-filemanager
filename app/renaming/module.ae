@@ -24,6 +24,7 @@ import std.string
 import std.fs
 import std.map
 import std.regex
+import pathname
 import model
 import fsops
 
@@ -106,8 +107,8 @@ rename_preview(paths: string[], r: *Recipe) -> *Preview {
     wants = map.map_new()
     for (i = 0; i < p.n; i++) {
         path = paths[i]
-        old = fs.path_basename(path)
-        dir = fs.path_dirname(path)
+        old = pathname.leaf(path)
+        dir = pathname.parent(path)
         name = old
         if string.length(p.error) == 0 { name = new_name(path, old, dir, r, re, i) }
         p.lines[i] = Line { path: path, dir: dir, old: old, new: name, problem: "" }
@@ -155,7 +156,7 @@ bad_name(name: string) -> string {
 }
 
 new_name(path: string, old: string, dir: string, r: *Recipe, re: ptr, i: int) -> string {
-    k, _sz, mtime, _e = fs.file_stat(path)
+    k, _sz, mtime, _e = pathname.look(path)
     ext = ""
     dot = model.index_of_last(old, ".")
     // A folder has no extension, whatever its name looks like.
@@ -190,7 +191,7 @@ new_name(path: string, old: string, dir: string, r: *Recipe, re: ptr, i: int) ->
         }
         if string.starts_with(rest, "{date}") == 1 { out = "${out}${model.ymd(mtime)}"; at = at + 6; continue }
         if string.starts_with(rest, "{parent}") == 1 {
-            out = "${out}${fs.path_basename(dir)}"
+            out = "${out}${pathname.leaf(dir)}"
             at = at + 8
             continue
         }

@@ -1,0 +1,57 @@
+// spec_pathname — what a path is made of, on a Unix and on Windows. No window.
+
+import std.spec
+import std.string
+import pathname
+
+const NIX = 0
+const WIN = 1
+
+specs() {
+    fw = spec.init()
+    spec.describe(fw, "paths") {
+        spec.it("has / between the parts, whoever wrote it") callback {
+            spec.assert_str_eq(pathname.ours_as("C:\\Users\\nic\\a b.txt", WIN), "C:/Users/nic/a b.txt", "Windows'")
+            spec.assert_str_eq(pathname.ours_as("c:/x", WIN), "C:/x", "a drive is one drive")
+            spec.assert_str_eq(pathname.ours_as("d:", WIN), "D:/", "and is a folder")
+            spec.assert_str_eq(pathname.ours_as("\\\\nas\\films", WIN), "//nas/films", "another machine's")
+            spec.assert_str_eq(pathname.ours_as("/a\\b", NIX), "/a\\b", "a letter of the name on a Unix")
+        }
+        spec.it("knows where a path starts") callback {
+            spec.assert_str_eq(pathname.root_as("/a/b", NIX), "/", "a Unix")
+            spec.assert_str_eq(pathname.root_as("C:/a/b", WIN), "C:/", "a drive")
+            spec.assert_str_eq(pathname.root_as("//nas/films/old", WIN), "//nas/films", "a share")
+            spec.assert_str_eq(pathname.root_as("C:/a", NIX), "", "no drives on a Unix")
+            spec.assert_eq(pathname.is_absolute_as("a/b", WIN), 0, "from here")
+            spec.assert_eq(pathname.is_absolute_as("C:a", WIN), 0, "from wherever that drive is")
+            spec.assert_eq(pathname.is_absolute_as("C:/", WIN), 1, "a drive")
+        }
+        spec.it("goes up as far as the root and no further") callback {
+            spec.assert_str_eq(pathname.parent_as("/a/b", NIX), "/a", "one up")
+            spec.assert_str_eq(pathname.parent_as("/a", NIX), "/", "to the root")
+            spec.assert_str_eq(pathname.parent_as("/", NIX), "/", "and stays")
+            spec.assert_str_eq(pathname.parent_as("C:/a", WIN), "C:/", "to the drive")
+            spec.assert_str_eq(pathname.parent_as("C:/", WIN), "C:/", "and stays")
+            spec.assert_str_eq(pathname.parent_as("//nas/films/old", WIN), "//nas/films", "to the share")
+            spec.assert_str_eq(pathname.parent_as("//nas/films", WIN), "//nas/films", "and stays")
+            spec.assert_str_eq(pathname.parent_as("a", NIX), ".", "a bare name")
+        }
+        spec.it("takes the name off the end") callback {
+            spec.assert_str_eq(pathname.leaf_as("/a/b.txt", NIX), "b.txt", "a file")
+            spec.assert_str_eq(pathname.leaf_as("/a/b\\c.txt", NIX), "b\\c.txt", "a backslash in a name")
+            spec.assert_str_eq(pathname.leaf_as("b.txt", NIX), "b.txt", "a bare name")
+            spec.assert_str_eq(pathname.leaf_as("/", NIX), "/", "the root")
+            spec.assert_str_eq(pathname.leaf_as("C:/", WIN), "C:/", "a drive")
+        }
+        spec.it("knows what is below what") callback {
+            spec.assert_eq(pathname.under("/a/b", "/a"), 1, "below")
+            spec.assert_eq(pathname.under("/a", "/a"), 1, "itself")
+            spec.assert_eq(pathname.under("/ab", "/a"), 0, "only the same letters")
+            spec.assert_eq(pathname.under("/ab", "/"), 1, "the root has everything")
+            spec.assert_eq(pathname.under("C:/ab", "C:/"), 1, "and so has a drive")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() { return specs() }

@@ -3,6 +3,7 @@
 import std.spec
 import std.string
 import std.fs
+import pathname
 import renaming
 import fsops
 
@@ -13,7 +14,7 @@ body_of(p: string) -> string {
 
 // Files called `names`, each holding its own name, and their paths.
 folder(names: string[]) -> (string, string[]) {
-    dir, _e = fs.make_temp_dir("", "grove-renaming")
+    dir, _e = pathname.temp_dir("", "grove-renaming")
     paths = make([]string, names.len)
     for (i = 0; i < names.len; i++) {
         paths[i] = "${dir}/${names[i]}"

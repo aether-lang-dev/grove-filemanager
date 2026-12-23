@@ -8,6 +8,7 @@ exports(view_picture, viewer_key, view_picture_at, picture_picked, looks_like_im
 import std.string
 import std.fs
 import std.mem
+import pathname
 import ui
 import ui (vstack, hstack, text, btn, spacer, height, weight)
 import vg
@@ -25,7 +26,7 @@ const STEP = 60.0              // how far an arrow moves it
 
 // Is this the kind of file a picture viewer would open?
 looks_like_image(path: string) -> int {
-    name = fs.path_basename(path)
+    name = pathname.leaf(path)
     dot = model.index_of_last(name, ".")
     if dot <= 0 { return 0 }
     ext = string.to_lower(string.substring(name, dot + 1, string.length(name)))
@@ -113,10 +114,10 @@ load_run(l: *Load) {
     path = l.path
     dir = ""
     if inside.is_inside(path) == 1 {
-        d, derr = fs.make_temp_dir("", "grove-view")
+        d, derr = pathname.temp_dir("", "grove-view")
         if string.length(derr) != 0 { l.err = string.concat(derr, ""); return }
         dir = string.concat(d, "")
-        path = "${dir}/${fs.path_basename(l.path)}"
+        path = "${dir}/${pathname.leaf(l.path)}"
         l.err = inside.take(l.path, path)
     }
     if string.length(l.err) == 0 { load_read(l, path) }
@@ -156,7 +157,7 @@ load_read(l: *Load, path: string) {
 // One at a time, however fast they are stepped through: the last one asked
 // for is the one that is shown.
 begin(v: *Viewer) {
-    name = fs.path_basename(v.paths[v.at])
+    name = pathname.leaf(v.paths[v.at])
     ui.set_text(v.title, "${name}  (${v.at + 1} of ${v.paths.len})")
     if v.loading == 1 { return }
     v.loading = 1
@@ -438,7 +439,7 @@ view_picture_at(app: *session.App, path: string) {
         if string.equals(paths[k], path) == 1 { at = k }
         k = k + 1
     }
-    if at < 0 { session.set_message(app, "${fs.path_basename(path)} is not listed here now"); return }
+    if at < 0 { session.set_message(app, "${pathname.leaf(path)} is not listed here now"); return }
 
     v = heap.new(Viewer)
     v.app = app

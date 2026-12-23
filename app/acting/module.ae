@@ -11,22 +11,37 @@
 //
 // So a template writes them bare, `open ${sel.path}`, with no quotes of its
 // own; and one that runs into other text still joins up: `${sel.dir}/marker`.
+//
+// The shell is sh, or PowerShell on Windows, where paths go in with "\".
 
 exports(
     SelParts, parts_of, template_expand, template_say, command_for,
-    shell_quote, start_terminal, start_program, terminal_args, TOO_LONG
+    SH, POWER, shell_here, power_coded, shell_quote, start_terminal, start_program,
+    terminal_args, TOO_LONG
 )
 
 import std.string
 import std.list
 import std.fs
+import std.encoding
 import std.os
 import std.os (os_getenv, spawn_detached)
+import pathname
 import model
 
 // Linux takes no more than 128 KB in one argument, and a Mac a million bytes
 // in all of them.
 const TOO_LONG = 120000
+
+// Windows takes 32767 letters, and its own shell, which opens the terminal,
+// 8191. Base64 of UTF-16 is near three for one.
+const TOO_LONG_WINDOWS = 12000
+const TOO_LONG_WINDOWS_TERMINAL = 2900
+
+too_long() -> int {
+    if pathname.windows() == 1 { return TOO_LONG_WINDOWS }
+    return TOO_LONG
+}
 
 struct SelParts {
     path: string
@@ -41,18 +56,8 @@ parts_of(path: string, dir: string) -> SelParts {
     out = SelParts { path: "", name: "", ext: "", dir: dir }
     if string.length(path) == 0 { return out }
     out.path = path
-    slash = model.index_of_last(path, "/")
-    if slash >= 0 {
-        out.name = string.substring(path, slash + 1, string.length(path))
-        out.dir = string.substring(path, 0, slash + 1)
-        // A trailing slash, kept only for the root: "cd /tmp/" reads
-        // wrong where "cd /tmp" reads right.
-        if string.length(out.dir) > 1 && string.ends_with(out.dir, "/") == 1 {
-            out.dir = string.substring(out.dir, 0, string.length(out.dir) - 1)
-        }
-    } else {
-        out.name = path
-    }
+    out.name = pathname.leaf(path)
+    if model.index_of_last(path, "/") >= 0 { out.dir = pathname.parent(path) }
     dot = model.index_of_last(out.name, ".")
     if dot > 0 { out.ext = string.substring(out.name, dot, string.length(out.name)) }
     return out
@@ -60,29 +65,70 @@ parts_of(path: string, dir: string) -> SelParts {
 
 // ── Filling it ───────────────────────────────────────────────────────
 
-// One word to a POSIX shell, whatever is in it: single quotes, inside
-// which nothing is special but a single quote itself.
-shell_quote(v: string) -> string {
-    esc = string.string_replace_all(v, "'", "'\\''")
-    return "'${esc}'"
+// Who is to read what is filled in: a person, a POSIX shell, or PowerShell.
+const SAID = 0
+const SH = 1
+const POWER = 2
+
+// The shell a command line is written for on this machine.
+shell_here() -> int {
+    if pathname.windows() == 1 { return POWER }
+    return SH
+}
+
+// One word to a shell, whatever is in it: single quotes, inside which nothing
+// is special but a single quote itself. PowerShell takes the curly ones for
+// quotes too.
+shell_quote(v: string, shell: int) -> string {
+    if shell == SH {
+        esc = string.string_replace_all(v, "'", "'\\''")
+        return "'${esc}'"
+    }
+    out = string.concat(v, "")
+    marks = ["'", "‘", "’", "‚", "‛"]
+    for (i = 0; i < marks.len; i++) { out = string.replace_all(out, marks[i], "${marks[i]}${marks[i]}") }
+    return "'${out}'"
 }
 
 word(v: string, quoted: int) -> string {
-    if quoted == 1 { return shell_quote(v) }
-    return v
+    if quoted == SAID { return v }
+    return shell_quote(v, quoted)
+}
+
+// A path as a word. Windows' own programs do not all take "/".
+path_word(v: string, quoted: int) -> string {
+    if quoted == POWER { return word(string.replace_all(v, "/", "\\"), quoted) }
+    return word(v, quoted)
 }
 
 all_of(paths: ptr, names: int, quoted: int) -> string {
     out = ""
     gap = " "
-    if quoted == 0 { gap = ", " }
+    if quoted == SAID { gap = ", " }
     for (i = 0; i < list.list_size(paths); i++) {
         p, _e = list.get_string(paths, i)
-        if names == 1 { p = fs.path_basename(p) }
         if i > 0 { out = string.concat(out, gap) }
-        out = string.concat(out, word(p, quoted))
+        if names == 1 { out = string.concat(out, word(pathname.leaf(p), quoted)) }
+        else { out = string.concat(out, path_word(p, quoted)) }
     }
     return out
+}
+
+// How much of this belongs to the word before it.
+runs_on(lit: string) -> int {
+    for (i = 0; i < string.length(lit); i++) {
+        b = string.char_at(lit, i)
+        if b >= 0 && b <= 32 { return i }
+        if string.contains("'\"`$;|&<>(){},", string.from_char(b)) == 1 { return i }
+    }
+    return string.length(lit)
+}
+
+// Two quoted words as one.
+joined(a: string, b: string) -> string {
+    if string.length(b) == 0 { return a }
+    head = string.substring(a, 0, string.length(a) - 1)
+    return "${head}${string.substring(b, 1, string.length(b))}"
 }
 
 // One pass, left to right, so a name that spells a token stays a name. A
@@ -90,28 +136,48 @@ all_of(paths: ptr, names: int, quoted: int) -> string {
 fill(tmpl: string, sp: SelParts, paths: ptr, answer: string, quoted: int) -> string {
     out = ""
     rest = tmpl
+    filled = 0             // `out` ends with a word that was filled in
     while string.length(rest) > 0 {
         at = string.index_of(rest, "\${")
-        if at < 0 { return string.concat(out, rest) }
-        out = string.concat(out, string.substring(rest, 0, at))
+        lit = rest
+        if at >= 0 { lit = string.substring(rest, 0, at) }
+        // sh goes on with a word after its quotes close and PowerShell starts
+        // another, so there what runs on goes inside them.
+        if quoted == POWER && filled == 1 {
+            on = runs_on(lit)
+            if on > 0 {
+                more = shell_quote(string.substring(lit, 0, on), POWER)
+                out = joined(out, more)
+                lit = string.substring(lit, on, string.length(lit))
+            }
+            if string.length(lit) > 0 { filled = 0 }
+        }
+        out = string.concat(out, lit)
+        if at < 0 { return out }
         rest = string.substring(rest, at, string.length(rest))
         end = string.index_of(rest, "}")
         token = ""
         if end > 0 { token = string.substring(rest, 2, end) }
         known = 1
-        if string.equals(token, "sel.path") == 1 { out = string.concat(out, word(sp.path, quoted)) }
-        else if string.equals(token, "sel.name") == 1 { out = string.concat(out, word(sp.name, quoted)) }
-        else if string.equals(token, "sel.ext") == 1 { out = string.concat(out, word(sp.ext, quoted)) }
-        else if string.equals(token, "sel.dir") == 1 { out = string.concat(out, word(sp.dir, quoted)) }
-        else if string.equals(token, "sel.paths") == 1 { out = string.concat(out, all_of(paths, 0, quoted)) }
-        else if string.equals(token, "sel.names") == 1 { out = string.concat(out, all_of(paths, 1, quoted)) }
-        else if string.equals(token, "sel.count") == 1 { out = "${out}${list.list_size(paths)}" }
-        else if string.equals(token, "answer") == 1 { out = string.concat(out, word(answer, quoted)) }
+        plain = 0          // a number, with no quotes round it
+        w = ""
+        if string.equals(token, "sel.path") == 1 { w = path_word(sp.path, quoted) }
+        else if string.equals(token, "sel.name") == 1 { w = word(sp.name, quoted) }
+        else if string.equals(token, "sel.ext") == 1 { w = word(sp.ext, quoted) }
+        else if string.equals(token, "sel.dir") == 1 { w = path_word(sp.dir, quoted) }
+        else if string.equals(token, "sel.paths") == 1 { w = all_of(paths, 0, quoted) }
+        else if string.equals(token, "sel.names") == 1 { w = all_of(paths, 1, quoted) }
+        else if string.equals(token, "sel.count") == 1 { w = "${list.list_size(paths)}"; plain = 1 }
+        else if string.equals(token, "answer") == 1 { w = word(answer, quoted) }
         else { known = 0 }
         // Anything else is the shell's: ${HOME}, say.
         if known == 1 {
+            if quoted == POWER && filled == 1 && plain == 0 { out = joined(out, w) }
+            else { out = string.concat(out, w) }
+            filled = string.ends_with(w, "'")
             rest = string.substring(rest, end + 1, string.length(rest))
         } else {
+            filled = 0
             out = string.concat(out, "\${")
             rest = string.substring(rest, 2, string.length(rest))
         }
@@ -119,15 +185,15 @@ fill(tmpl: string, sp: SelParts, paths: ptr, answer: string, quoted: int) -> str
     return out
 }
 
-template_expand(tmpl: string, sp: SelParts) -> string {
+template_expand(tmpl: string, sp: SelParts, shell: int) -> string {
     one = list.list_new()
     if string.length(sp.path) > 0 { list.list_add(one, sp.path) }
-    return fill(tmpl, sp, one, "", 1)
+    return fill(tmpl, sp, one, "", shell)
 }
 
 // For a person to read: the same, with no quotes.
 template_say(tmpl: string, paths: ptr, dir: string) -> string {
-    return fill(tmpl, parts_of(first(paths), dir), paths, "", 0)
+    return fill(tmpl, parts_of(first(paths), dir), paths, "", SAID)
 }
 
 first(paths: ptr) -> string {
@@ -138,17 +204,19 @@ first(paths: ptr) -> string {
 
 // The whole line: once for all of them, or once for `each`, one after the
 // other in shells of their own, so that a `cd` in one is not in the next.
-command_for(tmpl: string, paths: ptr, dir: string, each: int, answer: string) -> string {
+command_for(tmpl: string, paths: ptr, dir: string, each: int, answer: string, shell: int) -> string {
     n = list.list_size(paths)
-    if each == 0 || n < 2 { return fill(tmpl, parts_of(first(paths), dir), paths, answer, 1) }
+    if each == 0 || n < 2 { return fill(tmpl, parts_of(first(paths), dir), paths, answer, shell) }
     out = ""
     for (i = 0; i < n; i++) {
         p, _e = list.get_string(paths, i)
         one = list.list_new()
         list.list_add(one, p)
         if i > 0 { out = string.concat(out, "; ") }
-        out = "${out}(${fill(tmpl, parts_of(p, dir), one, answer, 1)})"
-        if string.length(out) > TOO_LONG { return out }
+        line = fill(tmpl, parts_of(p, dir), one, answer, shell)
+        if shell == POWER { out = "${out}Push-Location; & { ${line} }; Pop-Location" }
+        else { out = "${out}(${line})" }
+        if string.length(out) > too_long() { return out }
     }
     return out
 }
@@ -175,9 +243,54 @@ let_go(prog: string, argv: ptr) -> string {
     return err
 }
 
+// PowerShell takes a line as base64 of UTF-16, which is what spares it from
+// being read, and unquoted, by anything on the way.
+power_coded(line: string) -> string {
+    n = string.length(line)
+    wide = make([]byte, n * 2 + 2)
+    k = 0
+    i = 0
+    while i < n {
+        b = string.char_at(line, i) & 255
+        more = 0
+        c = b
+        if b >= 240 { more = 3; c = b & 7 }
+        else if b >= 224 { more = 2; c = b & 15 }
+        else if b >= 192 { more = 1; c = b & 31 }
+        i = i + 1
+        while more > 0 && i < n {
+            c = c * 64 + (string.char_at(line, i) & 63)
+            i = i + 1
+            more = more - 1
+        }
+        if c > 65535 {
+            c = c - 65536
+            high = 55296 + c / 1024
+            wide[k] = high & 255
+            wide[k + 1] = high / 256
+            k = k + 2
+            c = 56320 + (c & 1023)
+        }
+        wide[k] = c & 255
+        wide[k + 1] = c / 256
+        k = k + 2
+    }
+    return encoding.base64_encode_padded(wide[0..k])
+}
+
 start_program(line: string) -> string {
-    if string.length(line) > TOO_LONG { return "that is too many for one command" }
+    if string.length(line) > too_long() { return "that is too many for one command" }
     argv = list.list_new()
+    if pathname.windows() == 1 {
+        // PowerShell does nothing at all without a console, and says nothing
+        // about it: this gives it one that is not shown.
+        list.list_add(argv, "--headless")
+        list.list_add(argv, "powershell.exe")
+        list.list_add(argv, "-NoProfile")
+        list.list_add(argv, "-EncodedCommand")
+        list.list_add(argv, power_coded(line))
+        return let_go("conhost.exe", argv)
+    }
     list.list_add(argv, "-c")
     list.list_add(argv, line)
     return let_go("/bin/sh", argv)
@@ -187,7 +300,16 @@ start_program(line: string) -> string {
 // a window of its own; elsewhere the first terminal there is runs it, and
 // stays open in a shell.
 start_terminal(line: string) -> string {
-    if string.length(line) > TOO_LONG { return "that is too many for one command" }
+    if string.length(line) > too_long() { return "that is too many for one command" }
+    if pathname.windows() == 1 {
+        if string.length(line) > TOO_LONG_WINDOWS_TERMINAL { return "that is too many for one command" }
+        // `start` gives it a window: this program has none to share.
+        argv = list.list_new()
+        words = ["/d", "/c", "start", "Grove terminal", "powershell.exe", "-NoExit", "-EncodedCommand"]
+        for (i = 0; i < words.len; i++) { list.list_add(argv, words[i]) }
+        list.list_add(argv, power_coded(line))
+        return let_go("cmd.exe", argv)
+    }
     if string.equals(os.platform(), "macos") == 1 {
         if has_control(line) == 1 {
             return "the name holds a control character, which Terminal would act on"
@@ -204,7 +326,7 @@ start_terminal(line: string) -> string {
     for (i = 0; i < string.string_array_size(names); i++) {
         name = string.string_array_get(names, i)
         prog = on_path(name)
-        if string.length(prog) > 0 { return let_go(prog, terminal_args(fs.path_basename(name), line)) }
+        if string.length(prog) > 0 { return let_go(prog, terminal_args(pathname.leaf(name), line)) }
     }
     return "there is no terminal that Grove knows of: set TERMINAL to yours"
 }
@@ -223,11 +345,11 @@ terminal_args(name: string, line: string) -> ptr {
 
 on_path(name: string) -> string {
     if string.length(name) == 0 { return "" }
-    if string.starts_with(name, "/") == 1 {
+    if pathname.is_absolute(name) == 1 {
         if fs.exists(name) == 1 { return name }
         return ""
     }
-    dirs = string.split(os_getenv("PATH"), ":")
+    dirs = string.split(os_getenv("PATH"), pathname.list_mark())
     for (i = 0; i < string.string_array_size(dirs); i++) {
         p = model.join(string.string_array_get(dirs, i), name)
         if fs.exists(p) == 1 { return p }

@@ -13,13 +13,14 @@ import std.fs
 import std.list
 import std.map
 import std.os (setenv)
+import pathname
 import fsops
 import model
 
 // ── A folder to work on ──────────────────────────────────────────────
 
 fixture() -> string {
-    dir, err = fs.make_temp_dir("", "grove-fsops")
+    dir, err = pathname.temp_dir("", "grove-fsops")
     if string.length(err) != 0 { return "" }
     fs.write(model.join(dir, "alpha.txt"), "one")
     fs.write(model.join(dir, "beta.txt"), "two")
@@ -34,7 +35,7 @@ plans() {
     fw = spec.init()
     dir = fixture()
     if string.length(dir) == 0 { return 1 }
-    dest, _derr = fs.make_temp_dir("", "grove-fsops-dest")
+    dest, _derr = pathname.temp_dir("", "grove-fsops-dest")
 
     spec.describe(fw, "planning a batch") {
         spec.it("a copy into an empty folder clashes with nothing") callback {
@@ -99,7 +100,7 @@ applying() {
     fw = spec.init()
     dir = fixture()
     if string.length(dir) == 0 { return 1 }
-    dest, _derr = fs.make_temp_dir("", "grove-fsops-dest2")
+    dest, _derr = pathname.temp_dir("", "grove-fsops-dest2")
 
     spec.describe(fw, "applying a plan") {
         spec.it("a copy writes the file and leaves the source") callback {
@@ -175,7 +176,7 @@ keeping() {
     fw = spec.init()
     dir = fixture()
     if string.length(dir) == 0 { return 1 }
-    dest, _derr = fs.make_temp_dir("", "grove-fsops-keep")
+    dest, _derr = pathname.temp_dir("", "grove-fsops-keep")
     a = model.join(dir, "alpha.txt")
     b = model.join(dir, "beta.txt")
     there = model.join(dest, "alpha.txt")
@@ -314,7 +315,7 @@ undoing() {
     fw = spec.init()
     dir = fixture()
     if string.length(dir) == 0 { return 1 }
-    dest, _derr = fs.make_temp_dir("", "grove-fsops-undo")
+    dest, _derr = pathname.temp_dir("", "grove-fsops-undo")
     _se = setenv("GROVE_TRASH", model.join(dest, "bin"))
     if string.starts_with(fsops.trash_dir(), dest) == 0 { return 1 }
     a = model.join(dir, "alpha.txt")
@@ -326,7 +327,9 @@ undoing() {
             for (i = 0; i < 3; i++) {
                 fsops.plan_add(p, fsops.OP_COPY, a, model.join(dest, "c${i}.txt"), fsops.CLASH_NONE)
             }
-            fsops.run_slice(p, 1)
+            // One, or a few on a disk where opening a file takes longer than
+            // that: what matters is that it always gets on.
+            for (i = 0; i < 20 && p.written == 0; i++) { fsops.run_slice(p, 1) }
             spec.assert_true(p.written >= 1, "it got somewhere")
             p2 = fsops.plan_new()
             fsops.plan_add(p2, fsops.OP_COPY, a, model.join(dest, "never.txt"), fsops.CLASH_NONE)

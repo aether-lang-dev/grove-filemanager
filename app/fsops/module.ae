@@ -41,6 +41,7 @@ import std.list
 import std.map
 import std.time
 import std.os (os_getenv)
+import pathname
 import model
 import packing
 import inside
@@ -239,8 +240,8 @@ plan_resolve(p: *Plan, resolution: int) {
 plan_target(p: *Plan, i: int) -> string {
     c = p.changes[i]
     if c.clashed == 0 || c.clash != CLASH_KEEP { return c.dst }
-    dir = fs.path_dirname(c.dst)
-    name = fs.path_basename(c.dst)
+    dir = pathname.parent(c.dst)
+    name = pathname.leaf(c.dst)
     return model.join(dir, unique_name(dir, name))
 }
 
@@ -264,19 +265,19 @@ refusal(c: Change, dst: string) -> string {
         if inside.is_inside(c.more[i]) == 1 { held = c.more[i] }
     }
     if string.length(held) > 0 {
-        return "${fs.path_basename(held)} is in an archive, which Grove only reads"
+        return "${pathname.leaf(held)} is in an archive, which Grove only reads"
     }
     if c.op == OP_TRASH || c.op == OP_DELETE || c.op == OP_NEW_DIR { return "" }
     if c.op == OP_COPY || c.op == OP_MOVE {
         if string.starts_with(dst, "${c.src}/") == 1 {
-            return "${fs.path_basename(c.src)} cannot go inside itself"
+            return "${pathname.leaf(c.src)} cannot go inside itself"
         }
     }
     if c.clashed == 1 && c.clash == CLASH_REPLACE { return "" }
     // Its own other spelling, on a disk that folds case.
     if c.op == OP_RENAME && same_file(c.src, dst) == 1 { return "" }
     if fs.exists(dst) == 1 {
-        return "${fs.path_basename(dst)} is already there, and was left alone"
+        return "${pathname.leaf(dst)} is already there, and was left alone"
     }
     return ""
 }
@@ -386,7 +387,7 @@ copies(c: Change) -> int {
 other_volume(src: string, dst: string) -> int {
     a, k, _e = fs.stat(src, 0)
     if k != fs.KIND_OK { return 0 }
-    b, k2, _e2 = fs.stat(fs.path_dirname(dst), 1)
+    b, k2, _e2 = fs.stat(pathname.parent(dst), 1)
     if k2 != fs.KIND_OK { return 0 }
     if a.dev == b.dev { return 0 }
     return 1
@@ -479,7 +480,7 @@ apply_one(p: *Plan, i: int) -> string {
     }
     else if c.op == OP_MOVE && other_volume(c.src, dst) == 1 {
         if fs.exists(dst) == 1 && fs.dir_exists(dst) == 1 {
-            return "${fs.path_basename(dst)} is a folder that is already there"
+            return "${pathname.leaf(dst)} is a folder that is already there"
         }
         p.copier = copying.copier_new(c.src, dst, 1) as ptr
         return ""
@@ -508,7 +509,7 @@ move_one(src: string, dst: string) -> string {
 }
 
 delete_one(path: string) -> string {
-    k, _s, _m, _e = fs.file_stat(path)
+    k, _s, _m, _e = pathname.look(path)
     if k == model.KIND_DIR { return fs.remove_tree(path) }
     _n, _kind, err = fs.unlink(path)
     return err
@@ -564,7 +565,7 @@ plan_rest(p: *Plan) -> *Plan {
         c = p.changes[i]
         if c.done == 1 { continue }
         if c.clashed == 1 && c.clash == CLASH_SKIP { continue }
-        _k, _sz, _mt, gone = fs.file_stat(c.src)
+        _k, _sz, _mt, gone = pathname.look(c.src)
         if string.length(gone) != 0 && inside.is_inside(c.src) == 0 { continue }
         plan_add(q, c.op, c.src, c.dst, c.clash)
     }
@@ -576,7 +577,7 @@ describe_plan(p: *Plan) -> string {
     if p.n == 0 { return "nothing to do" }
     if p.n == 1 {
         c = p.changes[0]
-        return "${op_word(c.op)} ${fs.path_basename(c.src)}"
+        return "${op_word(c.op)} ${pathname.leaf(c.src)}"
     }
     return "${op_word(p.changes[0].op)} ${p.n} items"
 }
@@ -601,7 +602,7 @@ op_word(op: int) -> string {
 // and both files are left as they were. The one name that may be "taken" is
 // the file's own — "readme" to "README" on a disk that folds case.
 do_rename(path: string, newname: string) -> (string, string) {
-    dir = fs.path_dirname(path)
+    dir = pathname.parent(path)
     dst = model.join(dir, newname)
     if fs.exists(dst) == 1 && same_file(path, dst) == 0 {
         return "", "There is already a ${newname} here"
@@ -643,7 +644,7 @@ do_copy(paths: ptr, destdir: string, on_clash: int) -> (int, string) {
     n = list.list_size(paths)
     for (i = 0; i < n; i++) {
         src, _se = list.get_string(paths, i)
-        name = fs.path_basename(src)
+        name = pathname.leaf(src)
         plan_add(p, OP_COPY, src, model.join(destdir, name), on_clash)
     }
     return apply(p, null)
@@ -654,7 +655,7 @@ do_move(paths: ptr, destdir: string, on_clash: int) -> (int, string) {
     n = list.list_size(paths)
     for (i = 0; i < n; i++) {
         src, _se = list.get_string(paths, i)
-        name = fs.path_basename(src)
+        name = pathname.leaf(src)
         plan_add(p, OP_MOVE, src, model.join(destdir, name), on_clash)
     }
     return apply(p, null)
@@ -665,7 +666,7 @@ do_duplicate(paths: ptr, dir: string, on_clash: int) -> (int, string) {
     n = list.list_size(paths)
     for (i = 0; i < n; i++) {
         src, _se = list.get_string(paths, i)
-        name = fs.path_basename(src)
+        name = pathname.leaf(src)
         plan_add(p, OP_COPY, src, model.join(dir, unique_name(dir, name)), on_clash)
     }
     return apply(p, null)
@@ -676,7 +677,7 @@ do_link(paths: ptr, destdir: string, on_clash: int) -> (int, string) {
     n = list.list_size(paths)
     for (i = 0; i < n; i++) {
         src, _se = list.get_string(paths, i)
-        name = fs.path_basename(src)
+        name = pathname.leaf(src)
         plan_add(p, OP_LINK, src, model.join(destdir, name), on_clash)
     }
     return apply(p, null)
@@ -703,7 +704,7 @@ trash_dir() -> string {
 }
 
 os_home() -> string {
-    return os_getenv("HOME")
+    return pathname.home()
 }
 
 // Move one file to the trash. Returns (where it landed, "") on success.
@@ -723,7 +724,7 @@ trash_place(path: string) -> (string, string) {
         err = fs.mkdir_p(dir)
         if string.length(err) != 0 { return "", err }
     }
-    return model.join(dir, unique_name(dir, fs.path_basename(path))), ""
+    return model.join(dir, unique_name(dir, pathname.leaf(path))), ""
 }
 
 // Put a trashed file back where it came from. Returns (where it is now,
@@ -733,12 +734,12 @@ put_back(trashname: string, trashed: ptr) -> (string, string) {
     if string.length(origin) == 0 {
         return "", "this file's way back was not recorded"
     }
-    dir = fs.path_dirname(origin)
+    dir = pathname.parent(origin)
     if fs.exists(dir) == 0 {
         err = fs.mkdir_p(dir)
         if string.length(err) != 0 { return "", err }
     }
-    name = fs.path_basename(origin)
+    name = pathname.leaf(origin)
     target = model.join(dir, unique_name(dir, name))
     err = move_one(trashname, target)
     if string.length(err) != 0 { return "", err }

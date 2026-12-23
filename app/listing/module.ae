@@ -27,6 +27,7 @@ import std.fs
 import std.time
 import std.map
 import std.list
+import pathname
 import ui
 import model
 import search
@@ -309,7 +310,7 @@ navigate(a: *App, path: string) {
     }
     // Going somewhere ends the results view; `load` does the ending, and
     // does it for back and forward too, so there is one road out.
-    real, _k, _e = fs.realpath(path)
+    real, _k, _e = pathname.real(path)
     if string.length(real) > 0 { path = real } else { path = inside.real_path(path) }
     // Walking back through history and then forward again drops the
     // forward branch, the way a browser's does.
@@ -341,7 +342,7 @@ navigate(a: *App, path: string) {
 }
 
 go_up(a: *App) {
-    p = fs.path_dirname(a.path)
+    p = pathname.parent(a.path)
     if string.length(p) == 0 { return }
     if string.equals(p, a.path) == 1 { return }
     navigate(a, p)
@@ -440,7 +441,7 @@ not_view(a: *App, mode: int) -> int {
 
 pick_below(a: *App, e: model.Entry) {
     drop_below(a)
-    f = model.folder_new(fs.path_dirname(e.path))
+    f = model.folder_new(pathname.parent(e.path))
     f.entries = make([]model.Entry, 1)
     e.idx = 0
     f.entries[0] = e
@@ -684,7 +685,7 @@ apply_layout(a: *App, path: string) {
             layout_apply(a, rec)
             return
         }
-        up = fs.path_dirname(p)
+        up = pathname.parent(p)
         if string.length(up) == 0 || string.equals(up, p) == 1 { return }
         p = up
     }
@@ -926,16 +927,16 @@ take_due(a: *App) {
     quiet = a.due_quiet
     a.due_quiet = 0
     if quiet == 1 && n == 1 { return }
-    if quiet == 1 { set_message(a, "${fs.path_basename(paths[0])} is there, but not shown"); return }
+    if quiet == 1 { set_message(a, "${pathname.leaf(paths[0])} is there, but not shown"); return }
     set_message(a, picked_words(n, paths.len))
 }
 
 // Go to the folder a file is in, and select it.
 reveal(a: *App, path: string) {
-    dir, _k, err = fs.realpath(fs.path_dirname(path))
+    dir, _k, err = pathname.real(pathname.parent(path))
     if string.length(err) != 0 { set_message(a, "${path} is not there now"); return }
     one = make([]string, 1)
-    one[0] = model.join(dir, fs.path_basename(path))
+    one[0] = model.join(dir, pathname.leaf(path))
     if a.in_results == 1 || string.equals(a.path, dir) == 0 {
         navigate(a, dir)
         // A frozen tab stays where it is, and says so itself.
@@ -1023,9 +1024,9 @@ activate_row(a: *App, r: int) {
         return
     }
     if e.kind == model.KIND_SYMLINK {
-        to, _k, terr = fs.realpath(e.path)
+        to, _k, terr = pathname.real(e.path)
         if string.length(terr) == 0 {
-            k2, _s2, _m2, _e2 = fs.file_stat(to)
+            k2, _s2, _m2, _e2 = pathname.look(to)
             if k2 == model.KIND_DIR { navigate(a, to); return }
         }
     }

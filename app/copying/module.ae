@@ -24,6 +24,7 @@ import std.string
 import std.fs
 import std.bytes
 import std.time
+import pathname
 import model
 
 const PART = ".grove-part-"        // what a file is called until it is whole
@@ -144,7 +145,7 @@ note(c: *Copier, src: string, dst: string) {
         // lost; copied, it is left out.
         c.odd = c.odd + 1
         if c.away == 1 || c.n == 0 {
-            fail(c, "${fs.path_basename(src)} is neither a file nor a folder")
+            fail(c, "${pathname.leaf(src)} is neither a file nor a folder")
         }
     }
 }
@@ -224,7 +225,7 @@ step(c: *Copier) {
         if k == fs.KIND_OK {
             // There already: this goes in with it, as the prompt said.
             if _st.kind != model.KIND_DIR {
-                fail(c, "${fs.path_basename(s.dst)} is there, and is not a folder")
+                fail(c, "${pathname.leaf(s.dst)} is there, and is not a folder")
             }
             return
         }
@@ -243,7 +244,7 @@ step(c: *Copier) {
     }
 }
 
-fs_why(path: string, err: string) -> string { return "${fs.path_basename(path)}: ${err}" }
+fs_why(path: string, err: string) -> string { return "${pathname.leaf(path)}: ${err}" }
 
 link_step(c: *Copier, i: int) {
     s = c.steps[i]
@@ -275,7 +276,7 @@ is_part(name: string) -> int {
 }
 
 part_name(dst: string) -> string {
-    dir = fs.path_dirname(dst)
+    dir = pathname.parent(dst)
     for (i = 0; i < 1000; i++) {
         p = model.join(dir, "${PART}${time.now_ms()}-${i}")
         _st, k, _e = fs.stat(p, 0)
@@ -328,7 +329,7 @@ file_step(c: *Copier, i: int) {
     if got > 0 {
         put, werr = fs.pwrite(c.to, bytes.view(c.buf), c.off)
         if string.length(werr) != 0 || put != got {
-            fail(c, "${fs.path_basename(s.dst)} could not be written: is the disk full?")
+            fail(c, "${pathname.leaf(s.dst)} could not be written: is the disk full?")
             return
         }
         c.off = c.off + got
@@ -350,13 +351,13 @@ sound(c: *Copier, s: Step) -> int {
     st, k, err = fs.stat(c.part, 0)
     if k != fs.KIND_OK { fail(c, err); return 0 }
     if st.size != s.size {
-        fail(c, "${fs.path_basename(s.dst)} came out at ${st.size} bytes, not ${s.size}")
+        fail(c, "${pathname.leaf(s.dst)} came out at ${st.size} bytes, not ${s.size}")
         return 0
     }
     now, k2, err2 = fs.stat(s.src, 0)
     if k2 != fs.KIND_OK { fail(c, err2); return 0 }
     if now.size != s.size || now.mtime_ns != s.mtime {
-        fail(c, "${fs.path_basename(s.src)} changed while it was being copied")
+        fail(c, "${pathname.leaf(s.src)} changed while it was being copied")
         return 0
     }
     _n, _k, _e = fs.chmod(c.part, 384)
@@ -422,7 +423,7 @@ take_away(c: *Copier) {
         }
         if string.length(why) == 0 { gone = gone + 1; continue }
         if string.length(c.err) == 0 {
-            c.err = "Copied, but ${fs.path_basename(s.src)} is still where it was — ${why}"
+            c.err = "Copied, but ${pathname.leaf(s.src)} is still where it was — ${why}"
         }
         // The first of them would not go, so none has: this was a copy.
         if gone == 0 { c.kept = 1; return }

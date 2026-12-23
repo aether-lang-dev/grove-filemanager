@@ -4,6 +4,7 @@
 import std.spec
 import std.string
 import std.fs
+import pathname
 import weighing
 
 file(p: string, n: int) {
@@ -27,8 +28,8 @@ names(t: *weighing.Tree, d: int) -> string {
 
 main() {
     fw = spec.init()
-    raw, _e = fs.make_temp_dir("", "grove-weigh")
-    d, _k, _e2 = fs.realpath(raw)
+    raw, _e = pathname.temp_dir("", "grove-weigh")
+    d, _k, _e2 = pathname.real(raw)
     _m = fs.mkdir_p("${d}/deep/er")
     _m2 = fs.mkdir_p("${d}/none")
     file("${d}/big.JPG", 500)

@@ -27,6 +27,7 @@ import std.zip
 import std.tar
 import std.map
 import std.encoding
+import pathname
 import model
 import packing
 
@@ -68,9 +69,9 @@ cut_of(path: string) -> int {
         if i < n && string.char_at(path, i) != 47 { continue }
         head = string.substring(path, 0, i)
         if packing.can_unpack(head) == 0 { continue }
-        real, _k, rerr = fs.realpath(head)
+        real, _k, rerr = pathname.real(head)
         if string.length(rerr) != 0 { continue }
-        k, _s, _m, err = fs.file_stat(real)
+        k, _s, _m, err = pathname.look(real)
         if string.length(err) == 0 && k == model.KIND_FILE { return i }
     }
     return -1
@@ -110,7 +111,7 @@ archive_at(path: string) -> int {
 real_path(path: string) -> string {
     at = cut_of(path)
     if at < 0 { return path }
-    real, _k, err = fs.realpath(string.substring(path, 0, at))
+    real, _k, err = pathname.real(string.substring(path, 0, at))
     if string.length(err) != 0 { return path }
     inner = inner_of(path)
     if string.length(inner) == 0 { return real }
@@ -270,7 +271,7 @@ add(x: *Inside, path: string, kind: int, size: long, mtime: long, mode: int, lin
             x.nodes = wider
         }
         x.nodes[at] = Node {
-            name: string.concat(fs.path_basename(path), ""), path: string.concat(path, ""),
+            name: string.concat(pathname.leaf(path), ""), path: string.concat(path, ""),
             parent: up, kind: kind, size: 0, mtime: 0, mode: 0, link: "", at: -1
         }
         x.n = at + 1
@@ -366,9 +367,9 @@ fits(x: *Inside, path: string) -> int {
 }
 
 own_stat(archive: string) -> (long, long) {
-    real, _k, rerr = fs.realpath(archive)
+    real, _k, rerr = pathname.real(archive)
     if string.length(rerr) != 0 { return -1, 0 }
-    _k2, size, mtime, err = fs.file_stat(real)
+    _k2, size, mtime, err = pathname.look(real)
     if string.length(err) != 0 { return -1, 0 }
     return size, mtime
 }
@@ -400,9 +401,9 @@ fill(x: *Inside, f: *model.Folder, path: string, deep: int) {
     from = -1
     if string.length(inner) > 0 {
         from = node_of(x, inner)
-        if from < 0 { f.error = "${inner} is not in ${fs.path_basename(x.archive)}"; return }
+        if from < 0 { f.error = "${inner} is not in ${pathname.leaf(x.archive)}"; return }
         if x.nodes[from].kind != model.KIND_DIR {
-            f.error = "${fs.path_basename(inner)} is not a folder"
+            f.error = "${pathname.leaf(inner)} is not a folder"
             return
         }
     }
@@ -493,7 +494,7 @@ source_open(path: string) -> *Source {
     }
     s.plain = string.concat(archive, "")
     if f == packing.FMT_TGZ {
-        dir, derr = fs.make_temp_dir("", "grove-inside")
+        dir, derr = pathname.temp_dir("", "grove-inside")
         if string.length(derr) != 0 { x.err = string.concat(derr, ""); return s }
         s.tmp = string.concat(dir, "")
         s.plain = "${s.tmp}/plain.tar"
@@ -535,11 +536,11 @@ take(path: string, dst: string) -> string {
 // added to: whoever calls this has asked.
 take_from(s: *Source, path: string, dst: string) -> string {
     x = s.index
-    if string.length(x.err) != 0 { return "${fs.path_basename(x.archive)}: ${x.err}" }
+    if string.length(x.err) != 0 { return "${pathname.leaf(x.archive)}: ${x.err}" }
     from = node_of(x, inner_of(path))
-    if from < 0 { return "${fs.path_basename(path)} is not in ${fs.path_basename(x.archive)}" }
+    if from < 0 { return "${pathname.leaf(path)} is not in ${pathname.leaf(x.archive)}" }
     part = "${dst}.part"
-    if fs.exists(part) == 1 { return "${fs.path_basename(part)} is in the way" }
+    if fs.exists(part) == 1 { return "${pathname.leaf(part)} is in the way" }
     err = take_nodes(s, from, part)
     if string.length(err) == 0 { err = into_place(part, dst, x.nodes[from].kind) }
     if string.length(err) != 0 {
@@ -552,12 +553,12 @@ take_from(s: *Source, path: string, dst: string) -> string {
 
 into_place(part: string, dst: string, kind: int) -> string {
     if fs.exists(dst) == 0 { return fs.rename(part, dst) }
-    k, _s, _m, _e = fs.file_stat(dst)
+    k, _s, _m, _e = pathname.look(dst)
     if kind != model.KIND_DIR {
-        if k == model.KIND_DIR { return "${fs.path_basename(dst)} is a folder there" }
+        if k == model.KIND_DIR { return "${pathname.leaf(dst)} is a folder there" }
         return fs.rename(part, dst)
     }
-    if k != model.KIND_DIR { return "${fs.path_basename(dst)} is not a folder there" }
+    if k != model.KIND_DIR { return "${pathname.leaf(dst)} is not a folder there" }
     err = fs.copy_tree(part, dst)
     if string.length(err) != 0 { return err }
     return fs.remove_tree(part)
@@ -622,7 +623,7 @@ set_mode(path: string, mode: int) {
 // another.
 taken(path: string) -> string {
     if fs.exists(path) == 0 { return "" }
-    return "two things in it would both be ${fs.path_basename(path)} here"
+    return "two things in it would both be ${pathname.leaf(path)} here"
 }
 
 files_of_zip(s: *Source, want: int[], from: int, part: string) -> string {
@@ -708,9 +709,9 @@ write_entry(r: ptr, to: string, size: long) -> string {
     while got < size {
         block, n, rerr = tar.entry_read(r, CHUNK)
         if string.length(rerr) != 0 { err = string.concat(rerr, ""); break }
-        if n == 0 { err = "the archive ends in the middle of ${fs.path_basename(to)}"; break }
+        if n == 0 { err = "the archive ends in the middle of ${pathname.leaf(to)}"; break }
         if io.fd_write(fd, string.bytes(block)[0..n]) != 0 {
-            err = "${fs.path_basename(to)} could not be written"
+            err = "${pathname.leaf(to)} could not be written"
             break
         }
         got = got + n

@@ -8,6 +8,7 @@ exports(Halt, halt_new, hash_file)
 import std.fs
 import std.string
 import std.cryptography
+import pathname
 import model
 
 const BLOCK = 1048576
@@ -27,7 +28,7 @@ halt_new() -> *Halt {
 // "sha384" or "sha512". `most` is how much of the start to read, 0 for all.
 hash_file(path: string, algo: string, most: long, halt: *Halt) -> (string, string) {
     // A pipe would be opened and waited on for ever.
-    k, _s, _m, serr = fs.file_stat(path)
+    k, _s, _m, serr = pathname.look(path)
     if string.length(serr) != 0 { return "", "is not there" }
     if k != model.KIND_FILE { return "", "is not a file" }
     ctx, cerr = cryptography.digest_new(algo)

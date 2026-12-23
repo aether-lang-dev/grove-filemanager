@@ -11,6 +11,7 @@ import std.string
 import std.fs
 import std.json
 import std.os (os_getenv)
+import pathname
 import appstate
 
 // A saved thing to write and read back: three tabs, one pinned and one
@@ -46,7 +47,7 @@ filled() -> *appstate.Saved {
 
 // A file under a temporary directory.
 tmpfile(tag: string) -> string {
-    dir, err = fs.make_temp_dir("", "grove-appstate")
+    dir, err = pathname.temp_dir("", "grove-appstate")
     if string.length(err) != 0 { return "" }
     return "${dir}/${tag}"
 }
@@ -205,7 +206,7 @@ where() {
             }
         }
         spec.it("a directory that is not there is made on the way") callback {
-            dir, err = fs.make_temp_dir("", "grove-appstate-deep")
+            dir, err = pathname.temp_dir("", "grove-appstate-deep")
             if string.length(err) != 0 { return }
             path = "${dir}/a/b/c/state.json"
             src = filled()

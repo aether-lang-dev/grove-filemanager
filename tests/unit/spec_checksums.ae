@@ -3,10 +3,23 @@
 import std.spec
 import std.string
 import std.fs
-import std.os (exec)
+import std.os
+import std.list
+import pathname
 import checksums
 
 const ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+// A line of sh, on Windows too, where os.system is cmd.exe: there is an sh
+// there when this is run by run_tests.sh.
+sh(line: string) -> int {
+    argv = list.list_new()
+    list.list_add(argv, "-c")
+    list.list_add(argv, line)
+    rc = os.run("sh", argv, null)
+    list.list_free(argv)
+    return rc
+}
 
 made(base: string, names: string[], algo: string) -> *checksums.Sums {
     paths = make([]string, names.len)
@@ -24,7 +37,7 @@ checked(file: string) -> *checksums.Sums {
 
 main() {
     fw = spec.init()
-    dir, _e = fs.make_temp_dir("", "grove-sums")
+    dir, _e = pathname.temp_dir("", "grove-sums")
     fs.mkdir_p("${dir}/in")
     fs.write("${dir}/abc", "abc")
     fs.write("${dir}/none", "")
@@ -49,13 +62,16 @@ main() {
             all[0] = "abc"
             all[1] = "in"
             s = made(dir, all, "sha256")
-            spec.assert_eq(checksums.sums_count(s), 4, "the folder is gone into")
+            // Windows has no names with a backslash or a new line in them.
+            n = 4
+            if pathname.windows() == 1 { n = 2 }
+            spec.assert_eq(checksums.sums_count(s), n, "the folder is gone into")
             fs.write("${dir}/SHA256SUMS", checksums.sums_text(s))
-            out, _oe = exec("cd '${dir}' && { shasum -a 256 -c SHA256SUMS || sha256sum -c SHA256SUMS; } >/dev/null 2>&1 && echo agreed")
-            spec.assert_true(string.contains(out, "agreed") == 1, "shasum -c")
+            rc = sh("cd '${dir}' && { shasum -a 256 -c SHA256SUMS || sha256sum -c SHA256SUMS; } >/dev/null 2>&1")
+            spec.assert_eq(rc, 0, "shasum -c")
             c = checked("${dir}/SHA256SUMS")
             spec.assert_str_eq(c.err, "", "read back whole")
-            spec.assert_eq(checksums.sums_tally(c, checksums.MATCHES), 4, "and all four match")
+            spec.assert_eq(checksums.sums_tally(c, checksums.MATCHES), n, "and all of them match")
         }
         spec.it("one that is not there is said to be missing, and not written down") callback {
             two = make([]string, 2)
