@@ -1216,8 +1216,8 @@ declared_places(entries: string[], n: int, shell: *session.Shell) {
 
 // A name that fits the sidebar; the whole path is in the tooltip.
 short_name(label: string) -> string {
-    if string.length(label) <= 22 { return label }
-    to = 20
+    if string.length(label) <= 16 { return label }
+    to = 14
     // Never through the middle of a character.
     while to > 0 && (string.char_at(label, to) & 192) == 128 { to = to - 1 }
     return "${string.substring(label, 0, to)}…"
