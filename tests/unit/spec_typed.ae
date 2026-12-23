@@ -1,0 +1,99 @@
+// spec_typed — what is typed into the path bar, and what it comes to.
+
+import std.spec
+import std.string
+import std.fs
+import std.os
+import std.os (os_getenv)
+import model
+import typed
+
+made() -> string {
+    dir, _e = fs.make_temp_dir("", "grove-typed")
+    real, _k, _r = fs.realpath(dir)
+    top = string.concat(real, "")
+    fs.mkdir_p("${top}/src/deep")
+    fs.mkdir_p("${top}/src-old")
+    fs.mkdir_p("${top}/two words")
+    fs.mkdir_p("${top}/.quiet")
+    fs.mkdir_p("${top}/away/downloads")
+    _w = fs.write("${top}/src/file.txt", "x")
+    _w2 = fs.write("${top}/srcfile", "x")
+    return top
+}
+
+places(top: string) -> typed.Short[] {
+    l = typed.shorts_none()
+    l = typed.shorts_add(l, "Downloads", "${top}/src")
+    l = typed.shorts_add(l, "Work/Now", "${top}/src-old")
+    l = typed.shorts_add(l, "downloads", "/somewhere/else")
+    return l
+}
+
+main() {
+    top = made()
+    known = places(top)
+    fw = spec.init()
+    spec.describe(fw, "a typed path") {
+        spec.it("is from here, or in full, without its dots") callback {
+            spec.assert_str_eq(typed.resolve("src/deep", top, "", known), "${top}/src/deep", "from here")
+            spec.assert_str_eq(typed.resolve("..", "${top}/src", "", known), top, "up")
+            spec.assert_str_eq(typed.resolve("${top}//src/./deep/../", "/", "", known), "${top}/src", "in full")
+            spec.assert_str_eq(typed.resolve("../../../../../../../../..", top, "", known), "/", "no further than the top")
+            spec.assert_str_eq(typed.resolve("  ", top, "", known), top, "nothing typed is here")
+        }
+        spec.it("knows ~ and what is in the environment") callback {
+            home = os_getenv("HOME")
+            _s = os.setenv("GROVE_T", top)
+            spec.assert_str_eq(typed.expand("~/x"), "${home}/x", "home")
+            spec.assert_str_eq(typed.expand("$GROVE_T/src"), "${top}/src", "a name")
+            spec.assert_str_eq(typed.expand("/a/$\{GROVE_T}b"), "/a/${top}b", "a name in braces")
+            spec.assert_str_eq(typed.expand("$GROVE_NONE/x"), "$GROVE_NONE/x", "one that is not set stays")
+            spec.assert_str_eq(typed.expand("a$"), "a$", "and a dollar alone")
+            spec.assert_str_eq(typed.expand("$\{GROVE_T"), "$\{GROVE_T", "and an open brace")
+            spec.assert_str_eq(typed.expand("a~b"), "a~b", "and a ~ in the middle")
+        }
+        spec.it("knows places by name, and what is here before them") callback {
+            spec.assert_str_eq(typed.resolve("downloads", top, "", known), "${top}/src", "whatever the case")
+            spec.assert_str_eq(typed.resolve("DOWNLOADS/deep/", top, "", known), "${top}/src/deep", "and on from it")
+            spec.assert_str_eq(typed.resolve("downloads", "${top}/away", "", known), "${top}/away/downloads", "the one here wins")
+            spec.assert_str_eq(typed.resolve("work/now", top, "", known), "${top}/src-old", "a name with a slash in it")
+            spec.assert_str_eq(typed.resolve("-", top, "/tmp", known), "/tmp", "the one before")
+            spec.assert_str_eq(typed.resolve("nowhere", top, "", known), "${top}/nowhere", "and no place's name is a path")
+        }
+        spec.it("takes one copied from somewhere else") callback {
+            spec.assert_str_eq(typed.resolve("\"${top}/two words\"", "/", "", known), "${top}/two words", "in quotes")
+            spec.assert_str_eq(typed.resolve("${top}/two\\ words", "/", "", known), "${top}/two words", "from a terminal")
+            spec.assert_str_eq(typed.resolve("file://${top}/two%20words", "/", "", known), "${top}/two words", "as an address")
+            spec.assert_str_eq(typed.from_address("file://else/where"), "file://else/where", "not another machine's")
+            spec.assert_str_eq(typed.from_address("file:///a%zz%4"), "/a%zz%4", "nor a % that means nothing")
+            spec.assert_str_eq(typed.from_address("file:///caf%C3%A9"), "/café", "letters that take two of them")
+        }
+    }
+    spec.describe(fw, "finishing one") {
+        spec.it("offers the folders it could be") callback {
+            f = model.list_folder(top)
+            l = typed.offers_in(f, "SR", 8)
+            spec.assert_eq(l.len, 2, "folders, and not the file")
+            spec.assert_str_eq(l[0].text, "src/", "ready to go on")
+            spec.assert_eq(typed.offers_in(f, "", 8).len, 4, "all that are not hidden")
+            spec.assert_eq(typed.offers_in(f, "", 2).len, 2, "but no more than asked for")
+            spec.assert_eq(typed.offers_in(f, ".q", 8).len, 1, "a hidden one for a dot")
+            spec.assert_str_eq(typed.offers_in(f, "~/x/tw", 8)[0].text, "~/x/two words/", "what was typed before it stays")
+        }
+        spec.it("goes as far as they agree") callback {
+            f = model.list_folder(top)
+            spec.assert_str_eq(typed.offers_common(typed.offers_in(f, "s", 8), "s"), "src", "two")
+            spec.assert_str_eq(typed.offers_common(typed.offers_in(f, "aw", 8), "aw"), "away/", "one")
+            spec.assert_str_eq(typed.offers_common(typed.offers_in(f, "zz", 8), "zz"), "zz", "none")
+        }
+        spec.it("offers places by name") callback {
+            l = typed.offers_named(known, "do", 8)
+            spec.assert_eq(l.len, 1, "one")
+            spec.assert_str_eq(l[0].text, "${top}/src/", "where it is")
+            spec.assert_eq(typed.offers_named(known, "do/", 8).len, 0, "not once there is a slash")
+        }
+    }
+    _rm = fs.remove_tree(top)
+    return spec.run_summary(fw)
+}

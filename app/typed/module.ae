@@ -1,0 +1,335 @@
+// typed — what someone types as a place to go, and what it comes to.
+//
+// A path in full; one from here ("src", "../other"); "~"; "$NAME" and
+// "${NAME}"; "-" for the folder before this one; a place by its name
+// ("downloads", "trash", a bookmark's), with more after it if wanted
+// ("downloads/new"); and a path as it was copied from somewhere else, in
+// quotes, with "\ " for its spaces, or as a file:// address.
+//
+// What is on the disk under a name always comes before what the name could
+// be short for: a folder called "downloads" here is that folder.
+//
+// Nothing here goes anywhere or draws anything.
+
+exports(
+    Short, short_new, shorts_none, shorts_add, shorts_find,
+    expand, unquote, unslash, from_address, tidy, resolve,
+    leaf_of, stem_of, Offer, offers_in, offers_named, offers_common
+)
+
+import std.string
+import std.fs
+import std.os (os_getenv)
+import model
+import inside
+
+// ── Names for places ─────────────────────────────────────────────────
+
+struct Short {
+    name: string
+    path: string
+}
+
+short_new(name: string, path: string) -> Short {
+    return Short { name: string.concat(name, ""), path: string.concat(path, "") }
+}
+
+shorts_none() -> Short[] { return make([]Short, 0) }
+
+// The first to have a name keeps it.
+shorts_add(l: Short[], name: string, path: string) -> Short[] {
+    if string.length(name) == 0 || string.length(path) == 0 { return l }
+    if shorts_find(l, name) >= 0 { return l }
+    wider = make([]Short, l.len + 1)
+    for (i = 0; i < l.len; i++) { wider[i] = l[i] }
+    wider[l.len] = short_new(name, path)
+    return wider
+}
+
+shorts_find(l: Short[], name: string) -> int {
+    want = string.to_lower(name)
+    for (i = 0; i < l.len; i++) {
+        if string.equals(string.to_lower(l[i].name), want) == 1 { return i }
+    }
+    return -1
+}
+
+// ── Reading it ───────────────────────────────────────────────────────
+
+part(s: string, from: int, to: int) -> string { return string.substring(s, from, to) }
+
+is_name_byte(b: int) -> int {
+    if b >= 48 && b <= 57 { return 1 }
+    if b >= 65 && b <= 90 { return 1 }
+    if b >= 97 && b <= 122 { return 1 }
+    if b == 95 { return 1 }
+    return 0
+}
+
+// "~" at the front, and "$NAME" or "${NAME}" anywhere. One that is not set
+// is left as it was typed, so that what is said about it names it.
+expand(p: string) -> string {
+    n = string.length(p)
+    if n == 0 { return p }
+    home = os_getenv("HOME")
+    if string.length(home) > 0 {
+        if string.equals(p, "~") == 1 { return string.concat(home, "") }
+        if string.starts_with(p, "~/") == 1 { p = "${home}${part(p, 1, n)}" }
+    }
+    if string.contains(p, "$") == 0 { return p }
+    out = ""
+    n = string.length(p)
+    i = 0
+    while i < n {
+        at = string.index_of(part(p, i, n), "$")
+        if at < 0 { out = "${out}${part(p, i, n)}"; break }
+        at = at + i
+        out = "${out}${part(p, i, at)}"
+        from = at + 1
+        braced = 0
+        if from < n && string.char_at(p, from) == 123 { braced = 1; from = from + 1 }
+        to = from
+        while to < n && is_name_byte(string.char_at(p, to)) == 1 { to = to + 1 }
+        end = to
+        if braced == 1 {
+            if to < n && string.char_at(p, to) == 125 { end = to + 1 } else { to = from }
+        }
+        v = ""
+        if to > from { v = os_getenv(part(p, from, to)) }
+        if string.length(v) == 0 {
+            if end <= at { end = at + 1 }
+            out = "${out}${part(p, at, end)}"
+        } else { out = "${out}${v}" }
+        i = end
+    }
+    return out
+}
+
+// Without the quotes round it, if they are a pair.
+unquote(s: string) -> string {
+    n = string.length(s)
+    if n < 2 { return s }
+    a = string.char_at(s, 0)
+    if a != 34 && a != 39 { return s }
+    if string.char_at(s, n - 1) != a { return s }
+    return part(s, 1, n - 1)
+}
+
+// "\ " and its kind, as a terminal writes them, without the backslashes.
+unslash(s: string) -> string {
+    if string.contains(s, "\\") == 0 { return s }
+    n = string.length(s)
+    out = ""
+    from = 0
+    for (i = 0; i < n; i++) {
+        if string.char_at(s, i) != 92 { continue }
+        if i + 1 >= n { break }
+        out = "${out}${part(s, from, i)}"
+        from = i + 1
+        i = i + 1
+    }
+    return "${out}${part(s, from, n)}"
+}
+
+hex_digit(b: int) -> int {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    if b >= 65 && b <= 70 { return b - 55 }
+    return -1
+}
+
+// The path in a file:// address on this machine; anything else as it is.
+from_address(s: string) -> string {
+    if string.starts_with(s, "file://") == 0 { return s }
+    p = part(s, 7, string.length(s))
+    if string.starts_with(p, "localhost/") == 1 { p = part(p, 9, string.length(p)) }
+    if string.starts_with(p, "/") == 0 { return s }
+    n = string.length(p)
+    out = ""
+    from = 0
+    for (i = 0; i < n; i++) {
+        if string.char_at(p, i) != 37 || i + 2 >= n { continue }
+        hi = hex_digit(string.char_at(p, i + 1))
+        lo = hex_digit(string.char_at(p, i + 2))
+        if hi < 0 || lo < 0 || hi + lo == 0 { continue }
+        out = "${out}${part(p, from, i)}${string.string_from_char(hi * 16 + lo)}"
+        from = i + 3
+        i = i + 2
+    }
+    return "${out}${part(p, from, n)}"
+}
+
+// Without ".", "..", doubled slashes or one at the end.
+tidy(p: string) -> string {
+    parts = string.string_split(p, "/")
+    n = string.string_array_size(parts)
+    keep = make([]string, n + 1)
+    k = 0
+    for (i = 0; i < n; i++) {
+        one = string.string_array_get(parts, i)
+        if string.length(one) == 0 || string.equals(one, ".") == 1 { continue }
+        if string.equals(one, "..") == 1 {
+            if k > 0 { k = k - 1 }
+            continue
+        }
+        keep[k] = string.concat(one, "")
+        k = k + 1
+    }
+    string.string_array_free(parts)
+    out = ""
+    for (i = 0; i < k; i++) { out = "${out}/${keep[i]}" }
+    if k == 0 { return "/" }
+    return out
+}
+
+there(p: string) -> int {
+    if fs.exists(p) == 1 { return 1 }
+    return inside.is_inside(p)
+}
+
+// Where it is from here, taken as a plain path and nothing more.
+from_here(p: string, here: string) -> string {
+    if string.starts_with(p, "/") == 1 { return tidy(p) }
+    return tidy(model.join(here, p))
+}
+
+// The path that was meant. `before` is the folder before this one, or "".
+// It may not be there: that is for whoever goes to say.
+resolve(raw: string, here: string, before: string, places: Short[]) -> string {
+    t = string.trim(raw)
+    if string.length(t) == 0 { return here }
+    plain = from_here(t, here)
+    if there(plain) == 1 { return plain }
+    if string.equals(t, "-") == 1 {
+        if string.length(before) > 0 { return before }
+        return here
+    }
+    t = from_address(unquote(t))
+    at = from_here(expand(t), here)
+    if there(at) == 1 { return at }
+    named = by_name(t, places)
+    if string.length(named) > 0 { return named }
+    if string.contains(t, "\\") == 1 {
+        t = unslash(t)
+        loose = from_here(expand(t), here)
+        if there(loose) == 1 { return loose }
+    }
+    return at
+}
+
+// "downloads", or "downloads/new"; "" when it is no place's name. A
+// bookmark's name can have a slash in it, so the longest is tried first.
+by_name(t: string, places: Short[]) -> string {
+    n = string.length(t)
+    while n > 0 && string.char_at(t, n - 1) == 47 { n = n - 1 }
+    end = n
+    while end > 0 {
+        i = shorts_find(places, part(t, 0, end))
+        if i >= 0 { return tidy("${places[i].path}/${part(t, end, n)}") }
+        end = end - 1
+        while end > 0 && string.char_at(t, end) != 47 { end = end - 1 }
+    }
+    return ""
+}
+
+// ── Finishing it ─────────────────────────────────────────────────────
+
+// What is being typed: after the last slash, and up to and with it.
+leaf_of(t: string) -> string {
+    return part(t, model.index_of_last(t, "/") + 1, string.length(t))
+}
+
+stem_of(t: string) -> string {
+    return part(t, 0, model.index_of_last(t, "/") + 1)
+}
+
+struct Offer {
+    text: string           // what the field would hold
+    label: string          // what is said of it
+}
+
+starts_like(name: string, want: string) -> int {
+    return string.starts_with(string.to_lower(name), string.to_lower(want))
+}
+
+// The folders in `f` that what is typed could be the start of, at most
+// `most`, in the order a person would put them. Hidden ones only for
+// someone who has typed the dot.
+offers_in(f: *model.Folder, typed: string, most: int) -> Offer[] {
+    stem = stem_of(typed)
+    leaf = leaf_of(typed)
+    dots = string.starts_with(leaf, ".")
+    found = make([]string, f.count)
+    n = 0
+    // Folders, and archives after them.
+    for (turn = 1; turn <= 2; turn++) {
+        names = make([]string, f.count)
+        k = 0
+        for (i = 0; i < f.count; i++) {
+            e = f.entries[i]
+            if dots == 0 && string.starts_with(e.name, ".") == 1 { continue }
+            if starts_like(e.name, leaf) == 0 { continue }
+            if opens(e) != turn { continue }
+            names[k] = e.name
+            k = k + 1
+        }
+        model.sort_strings_natural(names, k, 1)
+        for (i = 0; i < k; i++) { found[n + i] = names[i] }
+        n = n + k
+    }
+    if n > most { n = most }
+    out = make([]Offer, n)
+    for (i = 0; i < n; i++) {
+        out[i] = Offer { text: "${stem}${found[i]}/", label: string.concat(found[i], "") }
+    }
+    return out
+}
+
+// 1 for a folder or a link to one, 2 for an archive, 0 for neither.
+opens(e: model.Entry) -> int {
+    if e.kind == model.KIND_DIR { return 1 }
+    if e.kind == model.KIND_SYMLINK {
+        st, k, _e = fs.stat(e.path, 1)
+        if k == fs.KIND_OK && st.kind == model.KIND_DIR { return 1 }
+    }
+    return 2 * inside.archive_at(e.path)
+}
+
+// The places whose names could be what is being typed. Only while there is
+// something typed and no slash in it.
+offers_named(places: Short[], typed: string, most: int) -> Offer[] {
+    n = 0
+    if string.length(typed) > 0 && string.contains(typed, "/") == 0 {
+        for (i = 0; i < places.len; i++) { n = n + starts_like(places[i].name, typed) }
+    }
+    if n > most { n = most }
+    out = make([]Offer, n)
+    k = 0
+    for (i = 0; i < places.len && k < n; i++) {
+        if starts_like(places[i].name, typed) == 0 { continue }
+        out[k] = Offer { text: "${places[i].path}/", label: "${places[i].name}  —  ${places[i].path}" }
+        k = k + 1
+    }
+    return out
+}
+
+// What Tab makes of it: as far as all of them agree, or what was typed when
+// that is no further. Letters are compared as they are, so "do" stays when
+// there is a Documents and a dog.
+offers_common(l: Offer[], typed: string) -> string {
+    if l.len == 0 { return typed }
+    same = l[0].text
+    for (i = 1; i < l.len; i++) {
+        n = string.length(same)
+        m = string.length(l[i].text)
+        if m < n { n = m }
+        k = 0
+        while k < n && string.char_at(same, k) == string.char_at(l[i].text, k) { k = k + 1 }
+        // Never through the middle of a character.
+        while k > 0 && k < string.length(same) && (string.char_at(same, k) & 192) == 128 { k = k - 1 }
+        same = part(same, 0, k)
+    }
+    if string.length(same) < string.length(typed) { return typed }
+    if starts_like(same, typed) == 0 && l.len > 1 { return typed }
+    return same
+}

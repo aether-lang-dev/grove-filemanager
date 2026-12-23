@@ -1,0 +1,165 @@
+// spec_pathbar — a path typed into the bar, and the keys of the window's
+// other fields.
+//
+// The driver cannot type a letter into a field, so words are put in it, which
+// the field takes for typing; the keys that are not letters are real ones.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+const HINT = "A path, or a place's name"
+
+top() -> string {
+    real, _k, _e = fs.realpath(os_getenv("GROVE_FIXTURE"))
+    return string.concat(real, "")
+}
+
+// The first field with that hint: the pane being looked at has it.
+field_of(hint: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "placeholder"), hint) == 0 { continue }
+        found = uidriver.field_int(w, "id")
+        break
+    }
+    json.json_free(v)
+    return found
+}
+
+put(hint: string, words: string) {
+    uidriver.post_ok("/widget/${field_of(hint)}/set_text?v=${words}", "type ${words}")
+    sleep(400)
+}
+
+says(hint: string) -> string { return uidriver.widget_text_by_id(field_of(hint)) }
+// Is it on the screen? The rows are hidden whole, not field by field.
+up(hint: string) -> int {
+    id = field_of(hint)
+    if uidriver.widget_bool_by_id(id, "visible") == 0 { return 0 }
+    return uidriver.widget_bool_by_id(number(hint, "parent"), "visible")
+}
+
+number(hint: string, name: string) -> int { return uidriver.widget_int_field_by_id(field_of(hint), name) }
+
+shows(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        if uidriver.widget_id_by_text(t) != 0 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+open_bar() {
+    spec.assert_eq(uidriver.window_key("Cmd+L"), 1, "the key is the bar's")
+    sleep(200)
+    spec.assert_eq(up(HINT), 1, "it is up")
+}
+
+enter(hint: string) {
+    uidriver.post_ok("/widget/${field_of(hint)}/submit", "press Return")
+    sleep(700)
+}
+
+path_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+    sleep(500)
+    spec.describe(fw, "typing a path") {
+        spec.it("starts from where it is, and Escape puts it back") callback {
+            spec.assert_eq(up(HINT), 0, "not until it is asked for")
+            open_bar()
+            spec.assert_str_eq(says(HINT), top(), "the folder's own path")
+            spec.assert_eq(number(HINT, "sel_end"), string.length(top()), "all of it selected")
+            _k = uidriver.window_key("Escape")
+            sleep(200)
+            spec.assert_eq(up(HINT), 0, "away again")
+            spec.assert_eq(shows("notes.txt"), 1, "and nowhere else")
+        }
+        spec.it("offers what it could be, and Tab finishes it") callback {
+            open_bar()
+            put(HINT, "pic")
+            spec.assert_eq(shows("    Pictures"), 1, "a folder here")
+            _k = uidriver.window_key("Tab")
+            sleep(500)
+            spec.assert_str_eq(says(HINT), "Pictures/", "finished")
+            spec.assert_eq(uidriver.focused_widget(), field_of(HINT), "and still being typed in")
+            enter(HINT)
+            spec.assert_eq(up(HINT), 0, "Return goes there")
+            spec.assert_eq(shows("holiday.png"), 1, "to its files")
+        }
+        spec.it("goes back with -, and through what is offered with Down and Up") callback {
+            open_bar()
+            put(HINT, "-")
+            enter(HINT)
+            spec.assert_eq(shows("notes.txt"), 1, "the folder before")
+            open_bar()
+            put(HINT, "${top()}/")
+            _a = uidriver.window_key("Down")
+            sleep(150)
+            spec.assert_str_eq(says(HINT), "${top()}/Documents/", "the first")
+            _b = uidriver.window_key("Up")
+            sleep(150)
+            spec.assert_str_eq(says(HINT), "${top()}/archive.tar.gz/", "and round to the last")
+        }
+        spec.it("says so when there is nothing there, and stays") callback {
+            put(HINT, "nowhere")
+            enter(HINT)
+            spec.assert_eq(shows("    There is nothing at ${top()}/nowhere"), 1, "why")
+            spec.assert_eq(up(HINT), 1, "still up")
+        }
+        spec.it("goes to a file by selecting it") callback {
+            put(HINT, "Pictures/holiday.png")
+            enter(HINT)
+            spec.assert_eq(shows("holiday.png"), 1, "its folder")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "1 selected", 20), 1, "and it is selected")
+        }
+        spec.it("goes to a place by its name") callback {
+            _m = fs.mkdir_p(os_getenv("GROVE_TRASH"))
+            open_bar()
+            put(HINT, "computer")
+            enter(HINT)
+            spec.assert_eq(shows("usr"), 1, "the top of the disk")
+            open_bar()
+            put(HINT, top())
+            enter(HINT)
+            spec.assert_eq(shows("notes.txt"), 1, "and back")
+        }
+    }
+    spec.describe(fw, "the other fields' keys") {
+        spec.it("Escape puts the command palette away") callback {
+            _p = uidriver.window_key("Cmd+Shift+P")
+            sleep(200)
+            spec.assert_eq(up("Run a command…"), 1, "up")
+            _k = uidriver.window_key("Escape")
+            sleep(200)
+            spec.assert_eq(up("Run a command…"), 0, "and away")
+        }
+        spec.it("F2 again moves along the name, and Escape leaves it alone") callback {
+            uidriver.post_ok("/widget/${uidriver.widget_id_by_text("notes.txt")}/click", "pick it")
+            sleep(200)
+            _a = uidriver.window_key("F2")
+            sleep(200)
+            spec.assert_eq(number("New name", "sel_end"), 5, "the name")
+            _b = uidriver.window_key("F2")
+            sleep(200)
+            spec.assert_eq(number("New name", "sel_start"), 5, "then the extension")
+            _c = uidriver.window_key("F2")
+            sleep(200)
+            spec.assert_eq(number("New name", "sel_start"), 0, "then all of it")
+            spec.assert_eq(number("New name", "sel_end"), 9, "to the end")
+            _k = uidriver.window_key("Escape")
+            sleep(200)
+            spec.assert_eq(up("New name"), 0, "away")
+            spec.assert_eq(shows("notes.txt"), 1, "with its name")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() { return path_specs() }

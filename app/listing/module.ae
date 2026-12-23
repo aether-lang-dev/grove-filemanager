@@ -19,7 +19,7 @@ exports(
     set_filter, set_folders_first, set_fold_case, set_fuzzy,
     toggle_selected, select_all, select_matching, invert_selection,
     selected_kind, all_selected_match, move_cursor, activate_row,
-    open_cursor, reload, end_results, select_paths, take_due, look_again, watch_pane
+    open_cursor, reload, end_results, select_paths, take_due, reveal, look_again, watch_pane
 )
 
 import std.string
@@ -69,6 +69,7 @@ load(a: *App, path: string) {
     a.loading = 1
     a.load_err = ""
     a.due = make([]string, 0)
+    a.due_quiet = 0
     a.path = path
     // A new folder means a new selection: the rows are not the same rows.
     clear_selection(a)
@@ -318,7 +319,6 @@ navigate(a: *App, path: string) {
     a.hist[a.nhist] = path
     a.nhist = a.nhist + 1
     a.hpos = a.nhist - 1
-    if a.path_state != 0 { ui.ui_set_s(a.path_state, path) }
     // A tab nobody has named is named by its folder, so going somewhere
     // can rename the tab — and the strip has to follow, or it goes on
     // showing the folder that was left. Only when it does: re-rendering
@@ -842,7 +842,29 @@ take_due(a: *App) {
     paths = a.due
     a.due = make([]string, 0)
     n = select_paths(a, paths)
+    // One file that was asked for by name needs nothing said when it is there.
+    quiet = a.due_quiet
+    a.due_quiet = 0
+    if quiet == 1 && n == 1 { return }
+    if quiet == 1 { set_message(a, "${fs.path_basename(paths[0])} is there, but not shown"); return }
     set_message(a, picked_words(n, paths.len))
+}
+
+// Go to the folder a file is in, and select it.
+reveal(a: *App, path: string) {
+    dir, _k, err = fs.realpath(fs.path_dirname(path))
+    if string.length(err) != 0 { set_message(a, "${path} is not there now"); return }
+    one = make([]string, 1)
+    one[0] = model.join(dir, fs.path_basename(path))
+    if a.in_results == 1 || string.equals(a.path, dir) == 0 {
+        navigate(a, dir)
+        // A frozen tab stays where it is, and says so itself.
+        if string.equals(a.path, dir) == 0 { return }
+    }
+    a.due = one
+    a.due_quiet = 1
+    // Listed already, or there was no thread to do it on.
+    if a.nrows > 0 || a.loading == 0 { take_due(a) }
 }
 
 picked_words(n: int, of: int) -> string {

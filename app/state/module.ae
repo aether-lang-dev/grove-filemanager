@@ -270,6 +270,7 @@ struct App {
     held: ptr              // while the rows change: what was selected, by path
     drop_row: int          // the folder's row files would be dropped on, or -1
     due: string[]          // to be selected once the folder is listed
+    due_quiet: int         // 1 when it was one file asked for by name
 
     // the folder on the screen, watched for what others do to it
     watch: ptr             // std.fs's handle, or null
@@ -300,7 +301,7 @@ struct App {
     rename_path: string    // the file being renamed, "" for none
     rename_stage: int      // 0 the name, 1 the extension, 2 the whole name
     filter: int            // a ui_state_s handle, this pane's filter
-    path_state: int        // the breadcrumb's, or the typed path's
+    path_bar: ptr          // the *pathbar.Bar to type a path into
     after_navigate: fn     // the chrome's hook, run once a folder is under way
     crumb_full: int        // the breadcrumb's middle folded open
     last_message: string   // what the last operation said
@@ -479,6 +480,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.held = null
     a.drop_row = -1
     a.due = make([]string, 0)
+    a.due_quiet = 0
     a.watch = null
     a.watch_path = ""
     a.stale = 0
@@ -501,7 +503,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.rename_path = ""
     a.rename_stage = 0
     a.filter = 0
-    a.path_state = 0
+    a.path_bar = null
     a.after_navigate = null
     a.crumb_full = 0
     a.last_message = ""

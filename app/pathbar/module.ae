@@ -1,0 +1,276 @@
+// pathbar — the breadcrumb's other face: a field to type a path into.
+//
+// Cmd+L, or a click on the empty part of the bar, puts it up with the
+// folder's path in it, all selected. Under it are the folders it could be:
+// Tab goes as far as they agree, Down and Up go through them, Return goes
+// there and Escape puts the breadcrumb back. What can be typed is typed's
+// to know.
+
+exports(Bar, path_bar_field, path_bar_list, path_bar_open, path_bar_close, path_bar_is_open,
+    path_bar_key, path_bar_go)
+
+import std.string
+import std.fs
+import ui
+import ui (Widget, vstack, hstack, height, weight, text, btn, textfield)
+import model
+import inside
+import looks
+import keeping
+import fsops
+import session
+import typed
+
+const OFFERS = 8
+const ROW = 22
+
+struct Bar {
+    app: ptr               // the *session.App of the pane it is in
+    places: typed.Short[]  // the names that stand for places
+    field: Widget
+    list: Widget
+    rest: Widget           // what of the bar is empty, and takes a click
+    open: int
+    said: string           // what the field held when it was last looked at
+    dir: string            // the folder whose names are being offered
+    names: *model.Folder   // and what is in it
+    asked: int             // bumped by every listing; a late one is dropped
+    offers: typed.Offer[]
+    at: int                // the one Down has come to, or -1
+}
+
+app_of(b: *Bar) -> *session.App { return b.app as *session.App }
+
+// The field, for the pane's bar. It is made hidden.
+path_bar_field(app: *session.App, places: typed.Short[]) -> *Bar {
+    b = heap.new(Bar)
+    b.app = app as ptr
+    b.places = places
+    b.list = ui.NO_WIDGET
+    b.rest = ui.NO_WIDGET
+    b.open = 0
+    b.said = ""
+    b.dir = ""
+    b.names = null
+    b.asked = 0
+    b.offers = make([]typed.Offer, 0)
+    b.at = -1
+    f = textfield("A path, or a place's name") callback |now: string| { changed(b, now) }
+    b.field = f
+    ui.style_weight(f, 1)
+    ui.set_hidden(f, 1)
+    _s = ui.on_submit(f) callback |now: string| { path_bar_go(b, now) }
+    return b
+}
+
+// What it could be, for under the bar.
+path_bar_list(b: *Bar) {
+    l = vstack(0) { }
+    looks.dress(l, "palette")
+    ui.set_hidden(l, 1)
+    b.list = l
+}
+
+path_bar_is_open(b: *Bar) -> int { return b.open }
+
+path_bar_open(b: *Bar) {
+    a = app_of(b)
+    b.open = 1
+    b.at = -1
+    forget(b)
+    ui.set_hidden(a.crumb, 1)
+    if b.rest != ui.NO_WIDGET { ui.set_hidden(b.rest, 1) }
+    ui.set_hidden(b.field, 0)
+    put(b, a.path)
+    // Nothing is offered until something is typed: the path is where this
+    // is already.
+    show(b)
+    ui.focus(b.field)
+    _s = ui.textfield_select(b.field, 0, 0 - 1)
+}
+
+path_bar_close(b: *Bar) {
+    if b.open == 0 { return }
+    b.open = 0
+    b.asked = b.asked + 1
+    b.offers = make([]typed.Offer, 0)
+    forget(b)
+    ui.set_hidden(b.list, 1)
+    ui.set_hidden(b.field, 1)
+    ui.set_hidden(app_of(b).crumb, 0)
+    if b.rest != ui.NO_WIDGET { ui.set_hidden(b.rest, 0) }
+    g = app_of(b).grid
+    if g != null { ui.focus(ui.datagrid_widget(g)) }
+}
+
+forget(b: *Bar) {
+    if b.names != null { heap.free(b.names) }
+    b.names = null
+    b.dir = ""
+}
+
+// Put words in the field without taking them for typing.
+put(b: *Bar, words: string) {
+    b.said = string.concat(words, "")
+    _t = ui.set_text(b.field, words)
+}
+
+changed(b: *Bar, now: string) {
+    if b.open == 0 || string.equals(now, b.said) == 1 { return }
+    b.said = string.concat(now, "")
+    b.at = -1
+    offer(b)
+}
+
+// ── What it could be ─────────────────────────────────────────────────
+
+// The names in one folder are read once, and not on the window's thread.
+offer(b: *Bar) {
+    a = app_of(b)
+    dir = a.path
+    stem = typed.stem_of(b.said)
+    if string.length(stem) > 0 { dir = typed.resolve(stem, a.path, "", known(b)) }
+    if b.names != null && string.equals(dir, b.dir) == 1 { filter(b); return }
+    b.asked = b.asked + 1
+    mine = b.asked
+    where = string.concat(dir, "")
+    if inside.is_inside(where) == 1 { forget(b); filter(b); return }
+    _job = ui.background(|| { return model.list_folder(where) as ptr }) callback |got: ptr| {
+        f = got as *model.Folder
+        if b.asked != mine { heap.free(f); return }
+        forget(b)
+        b.names = model.folder_new(where)
+        b.names.entries = f.entries
+        b.names.count = f.count
+        heap.free(f)
+        b.dir = where
+        filter(b)
+    }
+    if _job == 0 { filter(b) }
+}
+
+filter(b: *Bar) {
+    named = typed.offers_named(known(b), b.said, 4)
+    here = make([]typed.Offer, 0)
+    if b.names != null { here = typed.offers_in(b.names, b.said, OFFERS - named.len) }
+    all = make([]typed.Offer, here.len + named.len)
+    for (i = 0; i < here.len; i++) { all[i] = here[i] }
+    for (i = 0; i < named.len; i++) { all[here.len + i] = named[i] }
+    b.offers = all
+    show(b)
+}
+
+show(b: *Bar) {
+    if b.list == ui.NO_WIDGET { return }
+    ui.clear_children(b.list)
+    if b.open == 0 || b.offers.len == 0 { ui.set_hidden(b.list, 1); return }
+    for (i = 0; i < b.offers.len; i++) { row(b, b.offers[i].label, b.offers[i].text, i) }
+    ui.set_hidden(b.list, 0)
+}
+
+// Pressing one goes there: whoever has the mouse in hand has chosen.
+row(b: *Bar, label: string, to: string, i: int) {
+    mark = "    "
+    if i == b.at { mark = "›  " }
+    r = hstack(b.list as int, 0) { }
+    _h = ui.style_height(r, ROW)
+    w = btn(r as int, "${mark}${label}") callback { path_bar_go(b, to) }
+    _f = ui.style_flat(w)
+    looks.dress(w, "place")
+    rest = hstack(r as int, 0) { }
+    _h2 = ui.style_height(rest, ROW)
+    ui.style_weight(rest, 1)
+    _c = ui.on_click(rest) callback { path_bar_go(b, to) }
+}
+
+// The names that stand for places: the ones the app and its configuration
+// have, then the bookmarks.
+known(b: *Bar) -> typed.Short[] {
+    out = b.places
+    marks = app_of(b).shared.bookmarks
+    for (i = 0; i < keeping.shelf_count(marks); i++) {
+        if keeping.group_kind(marks, i) != keeping.LOOSE { continue }
+        out = typed.shorts_add(out, keeping.shelf_label(marks, i), keeping.shelf_path(marks, i))
+    }
+    return out
+}
+
+// ── The keys ─────────────────────────────────────────────────────────
+
+// 1 when the key was this bar's to answer.
+path_bar_key(b: *Bar, k: string, mods: int) -> int {
+    if b.open == 0 || mods != 0 { return 0 }
+    if string.equals(k, "Escape") == 1 { path_bar_close(b); return 1 }
+    if string.equals(k, "Tab") == 1 { complete(b); return 1 }
+    if string.equals(k, "Down") == 1 { step(b, 1); return 1 }
+    if string.equals(k, "Up") == 1 { step(b, 0 - 1); return 1 }
+    return 0
+}
+
+step(b: *Bar, by: int) {
+    if b.offers.len == 0 { return }
+    b.at = b.at + by
+    if b.at >= b.offers.len { b.at = 0 }
+    if b.at < 0 { b.at = b.offers.len - 1 }
+    put(b, b.offers[b.at].text)
+    _s = ui.textfield_select(b.field, 0 - 1, 0 - 1)
+    show(b)
+}
+
+complete(b: *Bar) {
+    a = app_of(b)
+    next = b.said
+    if b.at < 0 {
+        next = typed.offers_common(b.offers, b.said)
+        // "~", "..", a whole name: on into the folder it is.
+        if string.equals(next, b.said) == 1 && string.ends_with(next, "/") == 0 && string.length(next) > 0 {
+            if is_folder(typed.resolve(next, a.path, "", known(b))) == 1 && b.offers.len < 2 { next = "${next}/" }
+        }
+    }
+    b.at = -1
+    put(b, next)
+    _s = ui.textfield_select(b.field, 0 - 1, 0 - 1)
+    offer(b)
+}
+
+is_folder(p: string) -> int {
+    st, k, _e = fs.stat(p, 1)
+    if k == fs.KIND_OK && st.kind == model.KIND_DIR { return 1 }
+    return 0
+}
+
+// ── Going ────────────────────────────────────────────────────────────
+
+path_bar_go(b: *Bar, words: string) {
+    a = app_of(b)
+    before = ""
+    if a.hpos > 0 { before = a.hist[a.hpos - 1] }
+    to = typed.resolve(words, a.path, before, known(b))
+    if inside.is_inside(to) == 1 { away(b, to); return }
+    st, k, _e = fs.stat(to, 1)
+    if k != fs.KIND_OK {
+        // Still up, to be put right.
+        refuse(b, to, k)
+        return
+    }
+    if st.kind == model.KIND_DIR || inside.archive_at(to) == 1 { away(b, to); return }
+    // A file: the folder it is in, with it selected.
+    path_bar_close(b)
+    session.reveal(a, to)
+}
+
+away(b: *Bar, to: string) {
+    path_bar_close(b)
+    session.navigate(app_of(b), to)
+}
+
+refuse(b: *Bar, to: string, k: int) {
+    why = "There is nothing at ${to}"
+    if k != fs.KIND_NOT_FOUND { why = "${to} cannot be opened" }
+    b.offers = make([]typed.Offer, 0)
+    b.at = -1
+    ui.clear_children(b.list)
+    _t = text(b.list as int, "    ${why}")
+    ui.set_hidden(b.list, 0)
+    ui.focus(b.field)
+}

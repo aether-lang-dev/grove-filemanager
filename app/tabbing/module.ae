@@ -155,7 +155,6 @@ tab_install(a: *App, i: int) {
         a.browse_folder = null
     }
     tabs.tabs_set_active(a.tabs, i)
-    if a.path_state != 0 { ui.ui_set_s(a.path_state, a.path) }
     // The chrome follows FIRST, and whether or not the rest of this runs:
     // a tab that was never looked at is listed by `load` below, and the
     // strip has to show it either way.

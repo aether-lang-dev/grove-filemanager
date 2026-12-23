@@ -714,6 +714,18 @@ pictures with AeVG, one path each, so there are no files to ship and they are
 coloured with everything else. Back, Forward, Up and Search moved there from
 the pane's own bar, which keeps the path and the filter.
 
+### Typing a path (2026-12-23)
+
+`typed` works out what was meant and `pathbar` is the field. What is on the
+disk under a name comes before what the name could be short for, so a folder
+called "downloads" here is that folder. The names offered are read once per
+folder, off the window's thread.
+
+Found on the way: Escape in the command palette and in the name rows, and F2
+pressed again in the rename row, had never worked. They were hung on a hook
+that only a field of many lines has. One listener (`listen`, in `explorer`)
+now hears the keys for all of them.
+
 The sidebar reads down its left edge (asked for on 2026-12-23).
 
 ## Tests

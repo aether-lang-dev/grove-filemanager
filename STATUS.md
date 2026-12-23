@@ -139,9 +139,14 @@ with the sidebar, tabs and folders' rows as well.
 The **folder-size column** landed on 2026-12-23: off until asked for
 (View, Folder Sizes), added up in the background.
 
-Not landed: **pseudo-paths** (the typed-path edit landed
-in simpler form — a path state the breadcrumb and the location bar share);
-**out-of-process plugins** — never taken; Grove has no plugin surface.
+**Typing a path** landed on 2026-12-23, pseudo-paths with it: Cmd+L, or a
+click on the empty part of the bar. `~`, `$NAME`, `..`, `-` for the folder
+before, a place's or a bookmark's name, a file's path (its folder, with it
+selected), and paths pasted in quotes, from a terminal or as `file://`. Tab
+finishes one. (This file used to say a typed path had landed earlier; there
+was a state for one, and nothing to type it in.)
+
+Not landed: **out-of-process plugins** — never taken; Grove has no plugin surface.
 
 ### FileManagerNet (MIT, ASP.NET + vanilla JS, web)
 

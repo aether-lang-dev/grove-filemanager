@@ -45,6 +45,7 @@ import std.string
 import std.fs
 import std.list
 import std.time
+import std.os
 import std.os (os_getenv, spawn_detached)
 import ui
 import fsops
@@ -58,7 +59,7 @@ import ui (Widget, progressbar, window, vstack, hstack, text, text_wrapped, btn,
     image, image_size,
     height, width, weight, min_width, min_height, text_color,
     font_size, font_bold, content_inset, textfield, textfield_bound,
-    text_bound, textfield_bound, onsubmit, onkey, splitview,
+    text_bound, textfield_bound, onsubmit, splitview,
     split_set_position, scrollview, datagrid, clear_children, on_layout,
     set_hidden, set_text, textfield_select, focus, sheet_create,
     sheet_set_body, sheet_present, sheet_dismiss,
@@ -76,6 +77,8 @@ import session
 import columns
 import inside
 import views
+import typed
+import pathbar
 import looks
 import glyphs
 import sheets
@@ -477,28 +480,8 @@ cmd_index(c: *Config, id: string) -> int {
     return -1
 }
 
-// ── "~", "$NAME" and "${NAME}" in a path ─────────────────────────────
-
-expand(p: string) -> string {
-    if string.length(p) == 0 { return p }
-    if string.equals(p, "~") == 1 {
-        home = os_getenv("HOME")
-        if string.length(home) > 0 { return home }
-        return p
-    }
-    if string.starts_with(p, "~/") == 1 {
-        home = os_getenv("HOME")
-        if string.length(home) > 0 {
-            return "${home}${string.substring(p, 1, string.length(p))}"
-        }
-    }
-    if string.starts_with(p, "$") == 1 {
-        name = string.substring(p, 1, string.length(p))
-        v = os_getenv(name)
-        if string.length(v) > 0 { return v }
-    }
-    return p
-}
+// "~", "$NAME" and "${NAME}" in a path the configuration gives.
+expand(p: string) -> string { return typed.expand(p) }
 
 // ── The builder ──────────────────────────────────────────────────────
 
@@ -585,15 +568,6 @@ run_explorer(c: *Config) {
                 height(34)
                 text("Command")
                 pf = textfield_bound("Run a command…", app.shared.palette_state) {
-                    onkey() callback |k: string| {
-                        // Escape puts it back; any other key narrows the
-                        // list to what matches what has been typed.
-                        if string.equals(k, "Escape") == 1 {
-                            close_palette(app.shared)
-                            return
-                        }
-                        palette_refresh(c, session.shell_active(shell))
-                    }
                     onsubmit() callback |t: string| {
                         palette_run_first(c, session.shell_active(shell))
                     }
@@ -655,20 +629,9 @@ run_explorer(c: *Config) {
                     onsubmit() callback |t: string| {
                         commit_name(session.shell_active(shell), t)
                     }
-                    // Escape puts it back, as it does for a file's name.
-                    onkey() callback |k: string| {
-                        if string.equals(k, "Escape") == 0 { return }
-                        ui.set_hidden(app.shared.name_bar, 1)
-                        app.shared.name_action = 0
-                        app.shared.name_row = -1
-                    }
                 }
                 app.shared.name_field = nfield
-                btn("Cancel") callback {
-                    ui.set_hidden(app.shared.name_bar, 1)
-                    app.shared.name_action = 0
-                    app.shared.name_row = -1
-                }
+                btn("Cancel") callback { close_name(app.shared) }
             }
             looks.dress(nbar, "ask")
             ui.set_hidden(nbar, 1)
@@ -740,8 +703,8 @@ run_explorer(c: *Config) {
                     // attach, so the window is not written twice.
                     panes = splitview("h") {
                         weight(1)
-                        _l = build_pane(app, shell)
-                        _r = build_pane(app2, shell)
+                        _l = build_pane(c, app, shell)
+                        _r = build_pane(c, app2, shell)
                         shell.right_box = _r
                         // Built hidden: a hidden child of a split view takes
                         // no space, so one pane and two are the same window
@@ -869,6 +832,7 @@ run_explorer(c: *Config) {
 
         build_menu_bar(c, shell)
         build_keymap(c, shell)
+        listen(shell)
 
         port = os_getenv("AETHER_UI_TEST_PORT")
         if string.length(port) > 0 { enable_test_server(9222) }
@@ -913,7 +877,7 @@ show_panes(shell: *session.Shell) {
 // Search button opens the one search bar, which acts on the pane being
 // looked at.
 
-build_pane(app: *session.App, shell: *session.Shell) -> Widget {
+build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
     // This pane's rename row has its own state: two panes can each be
     // renaming something, and neither should type into the other's field.
     rs = ui.ui_state_s("")
@@ -949,13 +913,20 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
         plainbar = hstack(6) {
             height(40)
             app.crumb = hstack(3) { }
-            spacer()
+            // The empty part of the bar is the way into typing a path.
+            pb = pathbar.path_bar_field(app, place_names(c))
+            app.path_bar = pb as ptr
+            rest = hstack(0) { weight(1) height(30) }
+            tooltip(rest as int, "Click to type a path")
+            _pc = ui.on_click(rest) callback { pathbar.path_bar_open(pb) }
+            pb.rest = rest
             ff = textfield("Filter…") callback |val: string| {
                 session.set_filter(app, val)
             }
             app.filter_field = ff
         }
         looks.dress(plainbar, "bar")
+        pathbar.path_bar_list(app.path_bar as *pathbar.Bar)
 
         // The results banner: what the search was, how it is going, and
         // the way back to the folder. Shown only while results are up.
@@ -984,19 +955,9 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
                     ui.set_hidden(app.rename_bar, 1)
                     app.rename_path = ""
                 }
-                // F2 again moves the highlight: the name, then the
-                // extension, then the whole name.
-                onkey() callback |k: string| {
-                    if string.equals(k, "F2") == 0 { return }
-                    app.rename_stage = (app.rename_stage + 1) % 3
-                    select_rename_part(app, app.rename_field)
-                }
             }
             app.rename_field = rfield
-            btn("Cancel") callback {
-                ui.set_hidden(app.rename_bar, 1)
-                app.rename_path = ""
-            }
+            btn("Cancel") callback { close_rename(app) }
         }
         looks.dress(rbar, "ask")
         ui.set_hidden(rbar, 1)
@@ -1496,6 +1457,57 @@ drives_section(s: *session.Shell) {
     }
 }
 
+// ── Keys in the window's own fields ──────────────────────────────────
+//
+// A field with one line has no key hook of its own (GAPS.md), so one
+// listener hears them all and asks which field has the focus.
+
+listen(shell: *session.Shell) {
+    ui.window_on_key(|k: string, m: int| {
+        for (i = 0; i < 2; i++) {
+            app = session.shell_pane(shell, i)
+            pb = app.path_bar as *pathbar.Bar
+            if focused_widget() == pb.field {
+                if pathbar.path_bar_key(pb, k, m) == 1 { ui.key_claim() }
+                return
+            }
+        }
+        if string.equals(k, "Escape") == 0 { return }
+        s = shell.shared
+        at = focused_widget()
+        if at == s.palette_field { close_palette(s); ui.key_claim(); return }
+        if at == s.name_field { close_name(s); ui.key_claim(); return }
+        if at == shell.left.rename_field { close_rename(shell.left); ui.key_claim(); return }
+        if at == shell.right.rename_field { close_rename(shell.right); ui.key_claim() }
+    })
+}
+
+close_name(s: *session.Shared) {
+    ui.set_hidden(s.name_bar, 1)
+    s.name_action = 0
+    s.name_row = -1
+}
+
+// What a place can be called when it is typed: the ones in the sidebar, and
+// a few that are not. Bookmarks are added as they stand when it is asked.
+place_names(c: *Config) -> typed.Short[] {
+    l = typed.shorts_none()
+    l = typed.shorts_add(l, "Home", expand("~"))
+    l = typed.shorts_add(l, "Desktop", expand("~/Desktop"))
+    l = typed.shorts_add(l, "Documents", expand("~/Documents"))
+    l = typed.shorts_add(l, "Downloads", expand("~/Downloads"))
+    for (i = 0; i < c.nplaces; i++) {
+        at = string.index_of(c.places[i], "\t")
+        l = typed.shorts_add(l, string.substring(c.places[i], 0, at),
+            expand(string.substring(c.places[i], at + 1, string.length(c.places[i]))))
+    }
+    l = typed.shorts_add(l, "Trash", fsops.trash_dir())
+    l = typed.shorts_add(l, "Computer", "/")
+    if fs.exists("/Volumes") == 1 { l = typed.shorts_add(l, "Volumes", "/Volumes") }
+    l = typed.shorts_add(l, "Temp", os.temp_dir())
+    return l
+}
+
 // ── The breadcrumb ───────────────────────────────────────────────────
 //
 // Each segment is a button that goes there. A long path folds its middle
@@ -1507,6 +1519,8 @@ const CRUMB_FIT = 8
 rebuild_crumb(app: *session.App) {
     box = app.crumb
     if box == ui.NO_WIDGET { return }
+    // Somewhere else now, whoever took it there.
+    if app.path_bar != null { pathbar.path_bar_close(app.path_bar as *pathbar.Bar) }
     session.spot_clear(app.shared, session.SPOT_CRUMB, app)
     clear_children(box)
     path = app.path
@@ -1652,6 +1666,11 @@ begin_rename(app: *session.App) {
     if r < 0 || r >= app.nrows { return }
     if app.rows[r].kind != model.ROW_ENTRY { return }
     e = session.entry_at(app, r)
+    if string.equals(app.rename_path, e.path) == 1 {
+        app.rename_stage = (app.rename_stage + 1) % 3
+        select_rename_part(app, app.rename_field)
+        return
+    }
     app.rename_path = string.concat(e.path, "")
     app.rename_stage = 0
     if app.rename_bar == ui.NO_WIDGET { return }
@@ -1660,10 +1679,16 @@ begin_rename(app: *session.App) {
     select_rename_part(app, app.rename_field)
 }
 
+close_rename(app: *session.App) {
+    ui.set_hidden(app.rename_bar, 1)
+    app.rename_path = ""
+}
+
 // Which part of the name the highlight is on.
 select_rename_part(app: *session.App, field: ui.Widget) {
     if string.length(app.rename_path) == 0 { return }
-    name = fs.path_basename(app.rename_path)
+    // What is in the field, which may have been changed since.
+    name = ui.ui_get_s(app.rename_state)
     total = string.length(name)
     from = 0
     to = total
@@ -1676,8 +1701,9 @@ select_rename_part(app: *session.App, field: ui.Widget) {
         dot = model.index_of_last(name, ".")
         if dot > 0 { from = dot } else { from = 0; to = total }
     }
-    _s = ui.textfield_select(field, from, to)
+    // In this order: a field selects all of its words on being given the keys.
     ui.focus(field)
+    _s = ui.textfield_select(field, from, to)
 }
 
 // ── The search bar ───────────────────────────────────────────────────
@@ -1855,6 +1881,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(gonav, c, "nav.back")
     add_item(gonav, c, "nav.forward")
     add_item(gonav, c, "nav.up")
+    add_item(gonav, c, "nav.type_path")
     ui.menu_separator(gonav)
     add_item(gonav, c, "nav.reload")
     ui.menu_separator(gonav)
@@ -2013,6 +2040,10 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Forward", "Cmd+]", || { session.go_forward(session.shell_active(shell)) }))
     register(c, "nav.up", "Up one folder", "Cmd+↑", "Go",
         ui.command("Up one folder", "Cmd+↑", || { session.go_up(session.shell_active(shell)) }))
+    register(c, "nav.type_path", "Go to Path…", "Cmd+L", "Go",
+        ui.command("Go to Path…", "Cmd+L", || {
+            pathbar.path_bar_open(session.shell_active(shell).path_bar as *pathbar.Bar)
+        }))
     register(c, "nav.reload", "Reload", "Cmd+R", "Go",
         ui.command("Reload", "Cmd+R", || { session.navigate(session.shell_active(shell), session.shell_active(shell).path) }))
 

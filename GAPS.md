@@ -474,3 +474,6 @@ Nothing is missing upstream: taking on that package is Grove's to decide.
   headers are coloured again whenever the columns change.
 - **An app that is killed mid-copy leaves its `.grove-part-` file** beside
   where the copy was going. Nothing looks for old ones yet.
+- **A field of one line cannot be asked for its keys.** `onkey` is for text
+  areas and does nothing, without a word, on a `textfield`. `window_on_key`
+  and the focus do instead (`listen`, in `explorer`).
