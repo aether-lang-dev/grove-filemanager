@@ -1,0 +1,549 @@
+// jobs — every change to the disk, the queue that runs it, and undo.
+//
+// `fsops` knows how to write a plan; this decides when, off the UI thread
+// and one at a time, and what the panes, the tags and the undo stack make of
+// it afterwards.
+
+exports(
+    copy_selected, cut_selected, paste, run_batch, tag_selection, tags_for,
+    rename_at, new_folder, new_file, duplicate_selected, trash_selected,
+    delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
+    job_text, job_fraction, job_paused, job_pause, job_stop, undo_last
+)
+
+import std.string
+import std.fs
+import std.list
+import std.time
+import std.map
+import ui
+import model
+import fsops
+import state (
+    Shared, App, Shell, clear_selection, selected_paths, set_message,
+    plural, set_status, status_text
+)
+import listing (
+    refresh, reload
+)
+import tabbing (
+    tab_save
+)
+
+// ── File operations ──────────────────────────────────────────────────
+//
+// Every one of them goes the same road: gather what was picked, plan the
+// whole batch, look at every destination BEFORE anything is written, and
+// only then write. A clash stops the batch and asks once.
+
+// What the clipboard holds, and whether it was cut.
+copy_selected(a: *App) {
+    list.list_clear(a.shared.clipboard)
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(paths, i)
+        list.list_add(a.shared.clipboard, p)
+    }
+    a.shared.cut = 0
+    set_message(a, "Copied ${n} item${plural(n)}")
+}
+
+cut_selected(a: *App) {
+    list.list_clear(a.shared.clipboard)
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(paths, i)
+        list.list_add(a.shared.clipboard, p)
+    }
+    a.shared.cut = 1
+    set_message(a, "Cut ${n} item${plural(n)}")
+}
+
+// Paste: copy or move what is on the clipboard into the folder on screen.
+//
+// The batch is planned first and every destination looked at. Where one is
+// taken, nothing is written and the chrome is asked once for the whole
+// batch; where none is, it runs.
+paste(a: *App) {
+    n = list.list_size(a.shared.clipboard)
+    if n == 0 { return }
+    op = fsops.OP_COPY
+    if a.shared.cut == 1 { op = fsops.OP_MOVE }
+    a.shared.pending_cut = a.shared.cut
+    run_batch(a, begin_batch(a, op, a.path, a.shared.clipboard))
+}
+
+// The batch `begin_batch` left pending: ask, if something is in the way,
+// or put it in the queue.
+run_batch(a: *App, clashes: int) {
+    if clashes > 0 {
+        if a.shared.on_clash != null { call(a.shared.on_clash, a) }
+        return
+    }
+    release_batch(a)
+}
+
+release_batch(a: *App) {
+    p = a.shared.pending
+    if p == null { return }
+    a.shared.pending = null
+    // What was cut is spent once it is on its way: pasting it again would
+    // look for files that have gone.
+    if a.shared.pending_cut == 1 {
+        list.list_clear(a.shared.clipboard)
+        a.shared.cut = 0
+        a.shared.pending_cut = 0
+    }
+    queue_plan(a, p, 0, 0)
+}
+
+// Tag everything selected. The tags go on the file itself, as an extended
+// attribute, so they follow it wherever it is moved and by whatever. A
+// place that takes none — some network and FAT volumes, a file that is not
+// ours to change — has them kept in the app's own state, by path.
+tag_selection(a: *App, name: string) {
+    if string.length(name) == 0 { return }
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 {
+        set_message(a, "Nothing selected to tag")
+        return
+    }
+    kept = 0
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(paths, i)
+        now = tags_for(a, p)
+        if string.length(now) == 0 { now = name }
+        else if string.contains(",${now},", ",${name},") == 0 { now = "${now},${name}" }
+        if model.tag_write(p, now) == 1 {
+            if map.map_has(a.shared.tags, p) == 1 {
+                map.map_remove(a.shared.tags, p)
+                kept = 1
+            }
+        } else {
+            map.map_put(a.shared.tags, p, now)
+            kept = 1
+        }
+        map.map_put(a.shared.tag_cache, p, now)
+    }
+    if kept == 1 { tab_save(a) }
+    set_message(a, "Tagged ${n} item${plural(n)}")
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+// A file's tags, "red,work", or "". Read once per listing: the grid asks
+// for every cell it draws, every time it draws it.
+tags_for(a: *App, path: string) -> string {
+    if map.map_has(a.shared.tag_cache, path) == 1 {
+        c, _ce = map.get_string(a.shared.tag_cache, path)
+        return c
+    }
+    t = model.tag_read(path)
+    if string.length(t) == 0 {
+        k, _ke = map.get_string(a.shared.tags, path)
+        t = k
+    }
+    map.map_put(a.shared.tag_cache, path, t)
+    return t
+}
+
+// A file has moved: the tags kept by path go with it, and so do those of
+// everything inside it when it is a folder. Returns 1 if there were any.
+retag(s: *Shared, src: string, dst: string) -> int {
+    n = map.map_size(s.tags)
+    if n == 0 { return 0 }
+    keys, _ke = map.keys(s.tags)
+    under = "${src}/"
+    moved = 0
+    for (i = 0; i < n && i < map.keys_size(keys); i++) {
+        k = string.concat(map.keys_get(keys, i), "")
+        fresh = ""
+        if string.equals(k, src) == 1 { fresh = dst }
+        else if string.starts_with(k, under) == 1 {
+            fresh = "${dst}${string.substring(k, string.length(src), string.length(k))}"
+        }
+        if string.length(fresh) == 0 { continue }
+        v, _ve = map.get_string(s.tags, k)
+        keep = string.concat(v, "")
+        map.map_remove(s.tags, k)
+        map.map_put(s.tags, fresh, keep)
+        moved = 1
+    }
+    map.map_keys_free(keys)
+    return moved
+}
+
+// Rename what is under the cursor, in place.
+rename_at(a: *App, r: int, newname: string) {
+    if r < 0 || r >= a.nrows { return }
+    if a.rows[r].kind != model.ROW_ENTRY { return }
+    e = a.folder.entries[a.rows[r].index]
+    if string.equals(e.name, newname) == 1 { return }
+    dst, err = fsops.do_rename(e.path, newname)
+    if string.length(err) != 0 { set_message(a, err); return }
+    if retag(a.shared, e.path, dst) == 1 { tab_save(a) }
+    note_undo(a, fsops.OP_RENAME, dst, e.path)
+    set_message(a, "Renamed to ${newname}")
+    reload(a)
+}
+
+new_folder(a: *App) {
+    dst, err = fsops.do_new_folder(a.path, "New Folder")
+    if string.length(err) != 0 { set_message(a, err); return }
+    note_undo(a, fsops.OP_TRASH, dst, "")
+    set_message(a, "New folder ${fs.path_basename(dst)}")
+    reload(a)
+}
+
+new_file(a: *App) {
+    dst, err = fsops.do_new_file(a.path, "New File.txt")
+    if string.length(err) != 0 { set_message(a, err); return }
+    note_undo(a, fsops.OP_TRASH, dst, "")
+    set_message(a, "New file ${fs.path_basename(dst)}")
+    reload(a)
+}
+
+duplicate_selected(a: *App) {
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 { return }
+    // A duplicate never overwrites: it goes to a free name beside the
+    // original, so there is nothing to ask about.
+    p = fsops.plan_new()
+    for (i = 0; i < n; i++) {
+        src, _e = list.get_string(paths, i)
+        fsops.plan_add(p, fsops.OP_COPY, string.concat(src, ""),
+            model.join(a.path, fs.path_basename(src)), fsops.CLASH_KEEP)
+    }
+    queue_plan(a, p, 0, 0)
+}
+
+// Delete: the trash by default, and a permanent delete only when asked.
+trash_selected(a: *App) { queue_removal(a, selected_paths(a), fsops.OP_TRASH) }
+
+// Delete these for good. Whoever calls this has asked first.
+delete_paths(a: *App, paths: ptr) { queue_removal(a, paths, fsops.OP_DELETE) }
+
+queue_removal(a: *App, paths: ptr, op: int) {
+    n = list.list_size(paths)
+    if n == 0 { return }
+    p = fsops.plan_new()
+    for (i = 0; i < n; i++) {
+        src, _e = list.get_string(paths, i)
+        fsops.plan_add(p, op, string.concat(src, ""), "", fsops.CLASH_NONE)
+    }
+    queue_plan(a, p, 0, 0)
+}
+
+// Put back what is picked, when what is picked is in the trash and Grove
+// put it there; anywhere else, put back the last batch that was trashed.
+put_back_picked(a: *App) {
+    picked = list.list_new()
+    if string.equals(a.path, fsops.trash_dir()) == 1 {
+        sel = selected_paths(a)
+        for (i = 0; i < list.list_size(sel); i++) {
+            p, _e = list.get_string(sel, i)
+            list.list_add(picked, p)
+        }
+    } else {
+        for (i = 0; i < list.list_size(a.shared.last_trashed); i++) {
+            p, _e = list.get_string(a.shared.last_trashed, i)
+            list.list_add(picked, p)
+        }
+    }
+    n = list.list_size(picked)
+    if n == 0 { set_message(a, "Nothing to put back"); return }
+    back = 0
+    why = ""
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(picked, i)
+        _at, err = fsops.put_back(p, a.shared.trashed)
+        if string.length(err) == 0 { back = back + 1 }
+        else if string.length(why) == 0 { why = string.concat(err, "") }
+    }
+    if back > 0 {
+        list.list_clear(a.shared.last_trashed)
+        tab_save(a)
+        clear_selection(a)
+        reload(a)
+    }
+    if string.length(why) != 0 {
+        set_message(a, "Put back ${back} of ${n}: ${why}")
+        return
+    }
+    set_message(a, "Put back ${back} item${plural(back)}")
+}
+
+// A batch that met a clash: plan it, and hand it to whoever asks.
+// Returns how many destinations were taken.
+begin_batch(a: *App, op: int, destdir: string, paths: ptr) -> int {
+    p = fsops.plan_new()
+    n = list.list_size(paths)
+    for (i = 0; i < n; i++) {
+        src, _e = list.get_string(paths, i)
+        name = fs.path_basename(src)
+        // The plan outlives this call and the list it came from.
+        fsops.plan_add(p, op, string.concat(src, ""), model.join(destdir, name), fsops.CLASH_NONE)
+    }
+    a.shared.pending = p
+    return fsops.plan_clashes(p)
+}
+
+// The clash prompt's answer, and then the batch runs.
+resolve_and_apply(a: *App, resolution: int) {
+    p = a.shared.pending
+    if p == null { return }
+    fsops.plan_resolve(p, resolution)
+    release_batch(a)
+}
+// ── The queue ────────────────────────────────────────────────────────
+//
+// Every batch that writes goes through here, one at a time, and runs the
+// way a search does: a chain of background jobs, one slice each. During a
+// slice the worker owns the plan; between slices, in the completion, the
+// UI thread does — which is where progress is read, a pause takes hold and
+// the next slice is posted. `stop` is the one thing written across, and the
+// worker looks at it between one file and the next.
+//
+// The unit of stopping is a change: a big file, or a whole folder copied as
+// one, is finished before a stop is noticed.
+
+const JOB_MS = 60          // one slice
+const UNDO_MAX = 50        // how far back undo goes
+
+struct Job {
+    plan: *fsops.Plan
+    owner: *App            // the pane it was asked for in
+    undoing: int           // 1 when this takes something back
+    lost: int              // on an undo: what cannot be brought back
+}
+
+queue_plan(a: *App, p: *fsops.Plan, undoing: int, lost: int) {
+    j = heap.new(Job)
+    j.plan = p
+    j.owner = a
+    j.undoing = undoing
+    j.lost = lost
+    list.list_add(a.shared.jobs, j as ptr)
+    if a.shared.job == null { job_next(a.shared) }
+    else { set_message(a, "Waiting for the job before it") }
+}
+
+job_next(s: *Shared) {
+    if list.list_size(s.jobs) == 0 { return }
+    jp = list.get_raw(s.jobs, 0)
+    list.list_remove(s.jobs, 0)
+    s.job = jp
+    s.job_started = time.now_ms()
+    s.job_paused = 0
+    s.job_idle = 0
+    job_note(s, jp as *Job)
+    post_job(s, jp)
+}
+
+// What the panel says, read while no slice is out.
+job_note(s: *Shared, j: *Job) {
+    p = j.plan
+    s.job_part = 0.0
+    if p.n > 0 { s.job_part = (p.at as float) / (p.n as float) }
+    if p.at >= p.n { return }
+    c = p.changes[p.at]
+    s.job_line = "${doing_word(c.op, j.undoing)} ${p.at + 1} of ${p.n} — ${fs.path_basename(c.src)}"
+}
+
+post_job(s: *Shared, jp: @keep ptr) {
+    _job = ui.background(|| {
+        j = jp as *Job
+        fsops.run_slice(j.plan, JOB_MS)
+        return null
+    }) callback |_r: ptr| { job_landed(s, jp) }
+    if _job == 0 {
+        // No thread could be had: do it here rather than not at all.
+        j = jp as *Job
+        fsops.run_slice(j.plan, 0)
+        job_landed(s, jp)
+    }
+}
+
+job_landed(s: *Shared, jp: @keep ptr) {
+    j = jp as *Job
+    if fsops.plan_finished(j.plan) == 1 { job_done(s, j); return }
+    job_note(s, j)
+    if s.job_paused == 1 { s.job_idle = 1; return }
+    post_job(s, jp)
+}
+
+// It is over, one way or another: write down what it did, make it
+// something that can be taken back, say so, and start the next.
+job_done(s: *Shared, j: *Job) {
+    p = j.plan
+    a = j.owner
+    s.job = null
+    s.job_idle = 0
+    save = 0
+    if p.n > 0 && p.changes[0].op == fsops.OP_TRASH && j.undoing == 0 {
+        list.list_clear(s.last_trashed)
+    }
+    for (i = 0; i < p.n; i++) {
+        c = p.changes[i]
+        if c.done == 0 { continue }
+        if c.op == fsops.OP_TRASH {
+            map.map_put(s.trashed, c.dst, c.src)
+            if j.undoing == 0 { list.list_add(s.last_trashed, c.dst) }
+            save = 1
+        } else if c.op == fsops.OP_MOVE || c.op == fsops.OP_RENAME {
+            if retag(s, c.src, c.dst) == 1 { save = 1 }
+            // Out of the trash again: its way back is spent.
+            if map.map_has(s.trashed, c.src) == 1 {
+                map.map_remove(s.trashed, c.src)
+                save = 1
+            }
+        }
+    }
+    if save == 1 { tab_save(a) }
+
+    if j.undoing == 0 {
+        q = fsops.inverse(p)
+        if q.n > 0 { push_undo(a, q, q.lost) }
+    } else {
+        // An undo that was refused or stopped half way can be tried again
+        // for the rest.
+        rest = fsops.plan_rest(p)
+        if rest.n > 0 { push_undo(a, rest, j.lost) }
+    }
+
+    // Both panes, when what is on the screen is where something changed.
+    sh = s.shell as *Shell
+    if sh != null {
+        if job_touched(sh.left, j) == 1 { reload(sh.left) }
+        if sh.n == 2 && job_touched(sh.right, j) == 1 { reload(sh.right) }
+    }
+    set_message(a, job_outcome(j))
+    job_next(s)
+}
+
+// Did this job change the folder this pane is showing? A search's results
+// are nobody's folder, so only the pane that asked is told; a flat view or
+// an open tree shows what is below it too.
+job_touched(a: *App, j: *Job) -> int {
+    if a.in_results == 1 {
+        if a == j.owner && j.plan.written > 0 { return 1 }
+        return 0
+    }
+    deep = 0
+    if a.flat == 1 || a.tree == 1 { deep = 1 }
+    under = "${a.path}/"
+    p = j.plan
+    for (i = 0; i < p.n; i++) {
+        c = p.changes[i]
+        if c.done == 0 { continue }
+        if string.equals(fs.path_dirname(c.src), a.path) == 1 { return 1 }
+        if string.equals(fs.path_dirname(c.dst), a.path) == 1 { return 1 }
+        if deep == 1 {
+            if string.starts_with(c.src, under) == 1 { return 1 }
+            if string.starts_with(c.dst, under) == 1 { return 1 }
+        }
+    }
+    return 0
+}
+
+job_outcome(j: *Job) -> string {
+    p = j.plan
+    if p.n == 0 { return "Nothing to do" }
+    what = "${done_word(p.changes[0].op)} ${p.written} item${plural(p.written)}"
+    if j.undoing == 1 { what = "Undone: ${p.written} item${plural(p.written)}" }
+    if string.length(p.err) != 0 { return "${what} of ${p.n} — ${p.err}" }
+    if p.stop == 1 && p.at < p.n { return "Stopped. ${what} of ${p.n}" }
+    if j.undoing == 1 && j.lost > 0 {
+        return "${what}; ${j.lost} replaced file${plural(j.lost)} cannot be brought back"
+    }
+    return what
+}
+
+doing_word(op: int, undoing: int) -> string {
+    if undoing == 1 { return "Undoing" }
+    if op == fsops.OP_MOVE { return "Moving" }
+    if op == fsops.OP_TRASH { return "Moving to the trash" }
+    if op == fsops.OP_DELETE { return "Deleting" }
+    return "Copying"
+}
+
+done_word(op: int) -> string {
+    if op == fsops.OP_MOVE { return "Moved" }
+    if op == fsops.OP_TRASH { return "Moved to the trash" }
+    if op == fsops.OP_DELETE { return "Deleted" }
+    return "Copied"
+}
+
+// For the panel: is there a job, and has it gone on long enough to show?
+job_busy(s: *Shared) -> int {
+    if s.job == null { return 0 }
+    if time.now_ms() - s.job_started < 300 { return 0 }
+    return 1
+}
+
+job_text(s: *Shared) -> string {
+    line = s.job_line
+    if s.job_paused == 1 { line = "Paused. ${line}" }
+    n = list.list_size(s.jobs)
+    if n > 0 { line = "${line} · ${n} more waiting" }
+    return line
+}
+
+job_fraction(s: *Shared) -> float { return s.job_part }
+
+job_paused(s: *Shared) -> int { return s.job_paused }
+
+// Pause after the file in hand, or go on.
+job_pause(s: *Shared) {
+    if s.job == null { return }
+    if s.job_paused == 0 { s.job_paused = 1; return }
+    s.job_paused = 0
+    if s.job_idle == 0 { return }
+    s.job_idle = 0
+    post_job(s, s.job)
+}
+
+// Stop after the file in hand. What is written stays, and undo takes it
+// back.
+job_stop(s: *Shared) {
+    if s.job == null { return }
+    j = s.job as *Job
+    j.plan.stop = 1
+    if s.job_idle == 1 { job_done(s, j) }
+}
+// ── Undo ─────────────────────────────────────────────────────────────
+
+push_undo(a: *App, q: *fsops.Plan, lost: int) {
+    j = heap.new(Job)
+    j.plan = q
+    j.owner = a
+    j.undoing = 1
+    j.lost = lost
+    list.list_add(a.shared.undos, j as ptr)
+    if list.list_size(a.shared.undos) > UNDO_MAX { list.list_remove(a.shared.undos, 0) }
+}
+
+// One change made on the spot, and the change that takes it back.
+note_undo(a: *App, op: int, src: string, dst: string) {
+    q = fsops.plan_new()
+    fsops.plan_add(q, op, string.concat(src, ""), string.concat(dst, ""), fsops.CLASH_NONE)
+    push_undo(a, q, 0)
+}
+
+// Take back the last thing done to the disk, whichever pane did it.
+undo_last(a: *App) {
+    s = a.shared
+    if s.job != null {
+        set_message(a, "Still working: stop it, or undo when it is done")
+        return
+    }
+    n = list.list_size(s.undos)
+    if n == 0 { set_message(a, "Nothing to undo"); return }
+    j = list.get_raw(s.undos, n - 1) as *Job
+    list.list_remove(s.undos, n - 1)
+    queue_plan(a, j.plan, 1, j.lost)
+}

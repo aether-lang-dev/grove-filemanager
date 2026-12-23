@@ -1,0 +1,202 @@
+// finding — a search under way in a pane, and its results as a folder.
+//
+// `search` is the engine; this runs it in slices off the UI thread, feeds
+// what it finds to the grid, and puts the folder back when it is closed.
+
+exports(
+    start_search, stop_search, close_results
+)
+
+import std.string
+import ui
+import model
+import search
+import tabs
+import state (
+    App, clear_selection, set_status, status_text, plural_l, active_tab,
+    tab_of_search
+)
+import listing (
+    rebuild, end_results
+)
+
+// ── The search ───────────────────────────────────────────────────────
+//
+// A search is a chain of background jobs, one slice each. Every slice runs
+// on a pool thread and hands its state back through the completion, which
+// runs HERE, on the UI thread: the slice's matches are drained into the
+// results folder, the grid repaints, and the next slice is posted. That is
+// the shape the worker contract allows — a single ptr in, a single ptr out
+// — and it is what makes results stream instead of arriving all at once.
+//
+// Ownership never overlaps: the worker owns the Search struct during a
+// slice, the UI thread owns it between them, and the hand-off is the
+// completion itself. A slice that lands after the user has closed the
+// results, navigated away, or started another search sees the app's state
+// say so, frees itself, and does nothing.
+
+start_search(a: *App, crit: *search.Criteria) {
+    // A search already running is told to stop and its results are let go
+    // of: this one takes their place, and its chain — which checks the
+    // app's state on every delivery — walks away without painting.
+    end_results(a)
+    // The folder on screen is kept, so closing the results puts it back
+    // exactly as it was.
+    a.browse_folder = a.folder
+    a.search_id = a.search_id + 1
+    a.in_results = 1
+    // The search finds what the view shows: hidden files included when
+    // they are.
+    crit.include_hidden = a.show_hidden
+    // The results take the grid's place — the same `folder` the views
+    // read, filled as the slices land. The tab owns it from here, so a
+    // tab that is left behind takes its results with it.
+    a.folder = model.folder_new("search")
+    t = active_tab(a)
+    if t != null { t.search_folder = a.folder }
+    a.opts.quick = 0
+    clear_selection(a)
+    a.cursel = -1
+    a.anchor = -1
+    a.nrows = 0
+    a.rows = make([]model.Row, 0)
+    a.sel = make([]int, 0)
+    a.nvis = 0
+    s = search.search_new(crit, a.search_id, search.SLICE_MS)
+    a.search = s
+    a.res_query = search.describe(crit)
+    show_res_bar(a, "Searching…")
+    set_status(a, status_text(a))
+    post_slice(a, s)
+}
+
+// Post one slice. The completion is the whole of the hand-off: it runs on
+// the UI thread, drains what the slice found, and posts the next one — or
+// finishes, or walks away, depending on what the app's state says now.
+post_slice(a: *App, s: @keep ptr) {
+    x = s as *search.Search
+    myid = x.id
+    _job = ui.background(|| {
+        search.search_slice(s)
+        return null
+    }) callback |_r: ptr| {
+        if a.in_results == 0 || a.search_id != myid {
+            // The results were closed, the tab was left behind, or
+            // another search took their place. The worker is done with
+            // `s`; nobody else wants it — but let go of it by the tab
+            // that owns it, so no tab is left pointing at what is freed.
+            ti = tab_of_search(a, myid)
+            if ti >= 0 {
+                t = tabs.tabs_get(a.tabs, ti)
+                if t != null { t.search = null }
+            }
+            search.search_free(s)
+            return
+        }
+        drain_results(a, s)
+        x = s as *search.Search
+        if x.done == 1 || x.stop == 1 {
+            finish_search(a, s)
+            return
+        }
+        post_slice(a, s)
+    }
+    if _job == 0 {
+        // No thread could be had; slice on the spot rather than show
+        // nothing, as `load` does when the pool is full.
+        guard = 0
+        while guard < 100000 {
+            x = s as *search.Search
+            if x.done == 1 || x.stop == 1 { break }
+            search.search_slice(s)
+            drain_results(a, s)
+            guard = guard + 1
+        }
+        if a.in_results == 1 && a.search_id == myid {
+            finish_search(a, s)
+        } else {
+            search.search_free(s)
+        }
+    }
+}
+
+// What the slice found, into the results folder, and the grid repainted.
+// The rows are rebuilt — not patched — because a search result is sorted,
+// grouped and filtered by the same switches the browse folder uses, and
+// the sort is cheap enough (121 ms for 100,000 rows) to redo per slice.
+drain_results(a: *App, s: ptr) {
+    x = s as *search.Search
+    n = x.npending
+    if n == 0 {
+        set_status(a, status_text(a))
+        return
+    }
+    need = a.folder.count + n
+    if need > a.folder.entries.len {
+        fresh = make([]model.Entry, need + 128)
+        for (i = 0; i < a.folder.count; i++) { fresh[i] = a.folder.entries[i] }
+        a.folder.entries = fresh
+    }
+    for (i = 0; i < n; i++) {
+        e = x.pending[i]
+        e.idx = a.folder.count
+        a.folder.entries[a.folder.count] = e
+        a.folder.count = a.folder.count + 1
+    }
+    x.npending = 0
+    a.folder.listed = 1
+    rebuild(a)
+}
+
+// The last slice: the chain ends, the status says what came of it, and the
+// struct dies. `s` is owned by this thread — the worker is done with it.
+finish_search(a: *App, s: ptr) {
+    x = s as *search.Search
+    msg = ""
+    if x.capped == 1 {
+        msg = "Search capped at ${search.MAX_RESULTS} matches — narrow it"
+    } else if x.stopped == 1 {
+        msg = "Search stopped · ${x.matches} match${plural_l(x.matches)}"
+    } else if string.length(x.error) > 0 {
+        msg = x.error
+    } else {
+        msg = "Search done · ${x.matches} match${plural_l(x.matches)} · ${x.files_seen} files scanned"
+    }
+    a.search = null
+    // The tab that ran it is done with the struct too: the worker is
+    // finished, and a pointer to it left lying about is a pointer to
+    // something freed.
+    t = active_tab(a)
+    if t != null { t.search = null }
+    show_res_bar(a, msg)
+    set_status(a, msg)
+    search.search_free(s)
+}
+
+// The banner above the grid: what the search is, and how it is going.
+show_res_bar(a: *App, text: string) {
+    if a.res_bar != ui.NO_WIDGET { ui.set_hidden(a.res_bar, 0) }
+    if a.res_label != ui.NO_WIDGET { ui.set_text(a.res_label, text) }
+}
+
+// "Stop": the worker notices between entries and ends where it stands.
+// The chain's own completion does the rest — drains, finishes, frees.
+stop_search(a: *App) {
+    if a.search == null { return }
+    x = a.search as *search.Search
+    x.stop = 1
+    set_status(a, "Stopping…")
+}
+
+// Close the results: the search in flight is stopped, the results folder
+// is let go of, and the folder that was on screen goes back exactly as it
+// was.
+close_results(a: *App) {
+    if a.in_results == 0 { return }
+    end_results(a)
+    clear_selection(a)
+    a.cursel = -1
+    a.anchor = -1
+    rebuild(a)
+    set_status(a, status_text(a))
+}

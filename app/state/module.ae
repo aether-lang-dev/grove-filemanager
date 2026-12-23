@@ -1,0 +1,654 @@
+// state — what the explorer holds, and the reading of it.
+//
+// The structs every other part of the session works on: `App` is one pane,
+// `Shared` is what the two panes have in common, `Shell` is the pair. With
+// them, what only reads or marks them: the selection, the status line, the
+// tabs by index. Nothing here touches the disk or rebuilds a list, which is
+// what lets every module above depend on it.
+
+exports(
+    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, col_title,
+    col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
+    Shell, row_at, entry_at, is_selected, set_selected, clear_selection,
+    selected_count, selection_size, cursor_row, selected_paths,
+    set_message, plural, set_status, status_text, count_visible, plural_l,
+    active_tab, tab_count, tab_active, tab_path_at, tab_name_at,
+    tab_label_at, tab_can_close_at, tab_is_pinned_at, tab_is_locked_at,
+    tab_is_frozen_at, tab_of_search
+)
+
+import std.string
+import std.fs
+import std.list
+import std.time
+import std.map
+import ui
+import model
+import search
+import tabs
+import appstate
+
+// ── The columns ──────────────────────────────────────────────────────
+//
+// What the details view shows, in the order it shows it. `col_sort_of`
+// names the model's column each one sorts by, so a header click and the
+// model's comparator can never disagree about what "size" means.
+
+const NCOLS = 6
+const C_NAME = 0
+const C_SIZE = 1
+const C_KIND = 2
+const C_MTIME = 3
+const C_EXT = 4
+const C_TAGS = 5
+
+col_title(c: int) -> string {
+    if c == C_NAME { return "Name" }
+    if c == C_SIZE { return "Size" }
+    if c == C_KIND { return "Kind" }
+    if c == C_MTIME { return "Modified" }
+    if c == C_EXT { return "Extension" }
+    if c == C_TAGS { return "Tags" }
+    return ""
+}
+
+// The model column a view column sorts by.
+col_sort_of(c: int) -> int {
+    if c == C_SIZE { return model.COL_SIZE }
+    if c == C_KIND { return model.COL_KIND }
+    if c == C_MTIME { return model.COL_MTIME }
+    if c == C_EXT { return model.COL_EXT }
+    return model.COL_NAME
+}
+// ── What is one, and what is two ─────────────────────────────────────
+//
+// Two panes means two of everything that belongs to a folder: the listing,
+// the selection, the sort keys, the tabs, the grid. Everything else is one:
+// the clipboard you copy into in one pane and paste in the other, the tags
+// and the trash, the colour rules and the size units, the state file, the
+// search bar and the name row and the status line, and the menus. Those
+// live here, in one `Shared`, and both panes point at the same one.
+//
+// It is a struct rather than a handful of shared pointers because the
+// chrome's widgets and states are one set too, and a pointer per field
+// would be thirty pointers and no rule about which one owns what.
+
+struct Shared {
+    // the clipboard for the app's own copy and cut, and the way back from
+    // the trash — one clipboard for both panes
+    clipboard: ptr         // a list of paths
+    cut: int               // 1 when they were cut, not copied
+    trashed: ptr           // a map: where it landed -> where it came from
+    last_trashed: ptr      // a list: where the last batch landed
+    pending: ptr           // a fsops.Plan waiting on the clash prompt
+    pending_cut: int       // 1 when that plan came off a cut clipboard
+
+    // the queue: one job writes at a time, so two copies do not fight over
+    // the disk, and what is asked for meanwhile waits its turn
+    jobs: ptr              // a list of *Job, waiting
+    job: ptr               // the *Job running, or null
+    job_started: long      // when, in ms, so a quick one shows no panel
+    job_line: string       // what the panel says; written between slices
+    job_part: float        // how far along, 0 to 1
+    job_paused: int        // 1 when asked to pause
+    job_idle: int          // 1 when it has: no slice is out
+    ops_bar: ui.Widget     // the panel, and what is in it
+    ops_line: ui.Widget
+    ops_part: ui.Widget
+    ops_pause: ui.Widget
+    ops_up: int            // 1 while it is shown
+    undos: ptr             // a list of *Job, the last thing done last
+    shell: ptr             // the *Shell, so a job can reload both panes
+    on_clash: fn           // the chrome's hook: ask, once, for the batch
+
+    // what the app has learned about files itself, which the disk does not
+    // tell it: tags, and when something appeared
+    tags: ptr              // path -> tags, where the file could not carry them
+    tag_cache: ptr         // path -> tags as read; emptied by every load
+    seen: ptr              // a std.map of path -> first-seen unix seconds
+
+    // the look, and the sizes
+    rules: model.ColourRule[]   // the colour rules, first match wins
+    nrules: int
+    size_units: int        // 1024 or 1000
+
+    // the chrome that is one widget, not two
+    status: int            // a ui_state_s handle, the status line
+    title: int             // a ui_state_s handle
+    on_tabs: fn            // not here — see App: the strip is per pane
+    tab_menu: int          // the Tab menu, so a set saved at runtime can
+                           // be offered there and not only next start
+    search_menu: int       // the Search menu, for a search saved at run
+                           // time to be offered there too
+    actions_menu: int      // the Actions menu, refilled from the selection
+                           // on every change (the explorer's actions_tick)
+
+    // The row a name is typed into — renaming a tab, or naming a set of
+    // them, or saving the search that is up. One row for all three,
+    // because they are the same question.
+    name_bar: ui.Widget
+    name_field: ui.Widget
+    name_label: ui.Widget  // what the row is asking for, so the question
+                           // is on the screen and not only in the menu
+    name_state: int        // a ui_state_s handle
+    name_action: int       // 1 rename the tab, 2 save a set of tabs,
+                           // 3 save the search that last ran
+    name_row: int          // the tab being renamed, -1 for none
+
+    // the search bar's widgets and states, one bar for both panes: it
+    // searches wherever the pane being looked at is
+    sbar: ui.Widget
+    sadv: ui.Widget
+    sadv_shown: int
+    s_kind_btn: ui.Widget
+    s_regex_btn: ui.Widget
+    s_name_field: ui.Widget
+    s_kind: int            // the SK_ mask the bar is set to
+    s_regex: int           // 0 text, 1 regex
+    s_name: int            // ui_state_s handles
+    s_content: int
+    s_root: int
+    s_min: int
+    s_max: int
+    s_newer: int
+    s_older: int
+
+    // Per-folder saved layouts: the sort, the grouping, the hidden switch
+    // and the view mode, keyed by folder. A folder with no layout of its
+    // own takes the nearest ancestor's, which is what "inherited by its
+    // subfolders" means without anyone having to save it forty times.
+    layouts: ptr            // a std.map of path -> record
+
+    // the searches saved while the app was open — the config's
+    // `saved_search` entries at the front, in the same record form — and
+    // the record of the search that ran last
+    searches: ptr          // a std.list of strings
+    last_search: string
+
+    // the command palette: the bar, the field, the list of matches, and
+    // whether it is up. Not modal — a row above the panes with the
+    // matches under it, so a match can be clicked as well as run with
+    // Return, and the window behind stays where it was.
+    palette_bar: ui.Widget
+    palette_field: ui.Widget
+    palette_list: ui.Widget
+    palette_state: int
+    palette_open: int
+    palette_timer: int     // the tick that narrows the list, while open
+    palette_last: string   // what the list was last rendered for
+
+    // where the app's own state is written and read back
+    state_file: string
+    state_dirty: int       // 1 since the last write, so a save is not wasted
+}
+// ── The app ──────────────────────────────────────────────────────────
+//
+// One pane: one folder on the screen, with its own tabs, its own grid and
+// its own chrome. What two panes share is in `shared`.
+
+struct App {
+    shared: *Shared        // the one, shared by both panes
+
+    // where we are
+    path: string
+    folder: *model.Folder
+    rows: model.Row[]
+    nrows: int
+
+    // the switches that change the order
+    opts: *model.ViewOpts
+    show_hidden: int
+
+    // the selection: a flag per row, so a paint is one read however many
+    // rows are selected, and the count travels beside it
+    sel: int[]
+    nsel: int
+    cursel: int
+    anchor: int
+    actions_dirty: int     // 1 once the selection has moved since the
+                           // Actions menu was last refilled (the explorer's
+                           // tick reads this and rebuilds; every place the
+                           // selection changes sets it, and the rebuild
+                           // clears it)
+
+    // history
+    hist: string[]
+    nhist: int
+    hpos: int
+
+    nvis: int               // the rows that are entries, not group headers
+    now: long               // "now", fixed per rebuild, so friendly dates
+                            // and date groups do not shift under a refresh
+    // the listing in flight
+    gen: int               // bumped by every load; a late result from an
+                           // older one is dropped, not painted
+    loading: int
+    load_err: string
+
+    // the widgets that follow this state. The grid is a ptr, not a Widget:
+    // aether-ui's datagrid is its own handle space.
+    grid: ptr
+    crumb: ui.Widget       // the breadcrumb's box, refilled on every folder
+    pane: ui.Widget        // the region the grid fills
+    rename_bar: ui.Widget  // the in-place rename row, shown for one name
+    rename_field: ui.Widget
+    rename_state: int      // a ui_state_s handle, this pane's rename row
+    on_pane_click: fn      // the shell's hook: this pane is being looked at
+    preview: ui.Widget     // the pane that draws what is picked
+    show_preview: int      // 0 until someone asks for it
+    rename_row: int        // the row being renamed, -1 for none
+    rename_stage: int      // 0 the name, 1 the extension, 2 the whole name
+    filter: int            // a ui_state_s handle, this pane's filter
+    path_state: int        // the breadcrumb's, or the typed path's
+    after_navigate: fn     // the chrome's hook, run once a folder is under way
+    crumb_full: int        // the breadcrumb's middle folded open
+    last_message: string   // what the last operation said
+    notice: string         // the last message, kept on the status line
+
+    // the search: criteria in flight, and the results mode they open.
+    // While `in_results` is 1, `folder` IS the results — the same folder
+    // the views read — so sorting, filtering, selecting and acting on
+    // results is the machinery the browse folder already uses, and
+    // `browse_folder` is what goes back on the screen when they close.
+    browse_folder: *model.Folder
+    search: ptr            // a search.Search, or null
+    search_id: int         // bumped per search; a late slice of an older one is stale
+    in_results: int
+    res_query: string      // what the search was, in words, for the banner
+    res_bar: ui.Widget     // the results banner above the grid
+    res_label: ui.Widget   // its text
+
+    // ── The tabs ────────────────────────────────────────────────────
+    //
+    // The collection, and the widgets the strip is built from. Everything
+    // above is the state of the tab that is ACTIVE; `tabs` is what the
+    // others are, put away. The chrome reads `tab_active` and follows.
+    // Two panes each have their own strip and their own collection.
+    flat: int              // 1 when the view shows every file below, flat
+    view_mode: int         // 0 details, 1 list, 2 icons, 3 gallery
+    gallery: ui.Widget     // the pane of thumbnails the gallery fills
+    gallery_size: int      // which of the four thumbnail sizes
+    after_rebuild: fn      // the views' hook: the rows changed, refill
+    visited: int           // 1 once a folder has been loaded, so the
+                           // first visit applies the layout and a reload
+                           // of the same folder does not
+    tree: int              // 1 when folders open in place in the grid
+    tree_limit: int        // what the expand-to-depth key set; 0 is off
+    tree_open: string[]    // the paths a person opened by hand
+    tree_kids: model.Kid[] // the listed children of the open folders
+    tabs: ptr              // a *tabs.Tabs
+    tab_strip: ptr         // the `each` handle the strip is rendered from
+    tab_bar: ui.Widget     // the row it lives in, hidden with one tab
+    on_tabs: fn            // the chrome's hook: the strip changed, rebuild it
+}
+
+// The one, shared by both panes. Made here and owned by the shell, not by
+// an app: an app that is closed takes its own tabs with it and leaves the
+// clipboard, the tags and the state file to the one still open.
+shared_new() -> *Shared {
+    s = heap.new(Shared)
+    s.clipboard = list.list_new()
+    s.cut = 0
+    s.trashed = map.map_new()
+    s.last_trashed = list.list_new()
+    s.pending = null
+    s.pending_cut = 0
+    s.jobs = list.list_new()
+    s.job = null
+    s.job_started = 0
+    s.job_line = ""
+    s.job_part = 0.0
+    s.job_paused = 0
+    s.job_idle = 0
+    s.ops_bar = ui.NO_WIDGET
+    s.ops_line = ui.NO_WIDGET
+    s.ops_part = ui.NO_WIDGET
+    s.ops_pause = ui.NO_WIDGET
+    s.ops_up = 0
+    s.undos = list.list_new()
+    s.shell = null
+    s.on_clash = null
+    s.tags = map.map_new()
+    s.tag_cache = map.map_new()
+    s.seen = map.map_new()
+    s.rules = make([]model.ColourRule, 0)
+    s.nrules = 0
+    s.size_units = 1024
+    s.status = 0
+    s.title = 0
+    s.tab_menu = 0
+    s.search_menu = 0
+    s.actions_menu = 0
+    s.name_bar = ui.NO_WIDGET
+    s.name_field = ui.NO_WIDGET
+    s.name_label = ui.NO_WIDGET
+    s.name_state = 0
+    s.name_action = 0
+    s.name_row = -1
+    s.sbar = ui.NO_WIDGET
+    s.sadv = ui.NO_WIDGET
+    s.sadv_shown = 0
+    s.s_kind_btn = ui.NO_WIDGET
+    s.s_regex_btn = ui.NO_WIDGET
+    s.s_name_field = ui.NO_WIDGET
+    s.s_kind = search.SK_ALL
+    s.s_regex = 0
+    s.s_name = 0
+    s.s_content = 0
+    s.s_root = 0
+    s.s_min = 0
+    s.s_max = 0
+    s.s_newer = 0
+    s.s_older = 0
+    s.layouts = map.map_new()
+    s.searches = list.list_new()
+    s.last_search = ""
+    s.palette_bar = ui.NO_WIDGET
+    s.palette_field = ui.NO_WIDGET
+    s.palette_list = ui.NO_WIDGET
+    s.palette_state = 0
+    s.palette_open = 0
+    s.palette_timer = 0
+    s.palette_last = ""
+    s.state_file = appstate.state_path()
+    s.state_dirty = 0
+    return s
+}
+
+shared_free(s: *Shared) {
+    if s != null { heap.free(s) }
+}
+
+// One pane. `shared` is the one; two panes are given the same one.
+app_new(path: string, shared: *Shared) -> *App {
+    a = heap.new(App)
+    a.shared = shared
+    a.path = path
+    a.folder = model.folder_new(path)
+    a.rows = make([]model.Row, 0)
+    a.nrows = 0
+    a.opts = model.view_opts_new()
+    a.show_hidden = 0
+    a.sel = make([]int, 0)
+    a.nsel = 0
+    a.cursel = -1
+    a.anchor = -1
+    a.actions_dirty = 0
+    a.notice = ""
+    a.hist = make([]string, 0)
+    a.nhist = 0
+    a.hpos = -1
+    a.nvis = 0
+    a.now = time.now_ms() / 1000
+    a.gen = 0
+    a.loading = 0
+    a.load_err = ""
+    a.grid = null
+    a.crumb = ui.NO_WIDGET
+    a.pane = ui.NO_WIDGET
+    a.rename_bar = ui.NO_WIDGET
+    a.rename_field = ui.NO_WIDGET
+    a.rename_state = 0
+    a.on_pane_click = null
+    a.preview = ui.NO_WIDGET
+    a.show_preview = 0
+    a.rename_row = -1
+    a.rename_stage = 0
+    a.filter = 0
+    a.path_state = 0
+    a.after_navigate = null
+    a.crumb_full = 0
+    a.last_message = ""
+    a.browse_folder = null
+    a.search = null
+    a.search_id = 0
+    a.in_results = 0
+    a.res_query = ""
+    a.res_bar = ui.NO_WIDGET
+    a.res_label = ui.NO_WIDGET
+    // The first tab takes the folder the app was made with, so there is
+    // one listing and one owner of it from the first moment.
+    a.flat = 0
+    a.view_mode = 0
+    a.gallery = ui.NO_WIDGET
+    a.gallery_size = 0
+    a.after_rebuild = null
+    a.visited = 0
+    a.tree = 0
+    a.tree_limit = 0
+    a.tree_open = make([]string, 0)
+    a.tree_kids = make([]model.Kid, 0)
+    a.tabs = tabs.tabs_new()
+    first = tabs.tabs_add(a.tabs, path, tabs.tab_default_name(path), 0)
+    tabs.tabs_set_active(a.tabs, first)
+    t0 = tabs.tabs_get(a.tabs, first)
+    if t0 != null { t0.folder = a.folder }
+    a.tab_strip = null
+    a.tab_bar = ui.NO_WIDGET
+    a.on_tabs = null
+    return a
+}
+
+// The tabs own the listings and the switches — every tab's, including the
+// active one's, which is why the app does not free `folder` itself. The
+// shared state is the shell's to free, not this one's.
+app_free(a: *App) {
+    if a.tabs != null { tabs.tabs_free(a.tabs) }
+    heap.free(a)
+}
+
+struct Shell {
+    left: *App
+    right: *App
+    n: int             // 1 or 2
+    active: int        // 0 or 1: which pane the commands act on
+    shared: *Shared
+    right_box: ui.Widget   // the second pane's box, shown when there are two
+}
+
+row_at(a: *App, r: int) -> model.Row {
+    if r < 0 || r >= a.nrows { return model.row_new(model.ROW_GROUP, -1, "") }
+    return a.rows[r]
+}
+
+// The entry a row is about. In the tree view a row's index is into the
+// folder that was listed for it, not into the one on the screen — a child
+// row's `kid` says which — so reading `folder.entries[row.index]`
+// directly would read the wrong file, or nothing.
+entry_at(a: *App, r: int) -> model.Entry {
+    row = row_at(a, r)
+    if row.kind != model.ROW_ENTRY { return model.entry_blank() }
+    if row.kid >= 0 && row.kid < a.tree_kids.len {
+        return a.tree_kids[row.kid].folder.entries[row.index]
+    }
+    return a.folder.entries[row.index]
+}
+
+is_selected(a: *App, r: int) -> int {
+    if r < 0 || r >= a.sel.len { return 0 }
+    return a.sel[r]
+}
+
+set_selected(a: *App, r: int, on: int) {
+    if r < 0 || r >= a.sel.len { return }
+    if a.sel[r] == on { return }
+    if on == 1 { a.nsel = a.nsel + 1 } else { a.nsel = a.nsel - 1 }
+    a.sel[r] = on
+    a.notice = ""
+    // The selection moved: the Actions menu is due for another look.
+    // Setting a flag is what this does — the rebuild waits for the tick,
+    // because select-all walks a hundred thousand rows through here.
+    a.actions_dirty = 1
+}
+
+clear_selection(a: *App) {
+    if a.nsel == 0 { return }
+    for (i = 0; i < a.sel.len; i++) { a.sel[i] = 0 }
+    a.nsel = 0
+    a.actions_dirty = 1
+}
+
+selected_count(a: *App) -> int { return a.nsel }
+
+// The total size of what is selected, folders counted as zero until their
+// size is known.
+selection_size(a: *App) -> long {
+    long total = 0
+    for (i = 0; i < a.nrows; i++) {
+        if is_selected(a, i) == 0 { continue }
+        e = a.folder.entries[a.rows[i].index]
+        if e.kind != model.KIND_DIR { total = total + e.size }
+    }
+    return total
+}
+
+cursor_row(a: *App) -> int { return a.cursel }
+// ── The selection as paths ───────────────────────────────────────────
+
+selected_paths(a: *App) -> ptr {
+    out = list.list_new()
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        if is_selected(a, i) == 0 { continue }
+        e = a.folder.entries[a.rows[i].index]
+        list.list_add(out, e.path)
+    }
+    return out
+}
+
+set_message(a: *App, msg: string) {
+    a.last_message = msg
+    // It stays until something else is picked or gone to: the reload that
+    // follows a change would otherwise wipe it before it could be read.
+    a.notice = msg
+    set_status(a, "${msg} · ${visible_of(a)} items")
+}
+
+plural(n: int) -> string {
+    if n == 1 { return "" }
+    return "s"
+}
+// ── The status line ──────────────────────────────────────────────────
+
+set_status(a: *App, text: string) {
+    if a.shared.status == 0 { return }
+    _s = ui.ui_set_s(a.shared.status, text)
+}
+
+status_text(a: *App) -> string {
+    // The search speaks for itself while it is on screen.
+    if a.in_results == 1 {
+        if a.search != null {
+            s = a.search
+            x = s as *search.Search
+            return "Searching… ${a.folder.count} match${plural_l(x.matches)} · ${x.files_seen} files scanned"
+        }
+        return "Search results · ${a.folder.count} items · ${a.res_query}"
+    }
+    if string.length(a.load_err) > 0 { return a.load_err }
+    if a.loading == 1 {
+        return "${visible_of(a)} of ${a.folder.count} — listing…"
+    }
+    parts = "${visible_of(a)} items"
+    if string.length(a.notice) > 0 { parts = "${a.notice} · ${parts}" }
+    if a.nsel > 0 {
+        parts = "${parts}, ${a.nsel} selected (${model.format_size(selection_size(a), a.shared.size_units)})"
+    }
+    _tot, fr, _av, err = fs.statvfs(a.path)
+    if string.length(err) == 0 {
+        parts = "${parts} · ${model.format_size(fr, a.shared.size_units)} free"
+    }
+    return parts
+}
+
+visible_of(a: *App) -> string {
+    return string.from_int(a.nvis)
+}
+
+// How many rows are entries rather than group headers. Counted once per
+// rebuild: the status line reads it on every selection change, and walking
+// 100,000 rows to answer that would be the slow part of clicking.
+count_visible(a: *App) {
+    n = 0
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind == model.ROW_ENTRY { n = n + 1 }
+    }
+    a.nvis = n
+}
+
+plural_l(n: long) -> string {
+    if n == 1 { return "" }
+    return "s"
+}
+// ── The tabs ─────────────────────────────────────────────────────────
+//
+// One folder is on the screen at a time, and everything above is that
+// folder's state. A tab is the same state put away: `tab_put_away` writes
+// the app into the tab that is on the screen, `tab_install` writes a tab
+// into the app, and `tab_take_out` is the two together. The chrome
+// follows the active one, and no view knows there is more than one.
+//
+// The listings and the switches move with the state and are owned by the
+// tab; the app borrows them. That is why `load` can hand a folder back
+// without asking anybody's permission, and why closing a tab can free
+// what it held.
+
+// The tab that is on the screen, or null.
+active_tab(a: *App) -> *tabs.Tab {
+    if a.tabs == null { return null }
+    return tabs.tabs_get(a.tabs, tabs.tabs_active(a.tabs))
+}
+
+tab_count(a: *App) -> int { return tabs.tabs_count(a.tabs) }
+
+tab_active(a: *App) -> int { return tabs.tabs_active(a.tabs) }
+
+tab_path_at(a: *App, i: int) -> string {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return "" }
+    return t.path
+}
+
+tab_name_at(a: *App, i: int) -> string {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return "" }
+    return t.name
+}
+
+// What the strip says about a tab: its name, with the pin and the lock.
+tab_label_at(a: *App, i: int) -> string {
+    return tabs.tab_label(tabs.tabs_get(a.tabs, i))
+}
+
+tab_can_close_at(a: *App, i: int) -> int { return tabs.tabs_can_close(a.tabs, i) }
+
+tab_is_pinned_at(a: *App, i: int) -> int {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return 0 }
+    return t.pinned
+}
+
+tab_is_locked_at(a: *App, i: int) -> int {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return 0 }
+    return t.locked
+}
+
+tab_is_frozen_at(a: *App, i: int) -> int {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return 0 }
+    return t.frozen
+}
+
+// The tab a running search belongs to, by its id, or -1. The slice chain
+// asks this when its delivery lands and the screen has moved on, so the
+// search is let go of by the tab that owns it rather than left pointing
+// at something freed.
+tab_of_search(a: *App, id: int) -> int {
+    n = tabs.tabs_count(a.tabs)
+    for (i = 0; i < n; i++) {
+        t = tabs.tabs_get(a.tabs, i)
+        if t != null && t.search != null && t.search_id == id { return i }
+    }
+    return -1
+}

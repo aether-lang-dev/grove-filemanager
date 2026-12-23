@@ -1,0 +1,799 @@
+// listing — a folder on the screen: loading it, and every way of looking.
+//
+// Going somewhere, sorting, grouping, filtering, the views, the tree and the
+// selection made in bulk.
+//
+// The listing is the slow part and it never happens on the UI thread. `load`
+// hands the disk to a worker and paints twice — once as soon as the names
+// are in, once more when the sizes and the sorted order are — so a folder of
+// 100,000 files shows rows in about ten milliseconds and settles in about a
+// third of a second.
+
+exports(
+    load, refresh, navigate, go_up, can_back, can_forward, go_back,
+    go_forward, history_label, rebuild, set_sort, add_sort, clear_sort,
+    set_group, set_view_mode, view_mode_name, gallery_px,
+    cycle_gallery_size, apply_view_columns, cycle_view, layout_record,
+    apply_layout, layout_apply, toggle_tree, toggle_expand,
+    tree_cycle_depth, tree_collapse, toggle_flat, toggle_hidden,
+    set_filter, set_folders_first, set_fold_case, set_fuzzy,
+    toggle_selected, select_all, select_matching, invert_selection,
+    selected_kind, all_selected_match, move_cursor, activate_row,
+    open_cursor, reload, end_results
+)
+
+import std.string
+import std.fs
+import std.time
+import std.map
+import ui
+import model
+import search
+import tabs
+import state (
+    NCOLS, App, entry_at, is_selected, set_selected, clear_selection,
+    set_message, set_status, status_text, count_visible, active_tab,
+    tab_label_at
+)
+
+// ── Loading ──────────────────────────────────────────────────────────
+//
+// Two deliveries from one navigation. The first is the names, which the
+// disk gives up in milliseconds; the second is everything else. A result
+// that arrives after the user has moved on is dropped by its generation,
+// so a slow network folder cannot paint over a folder that has since
+// changed.
+
+load(a: *App, path: string) {
+    // A search on screen cannot follow a navigation, whoever started it:
+    // a click, a key, a double click, back, forward, or a drag.
+    end_results(a)
+    // A folder's saved layout is applied when it is ARRIVED at, and a
+    // folder without one of its own takes the nearest ancestor's. Not on
+    // a reload of the folder already on the screen: a toggle inside a
+    // folder is a person changing that folder's view, and a layout that
+    // reverted it the moment it was changed would not be a layout, it
+    // would be a lock.
+    was = a.path
+    if string.equals(was, path) == 0 { a.notice = "" }
+    map.map_clear(a.shared.tag_cache)
+    if a.visited == 0 || string.equals(was, path) == 0 {
+        apply_layout(a, path)
+    }
+    a.visited = 1
+    a.gen = a.gen + 1
+    mygen = a.gen
+    a.loading = 1
+    a.load_err = ""
+    a.path = path
+    // A new folder means a new selection: the rows are not the same rows.
+    clear_selection(a)
+    a.cursel = -1
+    a.anchor = -1
+    a.nrows = 0
+    a.rows = make([]model.Row, 0)
+    a.sel = make([]int, 0)
+    a.nvis = 0
+    // The app owns the folder and the worker fills it, so no listing ever
+    // crosses the thread boundary as a pointer the app must keep.
+    //
+    // The folder being replaced belongs to this tab and to nobody else —
+    // a pointer moves between the app and the active tab and nowhere else
+    // — so handing it back here is what stops a navigation from leaking a
+    // listing of a hundred thousand entries every time.
+    old = a.folder
+    a.folder = model.folder_new(path)
+    t = active_tab(a)
+    if t != null {
+        t.folder = a.folder
+        t.path = path
+        // A tab nobody has named is named by its folder, and keeps being
+        // until someone does name it.
+        if t.renamed == 0 { t.name = tabs.tab_default_name(path) }
+    }
+    if old != null && old != a.browse_folder { heap.free(old) }
+    a.opts.quick = 1
+    refresh(a)
+
+    _job = ui.background(|| {
+        if a.flat == 1 {
+            model.flatten_into(a.folder, path)
+        } else {
+            _n = model.list_into(a.folder, path)
+        }
+        return null
+    }) callback |_result: ptr| {
+        if a.gen != mygen { return }
+        a.opts.quick = 0
+        if a.folder.listed == 1 {
+            // First paint: the names, in the order they came off the disk.
+            // Sorting 100,000 of them is the second delivery's work, and
+            // waiting for it is the difference between instant and a third
+            // of a second.
+            rebuild(a)
+            set_status(a, status_text(a))
+            // Second: the sizes, and then the order they settle into.
+            _j2 = ui.background(|| {
+                model.stat_folder(a.folder, 0, -1)
+                return null
+            }) callback |_r2: ptr| {
+                if a.gen != mygen { return }
+                a.loading = 0
+                rebuild(a)
+                set_status(a, status_text(a))
+            }
+            if _j2 == 0 { a.loading = 0 }
+        } else {
+            a.loading = 0
+            a.load_err = a.folder.error
+            set_status(a, a.load_err)
+            refresh(a)
+        }
+    }
+    if _job == 0 {
+        // No thread could be had; list on the spot rather than show nothing.
+        if a.flat == 1 {
+            model.flatten_into(a.folder, path)
+        } else {
+            _n = model.list_into(a.folder, path)
+        }
+        a.opts.quick = 0
+        if a.folder.listed == 1 {
+            model.stat_folder(a.folder, 0, -1)
+            rebuild(a)
+        } else {
+            a.loading = 0
+            a.load_err = a.folder.error
+        }
+        set_status(a, status_text(a))
+        refresh(a)
+    }
+}
+
+// Widen or shrink the selection's flag array to fit the rows now showing.
+grow_selection(a: *App) {
+    n = a.nrows
+    if a.sel.len == n { return }
+    fresh = make([]int, n)
+    keep = n
+    if a.sel.len < keep { keep = a.sel.len }
+    for (i = 0; i < keep; i++) { fresh[i] = a.sel[i] }
+    a.sel = fresh
+    if a.nsel > 0 {
+        // Recount: rows that are gone must not still be counted.
+        c = 0
+        for (i = 0; i < n; i++) { if a.sel[i] == 1 { c = c + 1 } }
+        a.nsel = c
+    }
+    if a.cursel >= n { a.cursel = -1 }
+    if a.anchor >= n { a.anchor = -1 }
+    // The rows underneath changed — a folder came in, a tab was
+    // installed — so what the selection can be has changed with them,
+    // and the Actions menu is due for another look.
+    a.actions_dirty = 1
+}
+
+refresh(a: *App) {
+    if a.grid == null { return }
+    _r = ui.datagrid_set_rows(a.grid, a.nrows)
+    // No height is handed to the grid: it is made with zero shown rows, so
+    // it fills the region its parent gives it and follows the window by
+    // itself. It used to be told the pane's height here — which is the
+    // toolbar's and the banner's too — and was 72 px taller than the room
+    // it has, clipped by its zstack, its horizontal scrollbar below the
+    // visible edge until the next resize (GAPS.md, the row aether-ui
+    // answered by showing the calls were the bug).
+    _f = ui.datagrid_refresh(a.grid)
+}
+// ── History ──────────────────────────────────────────────────────────
+
+// A frozen tab is the one you always come back to: its folder does not
+// change, however it is asked to. The second lock level, and the only one
+// that is about the folder rather than the tab.
+//
+// Asked by every road that GOES somewhere — a click, a key, back,
+// forward — and by none that merely refreshes what is already on the
+// screen: a frozen tab must still show what a change to its folder did.
+frozen_here(a: *App) -> int {
+    t = active_tab(a)
+    if t == null { return 0 }
+    return t.frozen
+}
+
+navigate(a: *App, path: string) {
+    if frozen_here(a) == 1 {
+        set_message(a, "This tab is frozen — its folder cannot change")
+        return
+    }
+    // Going somewhere ends the results view; `load` does the ending, and
+    // does it for back and forward too, so there is one road out.
+    real, _k, _e = fs.realpath(path)
+    if string.length(real) > 0 { path = real }
+    // Walking back through history and then forward again drops the
+    // forward branch, the way a browser's does.
+    if a.hpos < a.nhist - 1 {
+        a.nhist = a.hpos + 1
+    }
+    if a.nhist == a.hist.len {
+        wider = make([]string, a.nhist + 16)
+        for (i = 0; i < a.nhist; i++) { wider[i] = a.hist[i] }
+        a.hist = wider
+    }
+    a.hist[a.nhist] = path
+    a.nhist = a.nhist + 1
+    a.hpos = a.nhist - 1
+    if a.path_state != 0 { ui.ui_set_s(a.path_state, path) }
+    // A tab nobody has named is named by its folder, so going somewhere
+    // can rename the tab — and the strip has to follow, or it goes on
+    // showing the folder that was left. Only when it does: re-rendering
+    // the strip costs a closure per tab, and most navigations do not
+    // rename it.
+    before = tab_label_at(a, tabs.tabs_active(a.tabs))
+    load(a, path)
+    if tab_label_at(a, tabs.tabs_active(a.tabs)) != before {
+        if a.on_tabs != null { call(a.on_tabs, a) }
+    }
+    // The chrome follows: the breadcrumb, the title, the sidebar's idea of
+    // where you are. Held here so every road to a new folder — a click, a
+    // key, a double click, a drag — takes the same one.
+    if a.after_navigate != null { call(a.after_navigate, a) }
+}
+
+go_up(a: *App) {
+    p = fs.path_dirname(a.path)
+    if string.length(p) == 0 { return }
+    if string.equals(p, a.path) == 1 { return }
+    navigate(a, p)
+}
+
+can_back(a: *App) -> int { return a.hpos > 0 }
+can_forward(a: *App) -> int { return a.hpos < a.nhist - 1 }
+
+go_back(a: *App) {
+    if can_back(a) == 0 { return }
+    if frozen_here(a) == 1 {
+        set_message(a, "This tab is frozen — its folder cannot change")
+        return
+    }
+    a.hpos = a.hpos - 1
+    load(a, a.hist[a.hpos])
+}
+
+go_forward(a: *App) {
+    if can_forward(a) == 0 { return }
+    if frozen_here(a) == 1 {
+        set_message(a, "This tab is frozen — its folder cannot change")
+        return
+    }
+    a.hpos = a.hpos + 1
+    load(a, a.hist[a.hpos])
+}
+
+history_label(a: *App) -> string {
+    return "${a.hpos + 1} of ${a.nhist}"
+}
+// ── The switches ─────────────────────────────────────────────────────
+
+rebuild(a: *App) {
+    if a.folder == null { return }
+    a.now = time.now_ms() / 1000
+    a.opts.show_hidden = a.show_hidden
+    if a.tree == 1 {
+        a.rows = model.build_tree_rows(a.folder.entries, a.folder.count, a.opts,
+            a.tree_open, a.tree_limit, a.tree_kids)
+    } else {
+        a.rows = model.build_rows(a.folder.entries, a.folder.count, a.opts)
+    }
+    apply_view_columns(a)
+    // The gallery shows pictures and not rows: the grid steps aside and
+    // the views refill the thumbnails. Every other view puts the grid
+    // back and the thumbnails away.
+    if a.view_mode == 3 {
+        if a.grid != null { ui.set_hidden(ui.datagrid_widget(a.grid), 1) }
+        if a.gallery != ui.NO_WIDGET { ui.set_hidden(a.gallery, 0) }
+        if a.after_rebuild != null { call(a.after_rebuild, a) }
+    } else {
+        if a.grid != null { ui.set_hidden(ui.datagrid_widget(a.grid), 0) }
+        if a.gallery != ui.NO_WIDGET { ui.set_hidden(a.gallery, 1) }
+    }
+    a.nrows = a.rows.len
+    count_visible(a)
+    grow_selection(a)
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+set_sort(a: *App, col: int) {
+    // A header click replaces the order, and toggles it when the click
+    // lands on the column already leading.
+    if a.opts.nkeys == 1 && a.opts.keys[0].col == col {
+        a.opts.keys[0].desc = 1 - a.opts.keys[0].desc
+    } else {
+        a.opts.keys = make([]model.SortKey, 1)
+        a.opts.keys[0] = model.SortKey { col: col, desc: 0 }
+        a.opts.nkeys = 1
+    }
+    rebuild(a)
+}
+
+// Shift-click a header adds a key rather than replacing the order.
+add_sort(a: *App, col: int) {
+    for (i = 0; i < a.opts.nkeys; i++) {
+        if a.opts.keys[i].col == col {
+            a.opts.keys[i].desc = 1 - a.opts.keys[i].desc
+            rebuild(a)
+            return
+        }
+    }
+    wider = make([]model.SortKey, a.opts.nkeys + 1)
+    for (i = 0; i < a.opts.nkeys; i++) { wider[i] = a.opts.keys[i] }
+    wider[a.opts.nkeys] = model.SortKey { col: col, desc: 0 }
+    a.opts.keys = wider
+    a.opts.nkeys = a.opts.nkeys + 1
+    rebuild(a)
+}
+
+clear_sort(a: *App) {
+    a.opts.keys = make([]model.SortKey, 1)
+    a.opts.keys[0] = model.SortKey { col: model.COL_NAME, desc: 0 }
+    a.opts.nkeys = 1
+    rebuild(a)
+}
+
+set_group(a: *App, mode: int) {
+    a.opts.group = mode
+    a.opts.now = time.now_ms() / 1000
+    rebuild(a)
+}
+// ── The three views of one folder ────────────────────────────────────
+//
+// Details, list and icons are three ways of looking at the same rows. The
+// list hides everything but the name; the icons puts a mark for the kind
+// in front of the name and hides the rest, which is as close to an icon
+// view as a virtualised grid can get until the toolkit can hand over an
+// icon's bytes rather than a widget carrying one (GAPS.md).
+//
+// The columns are hidden and shown on the one grid rather than three grids
+// built and thrown away: a hundred thousand rows cost the same to show
+// either way, and rebuilding the grid would throw away the scroll.
+
+set_view_mode(a: *App, mode: int) {
+    if mode < 0 || mode > 3 { return }
+    a.view_mode = mode
+    // A rebuild, not only a repaint: the columns came and went, the grid
+    // and the gallery swapped places, and a view that is only half applied
+    // is worse than one that is slow.
+    rebuild(a)
+    set_message(a, view_mode_name(a))
+}
+
+view_mode_name(a: *App) -> string {
+    if a.view_mode == 1 { return "List view" }
+    if a.view_mode == 2 { return "Icon view" }
+    if a.view_mode == 3 { return "Gallery" }
+    return "Details view"
+}
+
+// The four thumbnail sizes, in pixels square.
+gallery_px(i: int) -> int {
+    if i == 1 { return 160 }
+    if i == 2 { return 256 }
+    if i == 3 { return 384 }
+    return 96
+}
+
+cycle_gallery_size(a: *App) {
+    a.gallery_size = (a.gallery_size + 1) % 4
+    if a.view_mode == 3 { rebuild(a) }
+    set_message(a, "Gallery thumbnails ${gallery_px(a.gallery_size)} px")
+}
+
+// What the grid shows for the current view: everything in details, the
+// name alone in list and icons.
+apply_view_columns(a: *App) {
+    if a.grid == null { return }
+    plain = a.view_mode != 0
+    for (c = 1; c < NCOLS; c++) {
+        ui.datagrid_hide_col(a.grid, c, plain)
+    }
+}
+
+cycle_view(a: *App) {
+    set_view_mode(a, (a.view_mode + 1) % 3)
+}
+// ── Saved layouts ────────────────────────────────────────────────────
+//
+// The sort, the grouping, the hidden switch and the view mode, kept per
+// folder in the app's own state. A record is "col:desc,col:desc|group|
+// hidden|tree|flat"; a folder with no record of its own takes the nearest
+// ancestor's, walked up from where it is, so a subfolder inherits the
+// folder above it without anyone saving anything twice.
+
+// A whole-string integer, 0 when it is not one. std.string has no
+// string-to-int, and a record that will not parse is a layout that does
+// not apply rather than a crash.
+parse_int(s: string) -> int {
+    n = 0
+    neg = 0
+    i = 0
+    if string.length(s) > 0 && string.char_at(s, 0) == 45 { neg = 1; i = 1 }
+    for (; i < string.length(s); i++) {
+        b = string.char_at(s, i)
+        if b < 48 || b > 57 { return 0 }
+        n = n * 10 + (b - 48)
+    }
+    if string.length(s) == 0 { return 0 }
+    if neg == 1 { return -n }
+    return n
+}
+
+// What the folder on the screen is set to, as a record.
+layout_record(a: *App) -> string {
+    keys = ""
+    for (i = 0; i < a.opts.nkeys; i++) {
+        if i > 0 { keys = "${keys}," }
+        keys = "${keys}${a.opts.keys[i].col}:${a.opts.keys[i].desc}"
+    }
+    return "${keys}|${a.opts.group}|${a.show_hidden}|${a.tree}|${a.flat}|${a.view_mode}"
+}
+
+// Apply the nearest layout at or above `path`. Nothing to apply is the
+// common case and costs one lookup per level.
+apply_layout(a: *App, path: string) {
+    p = path
+    guard = 0
+    while guard < 64 {
+        guard = guard + 1
+        if map.map_has(a.shared.layouts, p) == 1 {
+            rec, _e = map.get_string(a.shared.layouts, p)
+            layout_apply(a, rec)
+            return
+        }
+        up = fs.path_dirname(p)
+        if string.length(up) == 0 || string.equals(up, p) == 1 { return }
+        p = up
+    }
+}
+
+layout_apply(a: *App, rec: string) {
+    bars = string.string_split(rec, "|")
+    nb = string.string_array_size(bars)
+    if nb < 5 { string.string_array_free(bars); return }
+    // The sort keys.
+    keys = string.string_split(string.string_array_get(bars, 0), ",")
+    nk = string.string_array_size(keys)
+    if nk > 0 && string.length(string.string_array_get(keys, 0)) > 0 {
+        ks = make([]model.SortKey, nk)
+        for (i = 0; i < nk; i++) {
+            piece = string.string_array_get(keys, i)
+            colon = string.index_of(piece, ":")
+            col = 0
+            desc = 0
+            if colon > 0 {
+                col = parse_int(string.substring(piece, 0, colon))
+                desc = parse_int(string.substring(piece, colon + 1, string.length(piece)))
+            }
+            ks[i] = model.SortKey { col: col, desc: desc }
+        }
+        a.opts.keys = ks
+        a.opts.nkeys = nk
+    }
+    a.opts.group = parse_int(string.string_array_get(bars, 1))
+    a.show_hidden = parse_int(string.string_array_get(bars, 2))
+    a.tree = parse_int(string.string_array_get(bars, 3))
+    a.flat = parse_int(string.string_array_get(bars, 4))
+    string.string_array_free(keys)
+    string.string_array_free(bars)
+}
+// ── The tree view ────────────────────────────────────────────────────
+//
+// Folders that open in place: the grid shows the top level, and a folder
+// that is open shows its children beneath it, indented. Opening one lists
+// it — one readdir, on the spot, because it is one folder and not a tree.
+
+toggle_tree(a: *App) {
+    a.tree = 1 - a.tree
+    if a.tree == 1 {
+        a.tree_limit = 0
+        set_message(a, "Tree view on — double-click a folder to open it")
+    } else {
+        set_message(a, "Tree view off")
+    }
+    rebuild(a)
+}
+
+// Open or close the folder under a row.
+toggle_expand(a: *App, r: int) {
+    if r < 0 || r >= a.nrows { return }
+    if a.rows[r].kind != model.ROW_ENTRY { return }
+    e = a.folder.entries[a.rows[r].index]
+    if e.kind != model.KIND_DIR && e.kind != model.KIND_SYMLINK { return }
+    at = -1
+    for (i = 0; i < a.tree_open.len; i++) {
+        if string.equals(a.tree_open[i], e.path) == 1 { at = i; break }
+    }
+    if at >= 0 {
+        // Close it, and everything under it: the ones it opened by hand
+        // and the children of its own children.
+        shorter = make([]string, a.tree_open.len - 1)
+        k = 0
+        for (i = 0; i < a.tree_open.len; i++) {
+            if i == at { continue }
+            shorter[k] = a.tree_open[i]
+            k = k + 1
+        }
+        a.tree_open = shorter
+        fresh = make([]model.Kid, 0)
+        for (i = 0; i < a.tree_kids.len; i++) {
+            if string.starts_with(a.tree_kids[i].path, e.path) == 1 { continue }
+            fresh = tree_push_kid(fresh, a.tree_kids[i])
+        }
+        a.tree_kids = fresh
+    } else {
+        a.tree_open = tree_push_str(a.tree_open, e.path)
+        have = 0
+        for (i = 0; i < a.tree_kids.len; i++) {
+            if string.equals(a.tree_kids[i].path, e.path) == 1 { have = 1; break }
+        }
+        if have == 0 {
+            kid = model.Kid { path: e.path, folder: model.folder_new(e.path) }
+            model.list_into(kid.folder, e.path)
+            a.tree_kids = tree_push_kid(a.tree_kids, kid)
+        }
+    }
+    rebuild(a)
+}
+
+// The expand-to-depth key: one press more, one level deeper, and back to
+// the first after the fifth. Every folder that new depth reaches is
+// listed, because a folder that is open but not listed shows nothing.
+tree_cycle_depth(a: *App) {
+    if a.tree == 0 { a.tree = 1 }
+    a.tree_limit = (a.tree_limit % 5) + 1
+    tree_list_upto(a)
+    set_message(a, "Tree open to depth ${a.tree_limit}")
+    rebuild(a)
+}
+
+tree_collapse(a: *App) {
+    a.tree_limit = 0
+    a.tree_open = make([]string, 0)
+    a.tree_kids = make([]model.Kid, 0)
+    set_message(a, "Tree collapsed")
+    rebuild(a)
+}
+
+// List every folder the current depth reaches that is not listed yet.
+tree_list_upto(a: *App) {
+    tree_list_level(a, a.folder.entries, a.folder.count, 0)
+}
+
+tree_list_level(a: *App, entries: model.Entry[], n: int, depth: int) {
+    if depth >= a.tree_limit { return }
+    for (i = 0; i < n; i++) {
+        e = entries[i]
+        if e.kind != model.KIND_DIR && e.kind != model.KIND_SYMLINK { continue }
+        have = 0
+        for (k = 0; k < a.tree_kids.len; k++) {
+            if string.equals(a.tree_kids[k].path, e.path) == 1 { have = 1; break }
+        }
+        if have == 1 { continue }
+        kid = model.Kid { path: e.path, folder: model.folder_new(e.path) }
+        model.list_into(kid.folder, e.path)
+        a.tree_kids = tree_push_kid(a.tree_kids, kid)
+        // Listed now, so its own children can be listed at the next depth.
+        tree_list_level(a, kid.folder.entries, kid.folder.count, depth + 1)
+    }
+}
+
+tree_push_kid(out: model.Kid[], k: model.Kid) -> model.Kid[] {
+    fresh = make([]model.Kid, out.len + 1)
+    for (i = 0; i < out.len; i++) { fresh[i] = out[i] }
+    fresh[out.len] = k
+    return fresh
+}
+
+tree_push_str(out: string[], v: string) -> string[] {
+    fresh = make([]string, out.len + 1)
+    for (i = 0; i < out.len; i++) { fresh[i] = out[i] }
+    fresh[out.len] = v
+    return fresh
+}
+
+// The flat view: every file in this folder and all below it, in one
+// sortable list. Toggling re-lists, because the list on the screen is a
+// different list afterwards.
+toggle_flat(a: *App) {
+    a.flat = 1 - a.flat
+    if a.flat == 1 {
+        set_message(a, "Flat view on — every file below, in one list")
+    } else {
+        set_message(a, "Flat view off")
+    }
+    load(a, a.path)
+}
+
+toggle_hidden(a: *App) {
+    a.show_hidden = 1 - a.show_hidden
+    rebuild(a)
+}
+
+set_filter(a: *App, text: string) {
+    a.opts.filter = text
+    rebuild(a)
+}
+
+set_folders_first(a: *App, on: int) {
+    a.opts.folders_first = on
+    rebuild(a)
+}
+
+set_fold_case(a: *App, on: int) {
+    a.opts.fold = on
+    a.opts.case_sensitive = 1 - on
+    rebuild(a)
+}
+
+set_fuzzy(a: *App, on: int) {
+    a.opts.fuzzy = on
+    rebuild(a)
+}
+// ── The selection ────────────────────────────────────────────────────
+
+toggle_selected(a: *App, r: int) {
+    set_selected(a, r, 1 - is_selected(a, r))
+    a.cursel = r
+    a.anchor = r
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+select_all(a: *App) {
+    clear_selection(a)
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind == model.ROW_ENTRY { set_selected(a, i, 1) }
+    }
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+// Select every row whose name matches a wildcard.
+select_matching(a: *App, pattern: string) {
+    clear_selection(a)
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        e = a.folder.entries[a.rows[i].index]
+        if model.glob_match(pattern, e.name) == 1 { set_selected(a, i, 1) }
+    }
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+invert_selection(a: *App) {
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        set_selected(a, i, 1 - is_selected(a, i))
+    }
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+// The kind every selected entry shares — KIND_FILE, KIND_DIR, KIND_SYMLINK
+// or KIND_OTHER — or -1 when the selection is empty or mixed. What an
+// action condition on kind reads: `folder` holds only while every selected
+// thing is a folder.
+selected_kind(a: *App) -> int {
+    k = -1
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        if is_selected(a, i) == 0 { continue }
+        e = entry_at(a, i)
+        if k < 0 {
+            k = e.kind
+        } else if k != e.kind {
+            return -1
+        }
+    }
+    return k
+}
+
+// 1 when every selected entry's name matches a wildcard; 0 when nothing
+// is selected or one of them does not match. What an action condition on
+// a name pattern reads.
+all_selected_match(a: *App, pattern: string) -> int {
+    n = 0
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        if is_selected(a, i) == 0 { continue }
+        e = entry_at(a, i)
+        if model.glob_match(pattern, e.name) == 0 { return 0 }
+        n = n + 1
+    }
+    if n > 0 { return 1 }
+    return 0
+}
+
+move_cursor(a: *App, delta: int) {
+    if a.nrows == 0 { return }
+    r = a.cursel
+    if r < 0 { r = 0 } else { r = r + delta }
+    step = 1
+    if delta < 0 { step = -1 }
+    while r >= 0 && r < a.nrows && a.rows[r].kind == model.ROW_GROUP {
+        r = r + step
+    }
+    if r < 0 { r = 0 }
+    if r >= a.nrows { r = a.nrows - 1 }
+    a.cursel = r
+    _s = ui.datagrid_select(a.grid, r, 0)
+    set_status(a, status_text(a))
+}
+// ── Opening ──────────────────────────────────────────────────────────
+
+activate_row(a: *App, r: int) {
+    if r < 0 || r >= a.nrows { return }
+    if a.rows[r].kind != model.ROW_ENTRY { return }
+    e = a.folder.entries[a.rows[r].index]
+    if e.kind == model.KIND_DIR {
+        navigate(a, e.path)
+        return
+    }
+    if e.kind == model.KIND_SYMLINK {
+        t, terr = fs.readlink(e.path)
+        if string.length(terr) == 0 && string.length(t) > 0 {
+            k2, _s2, _m2, _e2 = fs.file_stat(t)
+            if k2 == model.KIND_DIR { navigate(a, t); return }
+        }
+    }
+    ui.open_url(e.path)
+}
+
+open_cursor(a: *App) {
+    r = a.cursel
+    if r < 0 { return }
+    activate_row(a, r)
+}
+
+// Read the folder again. The selection does not survive: the rows are not
+// the same rows after a rename or a move, and a selection that pointed at
+// the wrong file is worse than none.
+//
+// A refresh is not a going-somewhere, so a frozen tab refreshes like any
+// other — and there is no new history entry either, because the folder did
+// not change and there is nowhere new to come back from.
+reload(a: *App) {
+    load(a, a.path)
+    if a.after_navigate != null { call(a.after_navigate, a) }
+}
+
+// End the results view, and let the folder behind them come back. One
+// road out of results, taken by closing them, by navigating away, and by
+// a search that takes another's place — which is what makes the results
+// folder's ownership a fact rather than a convention.
+//
+// Idempotent: with results not up, it does nothing at all.
+end_results(a: *App) {
+    if a.in_results == 0 { return }
+    a.in_results = 0
+    if a.search != null {
+        x = a.search as *search.Search
+        x.stop = 1
+        a.search = null
+    }
+    if a.res_bar != ui.NO_WIDGET { ui.set_hidden(a.res_bar, 1) }
+    // The results were the app's own folder and nobody else wants them;
+    // the folder set aside behind them is the tab's, and goes back.
+    if a.folder != null && a.browse_folder != null && a.folder != a.browse_folder {
+        heap.free(a.folder)
+    }
+    if a.browse_folder != null {
+        a.folder = a.browse_folder
+        a.browse_folder = null
+    }
+    t = active_tab(a)
+    if t != null {
+        t.in_results = 0
+        t.search_folder = null
+        t.search = null
+    }
+}

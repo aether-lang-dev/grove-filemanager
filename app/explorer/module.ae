@@ -1843,13 +1843,13 @@ declare_commands(c: *Config, shell: *session.Shell) {
             ask_delete(session.shell_active(shell))
         }))
     register(c, "edit.undo", "Undo", "Cmd+Z", "Edit",
-        ui.command("Undo", "Cmd+Z", || { session.undo(session.shell_active(shell)) }))
+        ui.command("Undo", "Cmd+Z", || { session.undo_last(session.shell_active(shell)) }))
     register(c, "file.job_pause", "Pause or resume the job", "", "File",
         ui.command("Pause or resume the job", "", || { session.job_pause(shell.shared) }))
     register(c, "file.job_stop", "Stop the job", "", "File",
         ui.command("Stop the job", "", || { session.job_stop(shell.shared) }))
     register(c, "file.put_back", "Put Back", "", "File",
-        ui.command("Put Back", "", || { session.put_back(session.shell_active(shell)) }))
+        ui.command("Put Back", "", || { session.put_back_picked(session.shell_active(shell)) }))
     // The palette takes Cmd+Shift+P, as PROMPT.md asks, and Preview moves
     // off it: a key can only mean one thing, and the palette is the more
     // general of the two.

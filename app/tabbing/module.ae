@@ -1,0 +1,661 @@
+// tabbing — the tabs, and what is remembered between runs.
+//
+// A tab that is not showing is a record in `tabs`; putting the pane's state
+// into one and taking it out again is here, and so are the named sets, the
+// saved searches and layouts, and the state file they are all written to.
+
+exports(
+    save_layout, clear_layout, tab_put_away, tab_install, tab_take_out,
+    tab_open, tab_close, tab_close_active, tab_close_others, tab_duplicate,
+    tab_rename, tab_pin, tab_lock, tab_freeze, tab_goto, tab_next,
+    tab_prev, tab_reopen, tab_move, tab_sets_count, tab_sets_name,
+    tab_sets_define, tab_sets_save, tab_sets_use, saved_search_count,
+    saved_search_at, saved_search_add, saved_search_has,
+    saved_search_label, saved_search_save, tab_save, memory_restore,
+    tab_restore
+)
+
+import std.string
+import std.fs
+import std.list
+import std.map
+import ui
+import model
+import search
+import tabs
+import appstate
+import state (
+    App, set_message, set_status, status_text, tab_path_at
+)
+import listing (
+    load, refresh, rebuild, layout_record
+)
+
+save_layout(a: *App) {
+    map.map_put(a.shared.layouts, a.path, layout_record(a))
+    a.shared.state_dirty = 1
+    tab_save(a)
+    set_message(a, "Saved the layout of ${a.path}")
+}
+
+clear_layout(a: *App) {
+    map.map_remove(a.shared.layouts, a.path)
+    a.shared.state_dirty = 1
+    tab_save(a)
+    set_message(a, "Cleared the layout of ${a.path}")
+}
+// ── Putting the state away and taking it out ─────────────────────────
+
+// The app's state into the tab that is on the screen.
+//
+// A search left behind is stopped, not awaited. Its chain checks the
+// app's state on every delivery and walks away, and the results found so
+// far stay on the tab — so coming back shows what had been found, and
+// not a half-finished run that would resume behind the reader's back.
+tab_put_away(a: *App) {
+    if a.tabs == null { return }
+    t = tabs.tabs_get(a.tabs, tabs.tabs_active(a.tabs))
+    if t == null { return }
+    t.path = a.path
+    t.opts = a.opts
+    t.rows = a.rows
+    t.nrows = a.nrows
+    t.nvis = a.nvis
+    t.show_hidden = a.show_hidden
+    t.now = a.now
+    t.sel = a.sel
+    t.nsel = a.nsel
+    t.cursel = a.cursel
+    t.anchor = a.anchor
+    t.hist = a.hist
+    t.nhist = a.nhist
+    t.hpos = a.hpos
+    t.search_id = a.search_id
+    t.res_query = a.res_query
+    t.gen = a.gen
+    t.loading = a.loading
+    t.load_err = a.load_err
+    t.crumb_full = a.crumb_full
+    if a.in_results == 1 {
+        // What is on the screen is the results, and the folder behind
+        // them is the tab's own.
+        t.search_folder = a.folder
+        if a.browse_folder != null { t.folder = a.browse_folder }
+        t.in_results = 1
+        if a.search != null {
+            x = a.search as *search.Search
+            x.stop = 1
+            a.search = null
+        }
+        t.search = null
+    } else {
+        t.folder = a.folder
+        t.search_folder = null
+        t.in_results = 0
+        t.search = null
+    }
+}
+
+// A tab's state into the app, and the app onto the screen.
+//
+// No put-away here: `tab_take_out` is the two, and `tab_restore` and
+// `tab_sets_use` install a tab over a collection that was just thrown
+// away, where there would be nothing to put away into.
+tab_install(a: *App, i: int) {
+    if a.tabs == null { return }
+    n = tabs.tabs_count(a.tabs)
+    if i < 0 || i >= n { return }
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return }
+    // A tab that has never been looked at has no listing yet; it gets
+    // one when it is looked at, which is what `load` below does.
+    if t.folder == null { t.folder = model.folder_new(t.path) }
+    if t.opts == null { t.opts = tabs.opts_copy(a.opts) }
+    a.path = t.path
+    a.opts = t.opts
+    a.rows = t.rows
+    a.nrows = t.nrows
+    a.nvis = t.nvis
+    a.show_hidden = t.show_hidden
+    a.now = t.now
+    a.sel = t.sel
+    a.nsel = t.nsel
+    a.cursel = t.cursel
+    a.anchor = t.anchor
+    a.hist = t.hist
+    a.nhist = t.nhist
+    a.hpos = t.hpos
+    a.search_id = t.search_id
+    a.res_query = t.res_query
+    // A tab's selection replaced this pane's: the Actions menu owes it
+    // a look whatever the count happens to be.
+    a.actions_dirty = 1
+    a.gen = t.gen
+    a.loading = t.loading
+    a.load_err = t.load_err
+    a.crumb_full = t.crumb_full
+    a.search = null
+    if t.in_results == 1 && t.search_folder != null {
+        a.in_results = 1
+        a.folder = t.search_folder
+        a.browse_folder = t.folder
+    } else {
+        a.in_results = 0
+        t.in_results = 0
+        a.folder = t.folder
+        a.browse_folder = null
+    }
+    tabs.tabs_set_active(a.tabs, i)
+    if a.path_state != 0 { ui.ui_set_s(a.path_state, a.path) }
+    // The chrome follows FIRST, and whether or not the rest of this runs:
+    // a tab that was never looked at is listed by `load` below, and the
+    // strip has to show it either way.
+    if a.after_navigate != null { call(a.after_navigate, a) }
+    if a.on_tabs != null { call(a.on_tabs, a) }
+    // A tab that was never listed is listed now, and the rest of this is
+    // its work: `load` paints, sets the status and ends any results.
+    if t.folder.listed == 0 && a.in_results == 0 {
+        load(a, t.path)
+        return
+    }
+    show_banner(a)
+    rebuild(a)
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+tab_take_out(a: *App, i: int) {
+    tab_put_away(a)
+    tab_install(a, i)
+}
+
+// The banner above the grid, for whatever the active tab is showing.
+show_banner(a: *App) {
+    if a.res_bar == ui.NO_WIDGET { return }
+    if a.in_results == 1 {
+        ui.set_hidden(a.res_bar, 0)
+        if a.res_label != ui.NO_WIDGET {
+            ui.set_text(a.res_label, "Search results · ${a.res_query}")
+        }
+    } else {
+        ui.set_hidden(a.res_bar, 1)
+    }
+}
+// ── Opening, closing, moving ─────────────────────────────────────────
+
+// Open a folder in a tab. `background` says whether to stay where we are:
+// a Cmd-click opens one behind the tab being looked at, and it lists
+// itself the first time it is looked at.
+//
+// A folder that is already open in a tab goes to that tab rather than
+// opening a second one, unless the caller asked for a new tab whatever.
+tab_open(a: *App, path: string, background: int, reuse: int) -> int {
+    real, _k, _e = fs.realpath(path)
+    if string.length(real) > 0 { path = real }
+    if reuse == 1 {
+        at = tabs.tabs_index_of_path(a.tabs, path)
+        if at >= 0 {
+            if at != tabs.tabs_active(a.tabs) { tab_take_out(a, at) }
+            return at
+        }
+    }
+    name = tabs.tab_default_name(path)
+    i = tabs.tabs_add(a.tabs, path, name, 0)
+    if i < 0 { return -1 }
+    t = tabs.tabs_get(a.tabs, i)
+    if t != null { t.folder = model.folder_new(path) }
+    if background == 0 {
+        tab_take_out(a, i)
+    } else {
+        // Behind the one being looked at: the strip changes, the screen
+        // does not. The new tab lists itself when it is next looked at.
+        if a.on_tabs != null { call(a.on_tabs, a) }
+        set_message(a, "Opened ${name} in a new tab")
+    }
+    // Saved last, so the file says which tab is active AFTER the switch
+    // rather than before it.
+    a.shared.state_dirty = 1
+    tab_save(a)
+    return i
+}
+
+// Close a tab. The active one's neighbour takes its place, the way a
+// browser's does; a locked or frozen one, and the last one, are refused.
+tab_close(a: *App, i: int) {
+    if tabs.tabs_can_close(a.tabs, i) == 0 {
+        t = tabs.tabs_get(a.tabs, i)
+        if t != null && t.locked == 1 {
+            set_message(a, "That tab is locked")
+        } else if t != null && t.frozen == 1 {
+            set_message(a, "That tab is frozen")
+        } else {
+            set_message(a, "The last tab cannot be closed")
+        }
+        return
+    }
+    was_active = tabs.tabs_active(a.tabs) == i
+    // The neighbour the active tab would fall to, taken before the close
+    // moves everything after it along.
+    n = tabs.tabs_count(a.tabs)
+    neighbour = i - 1
+    if neighbour < 0 { neighbour = 1 }
+    if neighbour > n - 2 { neighbour = n - 2 }
+    path = tab_path_at(a, i)
+    _r = tabs.tabs_close(a.tabs, i)
+    if was_active {
+        tab_install(a, neighbour)
+    } else {
+        if a.on_tabs != null { call(a.on_tabs, a) }
+        set_message(a, "Closed ${path}")
+    }
+    a.shared.state_dirty = 1
+    tab_save(a)
+}
+
+tab_close_active(a: *App) {
+    tab_close(a, tabs.tabs_active(a.tabs))
+}
+
+// Close every tab but this one. The ones that are locked and frozen stay,
+// because they were marked as not going.
+tab_close_others(a: *App, i: int) {
+    n = tabs.tabs_count(a.tabs)
+    // From the end, so the indices in front do not move under the loop.
+    for (k = n - 1; k >= 0; k--) {
+        if k == i { continue }
+        if tabs.tabs_can_close(a.tabs, k) == 1 { _r = tabs.tabs_close(a.tabs, k) }
+    }
+    tab_install(a, i)
+    a.shared.state_dirty = 1
+    tab_save(a)
+}
+
+// A second tab on the same folder: the same listing, freshly made, so
+// the two can be moved about independently.
+tab_duplicate(a: *App, i: int) {
+    t = tabs.tabs_get(a.tabs, i)
+    if t == null { return }
+    path = t.path
+    was_active = tabs.tabs_active(a.tabs) == i
+    at = tabs.tabs_add(a.tabs, path, t.name, t.pinned)
+    if at < 0 { return }
+    nt = tabs.tabs_get(a.tabs, at)
+    if nt != null {
+        nt.folder = model.folder_new(path)
+        if t.renamed == 1 { nt.renamed = 1 }
+    }
+    if was_active { tab_take_out(a, at) } else { if a.on_tabs != null { call(a.on_tabs, a) } }
+    a.shared.state_dirty = 1
+    tab_save(a)
+}
+
+tab_rename(a: *App, i: int, name: string) {
+    tabs.tabs_rename(a.tabs, i, name)
+    a.shared.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+
+tab_pin(a: *App, i: int, on: int) {
+    tabs.tabs_pin(a.tabs, i, on)
+    a.shared.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+
+tab_lock(a: *App, i: int, on: int) {
+    tabs.tabs_lock(a.tabs, i, on)
+    a.shared.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+
+tab_freeze(a: *App, i: int, on: int) {
+    tabs.tabs_freeze(a.tabs, i, on)
+    a.shared.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+
+tab_goto(a: *App, i: int) {
+    if i == tabs.tabs_active(a.tabs) { return }
+    tab_take_out(a, i)
+    // Which tab is active is part of what comes back, so it is written.
+    a.shared.state_dirty = 1
+    tab_save(a)
+}
+
+tab_next(a: *App) {
+    at = tabs.tabs_next(a.tabs)
+    if at != tabs.tabs_active(a.tabs) {
+        tab_take_out(a, at)
+        a.shared.state_dirty = 1
+        tab_save(a)
+    }
+}
+
+tab_prev(a: *App) {
+    at = tabs.tabs_prev(a.tabs)
+    if at != tabs.tabs_active(a.tabs) {
+        tab_take_out(a, at)
+        a.shared.state_dirty = 1
+        tab_save(a)
+    }
+}
+
+// Reopen the tab closed last.
+tab_reopen(a: *App) {
+    path = tabs.tabs_closed_pop(a.tabs)
+    if string.length(path) == 0 {
+        set_message(a, "No closed tab to reopen")
+        return
+    }
+    at = tabs.tabs_add(a.tabs, path, tabs.tab_default_name(path), 0)
+    if at < 0 { return }
+    t = tabs.tabs_get(a.tabs, at)
+    if t != null { t.folder = model.folder_new(path) }
+    tab_take_out(a, at)
+    a.shared.state_dirty = 1
+    tab_save(a)
+}
+
+// Drag a tab to a new place in the strip.
+tab_move(a: *App, from: int, to: int) {
+    tabs.tabs_move(a.tabs, from, to)
+    a.shared.state_dirty = 1
+    tab_save(a)
+    if a.on_tabs != null { call(a.on_tabs, a) }
+}
+// ── Named tab sets ───────────────────────────────────────────────────
+
+tab_sets_count(a: *App) -> int { return tabs.tabs_sets_count(a.tabs) }
+
+tab_sets_name(a: *App, i: int) -> string { return tabs.tabs_sets_name(a.tabs, i) }
+
+// A set the config declared, rather than one a person saved: a name and
+// the folders it holds. Its tabs are named by their folders, because a
+// set declared in a file has no tab in it to take a name from.
+tab_sets_define(a: *App, name: string, paths: string[]) {
+    names = make([]string, paths.len)
+    for (i = 0; i < paths.len; i++) { names[i] = tabs.tab_default_name(paths[i]) }
+    tabs.tabs_sets_add(a.tabs, name, paths, names, 0)
+}
+
+// Save what is open, under a name.
+tab_sets_save(a: *App, name: string) {
+    tab_put_away(a)
+    ts = a.tabs
+    n = tabs.tabs_count(ts)
+    paths = make([]string, n)
+    names = make([]string, n)
+    for (i = 0; i < n; i++) {
+        t = tabs.tabs_get(ts, i)
+        paths[i] = t.path
+        names[i] = t.name
+    }
+    tabs.tabs_sets_add(ts, name, paths, names, tabs.tabs_active(ts))
+    a.shared.state_dirty = 1
+    tab_save(a)
+    set_message(a, "Saved the set ${name}")
+}
+
+// Replace what is open with a set.
+tab_sets_use(a: *App, i: int) {
+    paths = tabs.tabs_sets_paths(a.tabs, i)
+    names = tabs.tabs_sets_names(a.tabs, i)
+    if paths.len == 0 {
+        set_message(a, "That set is empty")
+        return
+    }
+    tabs_install_list(a, paths, names, make([]int, 0), make([]int, 0),
+        make([]int, 0), tabs.tabs_sets_active(a.tabs, i))
+    a.shared.state_dirty = 1
+    tab_save(a)
+}
+
+// Replace what is open with these folders, each with its marks. Restoring
+// the state file and switching to a named set are the same operation with
+// the list coming from different places, so it is written once.
+tabs_install_list(a: *App, paths: string[], names: string[],
+                  pinned: int[], locked: int[], frozen: int[], act: int) {
+    // The collection is thrown away rather than emptied: the tabs in it
+    // hold the listings the app is borrowing, and a half-replaced
+    // collection is a dangling pointer waiting to happen. The sets are
+    // not tabs — they are what the config declared and what a person
+    // saved — so they move across with it.
+    old = a.tabs
+    fresh = tabs.tabs_new()
+    tabs.tabs_move_sets(old, fresh)
+    a.tabs = fresh
+    tabs.tabs_free(old)
+    n = paths.len
+    for (i = 0; i < n; i++) {
+        at = tabs.tabs_add(a.tabs, paths[i], names[i], 0)
+        t = tabs.tabs_get(a.tabs, at)
+        if t == null { continue }
+        t.renamed = 1
+        if i < pinned.len && pinned[i] == 1 { t.pinned = 1 }
+        if i < locked.len && locked[i] == 1 { t.locked = 1 }
+        if i < frozen.len && frozen[i] == 1 { tabs.tabs_freeze(a.tabs, at, 1) }
+    }
+    if act < 0 || act >= n { act = 0 }
+    tab_install(a, act)
+}
+
+// ── Saved searches ───────────────────────────────────────────────────
+//
+// A search the app can run again: the config's `saved_search` entries at
+// the front, and the ones a person saved from the results banner behind
+// them. All of them are records in one form — label, pattern, content,
+// min bytes, max bytes, newer days, older days — so the menu, the state
+// file and the search bar all read the same string.
+
+saved_search_count(a: *App) -> int {
+    if a.shared.searches == null { return 0 }
+    return list.list_size(a.shared.searches)
+}
+
+saved_search_at(a: *App, i: int) -> string {
+    if a.shared.searches == null { return "" }
+    if i < 0 || i >= list.list_size(a.shared.searches) { return "" }
+    p, _e = list.get_string(a.shared.searches, i)
+    return p
+}
+
+saved_search_add(a: *App, entry: string) {
+    if a.shared.searches == null { return }
+    if string.length(entry) == 0 { return }
+    list.list_add(a.shared.searches, entry)
+}
+
+// Is a search already here under this name? Restoring a state file over a
+// collection the config has already filled would otherwise offer the same
+// one twice in the menu, as it would for a tab set.
+saved_search_has(a: *App, name: string) -> int {
+    n = saved_search_count(a)
+    for (i = 0; i < n; i++) {
+        if string.equals(saved_search_label(saved_search_at(a, i)), name) == 1 {
+            return 1
+        }
+    }
+    return 0
+}
+
+// The label of a record: everything before the first tab.
+saved_search_label(entry: string) -> string {
+    tab = string.index_of(entry, "\t")
+    if tab > 0 { return string.substring(entry, 0, tab) }
+    return entry
+}
+
+// Save the search that ran last, under a name.
+saved_search_save(a: *App, name: string) {
+    if string.length(name) == 0 { return }
+    if string.length(a.shared.last_search) == 0 {
+        set_message(a, "Nothing to save — run a search first")
+        return
+    }
+    list.list_add(a.shared.searches, "${name}\t${a.shared.last_search}")
+    a.shared.state_dirty = 1
+    tab_save(a)
+    set_message(a, "Saved the search ${name}")
+}
+// ── The state file ───────────────────────────────────────────────────
+//
+// What the app changes about itself and a person did not write. Written
+// whenever a tab changes, because a state file that is one action behind
+// is a state file that loses a tab.
+
+tab_save(a: *App) {
+    if string.length(a.shared.state_file) == 0 { return }
+    tab_put_away(a)
+    // A bare `ptr` has no fields, so the collection is seen as the struct
+    // it points at before anything is read off it.
+    ts = a.tabs as *tabs.Tabs
+    if ts == null { return }
+    n = tabs.tabs_count(ts)
+    s = appstate.saved_new()
+    s.paths = make([]string, n)
+    s.names = make([]string, n)
+    s.pinned = make([]int, n)
+    s.locked = make([]int, n)
+    s.frozen = make([]int, n)
+    for (i = 0; i < n; i++) {
+        t = tabs.tabs_get(ts, i)
+        s.paths[i] = t.path
+        s.names[i] = t.name
+        s.pinned[i] = t.pinned
+        s.locked[i] = t.locked
+        s.frozen[i] = t.frozen
+    }
+    s.active = tabs.tabs_active(ts)
+    s.closed = make([]string, ts.closed.len)
+    for (i = 0; i < ts.closed.len; i++) { s.closed[i] = ts.closed[i] }
+    nl = 0
+    if a.shared.layouts != null { nl = map.map_size(a.shared.layouts) }
+    lkeys, _lke = map.keys(a.shared.layouts)
+    s.layouts = make([]string, nl)
+    for (i = 0; i < nl && i < map.keys_size(lkeys); i++) {
+        kp = map.keys_get(lkeys, i)
+        rec, _re = map.get_string(a.shared.layouts, kp)
+        s.layouts[i] = "${kp}	${rec}"
+    }
+    map.map_keys_free(lkeys)
+    s.tags = pairs_of(a.shared.tags)
+    s.trashed = pairs_of(a.shared.trashed)
+    nsearches = saved_search_count(a)
+    s.searches = make([]string, nsearches)
+    for (i = 0; i < nsearches; i++) { s.searches[i] = saved_search_at(a, i) }
+    m = tabs.tabs_sets_count(ts)
+    for (i = 0; i < m; i++) {
+        appstate.saved_add_set(s, tabs.tabs_sets_name(ts, i),
+            tabs.tabs_sets_paths(ts, i), tabs.tabs_sets_active(ts, i))
+    }
+    err = appstate.state_write(a.shared.state_file, s)
+    appstate.saved_free(s)
+    a.shared.state_dirty = 0
+    if string.length(err) != 0 { set_message(a, "Could not save the tabs: ${err}") }
+}
+
+// A map of strings as flat pairs — key, value, key, value — and back.
+pairs_of(m: ptr) -> string[] {
+    if m == null { return make([]string, 0) }
+    n = map.map_size(m)
+    keys, _ke = map.keys(m)
+    out = make([]string, n * 2)
+    for (i = 0; i < n && i < map.keys_size(keys); i++) {
+        k = map.keys_get(keys, i)
+        v, _ve = map.get_string(m, k)
+        out[i * 2] = k
+        out[i * 2 + 1] = v
+    }
+    map.map_keys_free(keys)
+    return out
+}
+
+pairs_into(m: ptr, pairs: string[]) {
+    for (i = 0; i + 1 < pairs.len; i = i + 2) {
+        if string.length(pairs[i]) == 0 { continue }
+        map.map_put(m, pairs[i], pairs[i + 1])
+    }
+}
+
+// Bring back everything the state file holds but the tabs: the tags, the
+// ways back from the trash, the sets, the layouts and the saved searches.
+// Before `tab_restore`, and however the app was started — a folder named on
+// the command line says which tabs to open, not what to forget.
+memory_restore(a: *App) {
+    saved = appstate.state_read(a.shared.state_file)
+    if saved == null { return }
+    if saved.ok == 0 {
+        appstate.saved_free(saved)
+        return
+    }
+    ts = a.tabs as *tabs.Tabs
+    pairs_into(a.shared.tags, saved.tags)
+    pairs_into(a.shared.trashed, saved.trashed)
+    // The sets come back with their own names and their paths. The names
+    // their tabs wore are not kept — a set is a name and a list of
+    // folders, and a tab in one is named by its folder again.
+    m = appstate.set_count(saved)
+    for (i = 0; i < m; i++) {
+        // The config's sets were defined before this ran and came across
+        // with the collection; offering the same one twice is noise.
+        if tabs.tabs_sets_has(ts, appstate.set_name(saved, i)) == 1 { continue }
+        sp = appstate.set_paths_of(saved, i)
+        sn = make([]string, sp.len)
+        for (k = 0; k < sp.len; k++) { sn[k] = tabs.tab_default_name(sp[k]) }
+        tabs.tabs_sets_add(ts, appstate.set_name(saved, i), sp, sn,
+            appstate.set_active(saved, i))
+    }
+    // The layouts, and then the searches saved while the app was open —
+    // not the config's, which were defined before this ran.
+    for (i = 0; i < saved.layouts.len; i++) {
+        entry = saved.layouts[i]
+        tab = string.index_of(entry, "	")
+        if tab <= 0 { continue }
+        lp = string.substring(entry, 0, tab)
+        lrec = string.substring(entry, tab + 1, string.length(entry))
+        map.map_put(a.shared.layouts, lp, lrec)
+    }
+    // The searches saved while the app was open, not the config's — which
+    // were defined before this ran and are already here.
+    for (i = 0; i < saved.searches.len; i++) {
+        entry = saved.searches[i]
+        if saved_search_has(a, saved_search_label(entry)) == 1 { continue }
+        saved_search_add(a, entry)
+    }
+    appstate.saved_free(saved)
+}
+
+// Bring back the tabs that were open when the app was last closed.
+// Returns 1 when there were any, so the caller knows whether to open its
+// start folder at all.
+//
+// An explicit EXPLORER_START wins over restoring: a test, a screenshot
+// and `./run.sh /some/folder` all set it, and none of them wants last
+// week's tabs in the way.
+tab_restore(a: *App) -> int {
+    saved = appstate.state_read(a.shared.state_file)
+    if saved == null { return 0 }
+    if saved.ok == 0 {
+        if string.length(saved.error) > 0 {
+            set_message(a, "The state file could not be read: ${saved.error}")
+        }
+        appstate.saved_free(saved)
+        return 0
+    }
+    n = saved.paths.len
+    if n == 0 {
+        appstate.saved_free(saved)
+        return 0
+    }
+    tabs_install_list(a, saved.paths, saved.names, saved.pinned,
+        saved.locked, saved.frozen, saved.active)
+    ts = a.tabs as *tabs.Tabs
+    for (i = 0; i < saved.closed.len; i++) { tabs.tabs_closed_push(ts, saved.closed[i]) }
+    appstate.saved_free(saved)
+    a.shared.state_dirty = 1
+    tab_save(a)
+    return 1
+}
