@@ -271,7 +271,7 @@ shown_raw(v: ptr, id: int) -> int {
 }
 
 seen(name: string) -> int {
-    for (i = 0; i < 60; i++) {
+    for (i = 0; i < 3; i++) {
         if grid_up(name) != 0 { return 1 }
         sleep(50)
     }

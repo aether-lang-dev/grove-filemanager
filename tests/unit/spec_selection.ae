@@ -1,0 +1,115 @@
+// spec_selection — what is selected is files, not rows: sorting, filtering
+// and opening folders in the tree move the rows and must not move it.
+
+import std.spec
+import std.string
+import std.fs
+import std.list
+import model
+import session
+
+row_named(a: *session.App, name: string) -> int {
+    for (i = 0; i < a.nrows; i++) {
+        if string.equals(session.entry_at(a, i).name, name) == 1 { return i }
+    }
+    return -1
+}
+
+app_over(dir: string) -> *session.App {
+    a = session.app_new(dir, session.shared_new())
+    a.folder = model.list_folder(dir)
+    session.rebuild(a)
+    return a
+}
+
+pick(a: *session.App, name: string) {
+    r = row_named(a, name)
+    spec.assert_true(r >= 0, "${name} has a row")
+    session.set_selected(a, r, 1)
+    a.cursel = r
+}
+
+// The names a command would act on.
+acts_on(a: *session.App) -> string {
+    ps = session.selected_paths(a)
+    out = ""
+    for (i = 0; i < list.list_size(ps); i++) {
+        p, _e = list.get_string(ps, i)
+        if i > 0 { out = "${out} " }
+        out = "${out}${fs.path_basename(p)}"
+    }
+    return out
+}
+
+main() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-selspec")
+    for (i = 1; i <= 5; i++) { fs.write("${dir}/n${i}.txt", "n") }
+    fs.mkdir_p("${dir}/sub/deep")
+    fs.write("${dir}/sub/inner.txt", "inner")
+    fs.write("${dir}/sub/other.txt", "o")
+
+    spec.describe(fw, "the rows move and the selection does not") {
+        spec.it("sorted the other way") callback {
+            a = app_over(dir)
+            pick(a, "n1.txt")
+            was = row_named(a, "n1.txt")
+            session.set_sort(a, model.COL_NAME)
+            spec.assert_true(row_named(a, "n1.txt") != was, "it has another row now")
+            spec.assert_str_eq(acts_on(a), "n1.txt", "the same file")
+            spec.assert_eq(a.cursel, row_named(a, "n1.txt"), "and the cursor is on it")
+        }
+        spec.it("filtered: what is hidden is let go of, and nothing takes its place") callback {
+            a = app_over(dir)
+            pick(a, "sub")
+            pick(a, "n3.txt")
+            session.set_filter(a, "txt")
+            spec.assert_str_eq(acts_on(a), "n3.txt", "only what is shown")
+            spec.assert_eq(a.nsel, 1, "one")
+            session.set_filter(a, "nothing like it")
+            spec.assert_str_eq(acts_on(a), "", "none")
+            spec.assert_eq(a.cursel, -1, "and no cursor")
+        }
+    }
+
+    spec.describe(fw, "the tree") {
+        spec.it("a file in an opened folder is that file") callback {
+            a = app_over(dir)
+            a.tree = 1
+            session.toggle_expand(a, row_named(a, "sub"))
+            pick(a, "inner.txt")
+            spec.assert_str_eq(acts_on(a), "inner.txt", "not the one at that place in the folder above")
+            spec.assert_true(session.selection_size(a) == 5, "its own size")
+        }
+        spec.it("opening a folder above keeps it") callback {
+            a = app_over(dir)
+            a.tree = 1
+            pick(a, "n2.txt")
+            session.toggle_expand(a, row_named(a, "sub"))
+            spec.assert_str_eq(acts_on(a), "n2.txt", "still")
+            pick(a, "other.txt")
+            session.toggle_expand(a, row_named(a, "sub"))
+            spec.assert_str_eq(acts_on(a), "n2.txt", "and closing it lets go of what was in it")
+        }
+        spec.it("a folder in an opened folder opens too") callback {
+            a = app_over(dir)
+            a.tree = 1
+            session.toggle_expand(a, row_named(a, "sub"))
+            fs.write("${dir}/sub/deep/down.txt", "d")
+            session.toggle_expand(a, row_named(a, "deep"))
+            spec.assert_true(row_named(a, "down.txt") > 0, "two down")
+        }
+        spec.it("a folder stands for what is in it") callback {
+            a = app_over(dir)
+            a.tree = 1
+            session.toggle_expand(a, row_named(a, "sub"))
+            pick(a, "sub")
+            pick(a, "inner.txt")
+            pick(a, "n5.txt")
+            spec.assert_str_eq(acts_on(a), "sub n5.txt", "once, not twice")
+        }
+    }
+
+    _r = fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

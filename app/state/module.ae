@@ -10,7 +10,7 @@ exports(
     NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
     Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
-    selected_count, selection_size, cursor_row, selected_paths,
+    selected_count, selection_size, cursor_row, selected_paths, entry_of,
     set_message, plural, set_status, status_text, count_visible, plural_l,
     active_tab, tab_count, tab_active, tab_path_at, tab_name_at,
     tab_label_at, tab_can_close_at, tab_is_pinned_at, tab_is_locked_at,
@@ -166,6 +166,10 @@ struct Shared {
 
     bookmarks: *keeping.Shelf
     stash: *keeping.Shelf
+    picks: ptr             // a list of *keeping.Pick: the saved selections
+    picks_menu: int        // the menu they are in
+    picks_shown: string    // the names it was last filled with
+    pick_last: string      // the one last saved or restored
     on_shelves: fn         // the chrome's hook: one of them changed
     marks_strip: ptr       // the `each` the bookmarks are drawn by
     stash_btn: ui.Widget
@@ -191,6 +195,8 @@ struct Shared {
     // where the app's own state is written and read back
     state_file: string
     state_dirty: int       // 1 since the last write, so a save is not wasted
+
+    gens: int              // how many listings there have been, in all
 
     // The preview is one for both panes.
     peek_id: int           // bumped by every preview; a late one is dropped
@@ -239,6 +245,8 @@ struct App {
                            // older one is dropped, not painted
     loading: int
     load_err: string
+    held: ptr              // while the rows change: what was selected, by path
+    due: string[]          // to be selected once the folder is listed
     inside: ptr            // the *inside.Inside of the archive last browsed
 
     // the widgets that follow this state. The grid is a ptr, not a Widget:
@@ -253,7 +261,7 @@ struct App {
     on_pane_click: fn      // the shell's hook: this pane is being looked at
     preview: ui.Widget     // the pane that draws what is picked
     show_preview: int      // 0 until someone asks for it
-    rename_row: int        // the row being renamed, -1 for none
+    rename_path: string    // the file being renamed, "" for none
     rename_stage: int      // 0 the name, 1 the extension, 2 the whole name
     filter: int            // a ui_state_s handle, this pane's filter
     path_state: int        // the breadcrumb's, or the typed path's
@@ -363,6 +371,10 @@ shared_new() -> *Shared {
     s.renames = list.list_new()
     s.bookmarks = keeping.shelf_new()
     s.stash = keeping.shelf_new()
+    s.picks = list.list_new()
+    s.picks_menu = 0
+    s.picks_shown = ""
+    s.pick_last = ""
     s.on_shelves = null
     s.marks_strip = null
     s.stash_btn = ui.NO_WIDGET
@@ -377,6 +389,7 @@ shared_new() -> *Shared {
     s.palette_last = ""
     s.state_file = appstate.state_path()
     s.state_dirty = 0
+    s.gens = 0
     s.peek_id = 0
     s.peeking = 0
     return s
@@ -410,6 +423,8 @@ app_new(path: string, shared: *Shared) -> *App {
     a.gen = 0
     a.loading = 0
     a.load_err = ""
+    a.held = null
+    a.due = make([]string, 0)
     a.inside = null
     a.grid = null
     a.crumb = ui.NO_WIDGET
@@ -421,7 +436,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.on_pane_click = null
     a.preview = ui.NO_WIDGET
     a.show_preview = 0
-    a.rename_row = -1
+    a.rename_path = ""
     a.rename_stage = 0
     a.filter = 0
     a.path_state = 0
@@ -499,12 +514,19 @@ row_at(a: *App, r: int) -> model.Row {
 // row's `kid` says which — so reading `folder.entries[row.index]`
 // directly would read the wrong file, or nothing.
 entry_at(a: *App, r: int) -> model.Entry {
-    row = row_at(a, r)
+    return entry_of(a, row_at(a, r))
+}
+
+// Nothing, for a row that is about something no longer listed.
+entry_of(a: *App, row: model.Row) -> model.Entry {
     if row.kind != model.ROW_ENTRY { return model.entry_blank() }
-    if row.kid >= 0 && row.kid < a.tree_kids.len {
-        return a.tree_kids[row.kid].folder.entries[row.index]
+    f = a.folder
+    if row.kid >= 0 {
+        if row.kid >= a.tree_kids.len { return model.entry_blank() }
+        f = a.tree_kids[row.kid].folder
     }
-    return a.folder.entries[row.index]
+    if row.index < 0 || row.index >= f.count { return model.entry_blank() }
+    return f.entries[row.index]
 }
 
 is_selected(a: *App, r: int) -> int {
@@ -539,7 +561,7 @@ selection_size(a: *App) -> long {
     long total = 0
     for (i = 0; i < a.nrows; i++) {
         if is_selected(a, i) == 0 { continue }
-        e = a.folder.entries[a.rows[i].index]
+        e = entry_at(a, i)
         if e.kind != model.KIND_DIR { total = total + e.size }
     }
     return total
@@ -550,13 +572,39 @@ cursor_row(a: *App) -> int { return a.cursel }
 
 selected_paths(a: *App) -> ptr {
     out = list.list_new()
+    // The tree and the flat view can have a folder selected and things in it
+    // too. The folder stands for them: moved with it and then moved again,
+    // they would not be there.
+    nested = 0
+    if (a.tree == 1 || a.flat == 1) && a.nsel > 1 { nested = 1 }
+    picked = map.map_new()
+    if nested == 1 {
+        for (i = 0; i < a.nrows; i++) {
+            if is_selected(a, i) == 0 { continue }
+            e = entry_at(a, i)
+            if e.kind == model.KIND_DIR { map.map_put(picked, e.path, "1") }
+        }
+    }
     for (i = 0; i < a.nrows; i++) {
         if a.rows[i].kind != model.ROW_ENTRY { continue }
         if is_selected(a, i) == 0 { continue }
-        e = a.folder.entries[a.rows[i].index]
+        e = entry_at(a, i)
+        if string.length(e.path) == 0 { continue }
+        if nested == 1 && under_one(picked, e.path, a.path) == 1 { continue }
         list.list_add(out, e.path)
     }
+    map.map_free(picked)
     return out
+}
+
+// Is any folder above this one, up to `top`, in the map?
+under_one(picked: ptr, path: string, top: string) -> int {
+    up = fs.path_dirname(path)
+    while string.length(up) > string.length(top) {
+        if map.map_has(picked, up) == 1 { return 1 }
+        up = fs.path_dirname(up)
+    }
+    return 0
 }
 
 set_message(a: *App, msg: string) {

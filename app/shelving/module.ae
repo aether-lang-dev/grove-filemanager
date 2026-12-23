@@ -1,4 +1,7 @@
-// shelving — the bookmarks and the stash, as the app has them.
+// shelving — the bookmarks, the stash and the saved selections, as the app has them.
+//
+// Saved selections are here too: names for a list of files, to be selected
+// again another day.
 //
 // The stash is a basket: files put aside from any number of folders, to be
 // acted on together. On the screen it is a list of results like a search's,
@@ -7,12 +10,14 @@
 
 exports(
     bookmark_add, bookmark_go, bookmark_remove, bookmark_rename, bookmark_move,
-    stash_add, stash_take, stash_clear, stash_show, stash_fill, stash_bring
+    stash_add, stash_take, stash_clear, stash_show, stash_fill, stash_bring,
+    pick_save, pick_restore, pick_forget
 )
 
 import std.fs
 import std.list
 import std.string
+import std.map
 import ui
 import model
 import tabs
@@ -21,9 +26,9 @@ import inside
 import fsops
 import state (
     App, clear_selection, set_message, set_status, status_text, plural,
-    active_tab, selected_paths, stash_up, keep_out
+    active_tab, selected_paths, stash_up, keep_out, is_selected, entry_at
 )
-import listing (rebuild, end_results, navigate, reload)
+import listing (rebuild, end_results, navigate, reload, take_due)
 import tabbing (tab_save, show_banner)
 import jobs (begin_batch, run_batch, shelves_changed)
 
@@ -218,4 +223,78 @@ stash_bring(a: *App, op: int) {
     plan = a.shared.pending as *fsops.Plan
     if op == fsops.OP_MOVE { plan.unstash = 1 }
     run_batch(a, clashes)
+}
+
+// ── Selections by name ───────────────────────────────────────────────
+
+pick_save(a: *App, name: string) {
+    name = string.trim(name)
+    if string.length(name) == 0 { return }
+    if a.nsel == 0 { set_message(a, "Select something first"); return }
+    // Every row that is selected, and not `selected_paths`, which leaves out
+    // what is in a folder that is selected too.
+    paths = make([]string, a.nsel)
+    n = 0
+    for (i = 0; i < a.nrows && n < paths.len; i++) {
+        if is_selected(a, i) == 0 { continue }
+        paths[n] = string.concat(entry_at(a, i).path, "")
+        n = n + 1
+    }
+    // Results come from many folders, and no one of them would show it all.
+    folder = a.path
+    if a.in_results == 1 { folder = "" }
+    keeping.pick_put(a.shared.picks, name, folder, paths)
+    a.shared.pick_last = string.concat(name, "")
+    kept(a)
+    set_message(a, "Saved ${n} item${plural(n)} as ${name}")
+}
+
+// Select them again: here, if any of them is on the screen, and otherwise in
+// the folder they were selected in.
+pick_restore(a: *App, name: string) {
+    at = keeping.pick_named(a.shared.picks, name)
+    if at < 0 { set_message(a, "${name} is not a saved selection now"); return }
+    p = keeping.pick_at(a.shared.picks, at)
+    a.shared.pick_last = string.concat(name, "")
+    if any_shown(a, p.paths) == 1 {
+        a.due = p.paths
+        take_due(a)
+        return
+    }
+    if string.length(p.folder) == 0 {
+        set_message(a, "None of ${name} is here: it was made in search results")
+        return
+    }
+    if a.in_results == 0 && string.equals(a.path, p.folder) == 1 {
+        set_message(a, "None of ${name} is here now")
+        return
+    }
+    if fs.exists(p.folder) == 0 && inside.archive_at(p.folder) == 0 {
+        set_message(a, "${p.folder} is not there now")
+        return
+    }
+    navigate(a, p.folder)
+    // A frozen tab stays where it is, and says so itself.
+    if string.equals(a.path, p.folder) == 0 { return }
+    a.due = p.paths
+    // Listed already, when there was no thread to do it on.
+    if a.loading == 0 { take_due(a) }
+}
+
+any_shown(a: *App, paths: string[]) -> int {
+    want = map.map_new()
+    for (k = 0; k < paths.len; k++) { map.map_put(want, paths[k], "1") }
+    found = 0
+    for (i = 0; i < a.nrows && found == 0; i++) { found = map.map_has(want, entry_at(a, i).path) }
+    map.map_free(want)
+    return found
+}
+
+pick_forget(a: *App, name: string) {
+    at = keeping.pick_named(a.shared.picks, string.trim(name))
+    if at < 0 { set_message(a, "There is no saved selection called ${string.trim(name)}"); return }
+    keeping.pick_remove(a.shared.picks, at)
+    a.shared.pick_last = ""
+    kept(a)
+    set_message(a, "Forgot ${string.trim(name)}: the files are as they were")
 }

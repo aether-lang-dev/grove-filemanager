@@ -6,7 +6,7 @@
 
 exports(
     copy_selected, cut_selected, paste, run_batch, tag_selection, tags_for,
-    rename_at, new_folder, new_file, duplicate_selected, trash_selected,
+    rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, job_stop, undo_last,
     queue_plan, save_text, shelves_changed
@@ -23,7 +23,7 @@ import fsops
 import keeping
 import state (
     Shared, App, Shell, clear_selection, selected_paths, set_message,
-    plural, set_status, status_text, keep_out
+    plural, set_status, status_text, keep_out, entry_at
 )
 import listing (
     refresh, reload
@@ -163,6 +163,7 @@ moved_to(s: *Shared, src: string, dst: string) -> int {
     n = retag(s, src, dst)
     n = n + keeping.shelf_follow(s.bookmarks, src, dst)
     n = n + keeping.shelf_follow(s.stash, src, dst)
+    n = n + keeping.picks_follow(s.picks, src, dst)
     if n > 0 { return 1 }
     return 0
 }
@@ -201,12 +202,18 @@ rename_at(a: *App, r: int, newname: string) {
     if keep_out(a) == 1 { return }
     if r < 0 || r >= a.nrows { return }
     if a.rows[r].kind != model.ROW_ENTRY { return }
-    e = a.folder.entries[a.rows[r].index]
-    if string.equals(e.name, newname) == 1 { return }
-    dst, err = fsops.do_rename(e.path, newname)
+    rename_path(a, entry_at(a, r).path, newname)
+}
+
+// By path: the rows can change while the name is being typed.
+rename_path(a: *App, from: string, newname: string) {
+    if keep_out(a) == 1 || string.length(from) == 0 { return }
+    path = string.concat(from, "")
+    if string.equals(fs.path_basename(path), newname) == 1 { return }
+    dst, err = fsops.do_rename(path, newname)
     if string.length(err) != 0 { set_message(a, err); return }
-    if moved_to(a.shared, e.path, dst) == 1 { tab_save(a); shelves_changed(a) }
-    note_undo(a, fsops.OP_RENAME, dst, e.path)
+    if moved_to(a.shared, path, dst) == 1 { tab_save(a); shelves_changed(a) }
+    note_undo(a, fsops.OP_RENAME, dst, path)
     set_message(a, "Renamed to ${newname}")
     reload(a)
 }

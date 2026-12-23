@@ -7,7 +7,9 @@
 exports(
     Mark, Shelf, shelf_new, shelf_from, shelf_flat, shelf_items, shelf_count,
     shelf_label, shelf_path, shelf_find, shelf_add, shelf_stash, shelf_remove,
-    shelf_rename, shelf_move, shelf_follow, shelf_drop, shelf_clear
+    shelf_rename, shelf_move, shelf_follow, shelf_drop, shelf_clear,
+    Pick, pick_put, pick_count, pick_at, pick_named, pick_remove, picks_flat,
+    picks_from, picks_follow
 )
 
 import std.string
@@ -154,4 +156,97 @@ shelf_flat(s: *Shelf) -> string[] {
 
 shelf_from(s: *Shelf, flat: string[]) {
     for (i = 0; i + 1 < flat.len; i += 2) { _a = shelf_add(s, flat[i], flat[i + 1]) }
+}
+
+// ── Selections saved by name ─────────────────────────────────────────
+//
+// A list of *Pick, which the caller owns. The paths are what was selected
+// and nothing is dropped from them: a file that has gone may come back.
+
+struct Pick {
+    name: string
+    folder: string         // where it was made
+    paths: string[]
+}
+
+pick_count(l: ptr) -> int { return list.list_size(l) }
+
+pick_at(l: ptr, i: int) -> *Pick { return list.list_get_raw(l, i) as *Pick }
+
+pick_named(l: ptr, name: string) -> int {
+    for (i = 0; i < pick_count(l); i++) {
+        if string.equals(pick_at(l, i).name, name) == 1 { return i }
+    }
+    return -1
+}
+
+// Under a name that is taken, it takes the other's place.
+pick_put(l: ptr, name: string, folder: string, paths: string[]) {
+    at = pick_named(l, name)
+    if at >= 0 {
+        old = pick_at(l, at)
+        old.folder = string.concat(folder, "")
+        old.paths = paths
+        return
+    }
+    p = heap.new(Pick)
+    p.name = string.concat(name, "")
+    p.folder = string.concat(folder, "")
+    p.paths = paths
+    list.list_add(l, p as ptr)
+}
+
+pick_remove(l: ptr, i: int) {
+    if i < 0 || i >= pick_count(l) { return }
+    list.list_remove(l, i)
+}
+
+// What was at `src` is at `dst` now. How many paths were touched.
+picks_follow(l: ptr, src: string, dst: string) -> int {
+    n = 0
+    for (i = 0; i < pick_count(l); i++) {
+        p = pick_at(l, i)
+        if inside(p.folder, src) == 1 { p.folder = moved(p.folder, src, dst); n = n + 1 }
+        for (k = 0; k < p.paths.len; k++) {
+            if inside(p.paths[k], src) == 0 { continue }
+            p.paths[k] = moved(p.paths[k], src, dst)
+            n = n + 1
+        }
+    }
+    return n
+}
+
+moved(path: string, src: string, dst: string) -> string {
+    return "${dst}${string.substring(path, string.length(src), string.length(path))}"
+}
+
+// For the state file: name, folder, how many, and that many paths.
+picks_flat(l: ptr) -> string[] {
+    n = 0
+    for (i = 0; i < pick_count(l); i++) { n = n + 3 + pick_at(l, i).paths.len }
+    out = make([]string, n)
+    at = 0
+    for (i = 0; i < pick_count(l); i++) {
+        p = pick_at(l, i)
+        out[at] = p.name
+        out[at + 1] = p.folder
+        out[at + 2] = "${p.paths.len}"
+        for (k = 0; k < p.paths.len; k++) { out[at + 3 + k] = p.paths[k] }
+        at = at + 3 + p.paths.len
+    }
+    return out
+}
+
+// A count that does not fit what is there ends the reading.
+picks_from(l: ptr, flat: string[]) {
+    list.list_clear(l)
+    at = 0
+    while at + 3 <= flat.len {
+        n, err = string.to_int(flat[at + 2])
+        if string.length(err) != 0 || n < 0 || n > flat.len - at - 3 { return }
+        paths = make([]string, n)
+        for (k = 0; k < n; k++) { paths[k] = string.concat(flat[at + 3 + k], "") }
+        pick_put(l, flat[at], flat[at + 1], paths)
+        at = at + 3 + n
+    }
 }

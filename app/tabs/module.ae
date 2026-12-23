@@ -74,6 +74,10 @@ struct Tab {
     cursel: int
     anchor: int
 
+    // the folders open in place in the tree, which its rows point into
+    tree_open: string[]
+    tree_kids: model.Kid[]
+
     // where it has been
     hist: string[]
     nhist: int
@@ -118,6 +122,8 @@ tab_new(path: string, name: string) -> *Tab {
     t.nsel = 0
     t.cursel = -1
     t.anchor = -1
+    t.tree_open = make([]string, 0)
+    t.tree_kids = make([]model.Kid, 0)
     t.hist = make([]string, 0)
     t.nhist = 0
     t.hpos = -1

@@ -70,6 +70,8 @@ tab_put_away(a: *App) {
     t.nsel = a.nsel
     t.cursel = a.cursel
     t.anchor = a.anchor
+    t.tree_open = a.tree_open
+    t.tree_kids = a.tree_kids
     t.hist = a.hist
     t.nhist = a.nhist
     t.hpos = a.hpos
@@ -125,6 +127,9 @@ tab_install(a: *App, i: int) {
     a.nsel = t.nsel
     a.cursel = t.cursel
     a.anchor = t.anchor
+    a.tree_open = t.tree_open
+    a.tree_kids = t.tree_kids
+    a.held = null
     a.hist = t.hist
     a.nhist = t.nhist
     a.hpos = t.hpos
@@ -561,6 +566,7 @@ tab_save(a: *App) {
     map.map_keys_free(lkeys)
     s.bookmarks = keeping.shelf_flat(a.shared.bookmarks)
     s.stash = keeping.shelf_flat(a.shared.stash)
+    s.picks = keeping.picks_flat(a.shared.picks)
     s.tags = pairs_of(a.shared.tags)
     s.trashed = pairs_of(a.shared.trashed)
     nsearches = saved_search_count(a)
@@ -624,6 +630,7 @@ memory_restore(a: *App) {
     ts = a.tabs as *tabs.Tabs
     keeping.shelf_from(a.shared.bookmarks, saved.bookmarks)
     keeping.shelf_from(a.shared.stash, saved.stash)
+    keeping.picks_from(a.shared.picks, saved.picks)
     pairs_into(a.shared.tags, saved.tags)
     pairs_into(a.shared.trashed, saved.trashed)
     // The sets come back with their own names and their paths. The names

@@ -99,7 +99,7 @@ row_style(app: *session.App, row: model.Row) -> string {
         }
         return "background: #eef1f5; color: #40506a; font-weight: bold"
     }
-    e = app.folder.entries[row.index]
+    e = session.entry_of(app, row)
     if app.shared.rules != null {
         n = 0
         while n < app.shared.nrules {

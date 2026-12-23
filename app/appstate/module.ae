@@ -75,6 +75,8 @@ struct Saved {
     // the bookmarks and the stash: label, path, label, path
     bookmarks: string[]
     stash: string[]
+    // the saved selections: name, folder, how many, and that many paths
+    picks: string[]
 
     // the named sets: one name and one active index per set, and every
     // set's paths end to end in `set_paths`
@@ -102,6 +104,7 @@ saved_new() -> *Saved {
     s.renames = make([]string, 0)
     s.bookmarks = make([]string, 0)
     s.stash = make([]string, 0)
+    s.picks = make([]string, 0)
     s.set_names = make([]string, 0)
     s.set_active = make([]int, 0)
     s.set_counts = make([]int, 0)
@@ -237,6 +240,7 @@ state_read(path: string) -> *Saved {
     s.renames = read_strings(doc, "renames")
     s.bookmarks = read_strings(doc, "bookmarks")
     s.stash = read_strings(doc, "stash")
+    s.picks = read_strings(doc, "selections")
     sv, _v = json.object_get(doc, "searches")
     if sv != null {
         n = json.json_array_size(sv)
@@ -366,6 +370,9 @@ state_write(path: string, s: *Saved) -> string {
     stash = json.arr()
     for (i = 0; i < s.stash.len; i++) { _sh = json.push(stash, json.str(s.stash[i])) }
     _shs = json.set(root, "stash", stash)
+    picks = json.arr()
+    for (i = 0; i < s.picks.len; i++) { _pk = json.push(picks, json.str(s.picks[i])) }
+    _pks = json.set(root, "selections", picks)
     sets = json.arr()
     for (i = 0; i < s.set_names.len; i++) {
         st = json.obj()

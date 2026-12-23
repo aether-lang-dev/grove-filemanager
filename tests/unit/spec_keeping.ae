@@ -2,6 +2,7 @@
 
 import std.spec
 import std.string
+import std.list
 import keeping
 
 paths_of(s: *keeping.Shelf) -> string {
@@ -16,6 +17,13 @@ some(a: string, b: string, c: string) -> *keeping.Shelf {
     _b = keeping.shelf_add(s, "", b)
     _c = keeping.shelf_add(s, "", c)
     return s
+}
+
+two_paths(a: string, b: string) -> string[] {
+    out = make([]string, 2)
+    out[0] = a
+    out[1] = b
+    return out
 }
 
 main() {
@@ -81,6 +89,41 @@ main() {
             spec.assert_eq(keeping.shelf_stash(s, "/d"), 1, "the folder goes in")
             spec.assert_str_eq(paths_of(s), "/e /d", "in place of the two inside it")
             spec.assert_eq(keeping.shelf_stash(s, "/dd"), 1, "/dd is not inside /d")
+        }
+    }
+    spec.describe(fw, "saved selections") {
+        spec.it("one name, one selection; the later one stays") callback {
+            l = list.list_new()
+            keeping.pick_put(l, "a", "/d", two_paths("/d/x", "/d/y"))
+            keeping.pick_put(l, "b", "", two_paths("/e/x", "/f/y"))
+            keeping.pick_put(l, "a", "/g", two_paths("/g/p", "/g/q"))
+            spec.assert_eq(keeping.pick_count(l), 2, "two")
+            spec.assert_str_eq(keeping.pick_at(l, 0).folder, "/g", "the later")
+            keeping.pick_remove(l, 0)
+            spec.assert_eq(keeping.pick_named(l, "a"), -1, "forgotten")
+            spec.assert_eq(keeping.pick_named(l, "b"), 0, "the other is not")
+        }
+        spec.it("goes to the state file and back, and a bad count reads no further") callback {
+            l = list.list_new()
+            keeping.pick_put(l, "a", "/d", two_paths("/d/x", "/d/y"))
+            keeping.pick_put(l, "b", "", two_paths("/e/tab\there", "/f/y"))
+            flat = keeping.picks_flat(l)
+            back = list.list_new()
+            keeping.picks_from(back, flat)
+            spec.assert_eq(keeping.pick_count(back), 2, "both")
+            spec.assert_str_eq(keeping.pick_at(back, 1).paths[0], "/e/tab\there", "any name")
+            spec.assert_str_eq(keeping.pick_at(back, 1).paths[1], "/f/y", "in order")
+            flat[7] = "99"
+            keeping.picks_from(back, flat)
+            spec.assert_eq(keeping.pick_count(back), 1, "the first, and it stopped")
+        }
+        spec.it("follows a file, and a folder with everything in it") callback {
+            l = list.list_new()
+            keeping.pick_put(l, "a", "/d", two_paths("/d/x", "/d2/y"))
+            spec.assert_eq(keeping.picks_follow(l, "/d", "/n"), 2, "the folder and one file")
+            spec.assert_str_eq(keeping.pick_at(l, 0).folder, "/n", "the folder")
+            spec.assert_str_eq(keeping.pick_at(l, 0).paths[0], "/n/x", "what was in it")
+            spec.assert_str_eq(keeping.pick_at(l, 0).paths[1], "/d2/y", "and not a folder like it")
         }
     }
     return spec.run_summary(fw)

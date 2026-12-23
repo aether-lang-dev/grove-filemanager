@@ -30,8 +30,8 @@ exports(
     set_selected, toggle_selected, clear_selection, select_all,
     select_matching, invert_selection, move_cursor, cursor_row,
     open_cursor, activate_row, status_text, set_status, set_message,
-    history_label, selected_paths, copy_selected, cut_selected, paste,
-    rename_at, tag_selection, new_folder, new_file, duplicate_selected,
+    history_label, selected_paths, entry_of, copy_selected, cut_selected, paste,
+    rename_at, rename_path, tag_selection, new_folder, new_file, duplicate_selected,
     trash_selected, put_back_picked, delete_paths, undo_last, queue_plan, save_text, job_busy, job_text,
     job_fraction, job_paused, job_pause, job_stop, tags_for, begin_batch,
     resolve_and_apply, reload, start_search, stop_search, close_results,
@@ -46,7 +46,7 @@ exports(
     saved_search_has, saved_search_label, saved_search_save, stash_up,
     bookmark_add, bookmark_go, bookmark_remove, bookmark_rename,
     bookmark_move, stash_add, stash_take, stash_clear, stash_show, stash_fill,
-    stash_bring, in_archive, keep_out, real_folder
+    stash_bring, pick_save, pick_restore, pick_forget, in_archive, keep_out, real_folder
 )
 
 import std.list
@@ -59,7 +59,7 @@ import state (
     NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
     Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
-    selected_count, selection_size, cursor_row, selected_paths,
+    selected_count, selection_size, cursor_row, selected_paths, entry_of,
     set_message, set_status, status_text, active_tab, tab_count,
     tab_active, tab_path_at, tab_name_at, tab_label_at, tab_can_close_at,
     tab_is_pinned_at, tab_is_locked_at, tab_is_frozen_at, tab_of_search,
@@ -89,7 +89,7 @@ import tabbing (
 )
 import jobs (
     copy_selected, cut_selected, paste, run_batch, tag_selection, tags_for,
-    rename_at, new_folder, new_file, duplicate_selected, trash_selected,
+    rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, job_stop, undo_last,
     queue_plan, save_text
@@ -97,7 +97,7 @@ import jobs (
 import shelving (
     bookmark_add, bookmark_go, bookmark_remove, bookmark_rename,
     bookmark_move, stash_add, stash_take, stash_clear, stash_show, stash_fill,
-    stash_bring
+    stash_bring, pick_save, pick_restore, pick_forget
 )
 import finding (
     start_search, stop_search, close_results
@@ -266,7 +266,7 @@ shell_send_across(s: *Shell) {
         set_message(src, "Nothing under the cursor")
         return
     }
-    e = src.folder.entries[src.rows[r].index]
+    e = entry_at(src, r)
     if e.kind != model.KIND_DIR && e.kind != model.KIND_SYMLINK && inside.archive_at(e.path) == 0 {
         set_message(src, "The cursor is not on a folder")
         return

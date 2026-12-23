@@ -19,7 +19,7 @@ exports(
     set_filter, set_folders_first, set_fold_case, set_fuzzy,
     toggle_selected, select_all, select_matching, invert_selection,
     selected_kind, all_selected_match, move_cursor, activate_row,
-    open_cursor, reload, end_results
+    open_cursor, reload, end_results, select_paths, take_due
 )
 
 import std.string
@@ -62,10 +62,13 @@ load(a: *App, path: string) {
         apply_layout(a, path)
     }
     a.visited = 1
-    a.gen = a.gen + 1
+    // Never the same for two listings, whichever tab they are for.
+    a.shared.gens = a.shared.gens + 1
+    a.gen = a.shared.gens
     mygen = a.gen
     a.loading = 1
     a.load_err = ""
+    a.due = make([]string, 0)
     a.path = path
     // A new folder means a new selection: the rows are not the same rows.
     clear_selection(a)
@@ -121,6 +124,7 @@ load(a: *App, path: string) {
             // of a second.
             rebuild(a)
             set_status(a, status_text(a))
+            take_due(a)
             // Second: the sizes, and then the order they settle into. By
             // way of a folder with the same entries, since the pane's own
             // is freed when the pane goes somewhere else.
@@ -177,6 +181,7 @@ take_listing(a: *App, got: *Listed) {
     a.folder.statted = got.folder.statted
     a.folder.error = got.folder.error
     keep_index(a, got.index)
+    list_kids_again(a)
     heap.free(got.folder)
     heap.free(got)
 }
@@ -215,10 +220,30 @@ list_now(path: string, flat: int, known: @keep ptr) -> *Listed {
 
 // The same for a folder opened in place in the tree.
 list_kid(a: *App, f: *model.Folder, path: string) {
-    if inside.is_inside(path) == 0 { _n = model.list_into(f, path); return }
+    if inside.is_inside(path) == 0 {
+        _n = model.list_into(f, path)
+        model.stat_folder(f, 0, -1)
+        return
+    }
     x = index_for(a, path)
     if x == null { x = inside.look(path) as ptr; keep_index(a, x) }
     inside.list_at(x as *inside.Inside, f, path)
+}
+
+// The folders open in the tree are listed with the one they are in, or they
+// would go on showing what was there before. The rest are forgotten.
+list_kids_again(a: *App) {
+    if a.tree_kids.len == 0 { return }
+    under = "${a.path}/"
+    fresh = make([]model.Kid, 0)
+    for (i = 0; i < a.tree_kids.len; i++) {
+        p = a.tree_kids[i].path
+        if a.tree == 0 || string.starts_with(p, under) == 0 { continue }
+        kid = model.Kid { path: p, folder: model.folder_new(p) }
+        list_kid(a, kid.folder, p)
+        if kid.folder.listed == 1 { fresh = tree_push_kid(fresh, kid) }
+    }
+    a.tree_kids = fresh
 }
 
 // Widen or shrink the selection's flag array to fit the rows now showing.
@@ -347,6 +372,7 @@ history_label(a: *App) -> string {
 
 rebuild(a: *App) {
     if a.folder == null { return }
+    hold(a)
     a.now = time.now_ms() / 1000
     a.opts.show_hidden = a.show_hidden
     if a.tree == 1 {
@@ -370,8 +396,62 @@ rebuild(a: *App) {
     a.nrows = a.rows.len
     count_visible(a)
     grow_selection(a)
+    put_back(a)
     refresh(a)
     set_status(a, status_text(a))
+}
+
+// What is selected is files, and a rebuild changes which rows they are on.
+// `hold` notes them by path before anything about the rows changes, and
+// `put_back` finds them again; one that is no longer shown is let go of.
+struct Held {
+    paths: ptr             // a map of what is selected
+    cursor: string
+    anchor: string
+}
+
+hold(a: *App) {
+    if a.held != null { return }
+    h = heap.new(Held)
+    h.paths = map.map_new()
+    h.cursor = string.concat(entry_at(a, a.cursel).path, "")
+    h.anchor = string.concat(entry_at(a, a.anchor).path, "")
+    if a.nsel > 0 {
+        for (i = 0; i < a.nrows; i++) {
+            if is_selected(a, i) == 0 { continue }
+            p = entry_at(a, i).path
+            if string.length(p) > 0 { map.map_put(h.paths, p, "1") }
+        }
+    }
+    a.held = h as ptr
+}
+
+put_back(a: *App) {
+    h = a.held as *Held
+    a.held = null
+    if h == null { return }
+    was = a.cursel
+    had = a.nsel
+    some = map.map_size(h.paths)
+    a.nsel = 0
+    a.cursel = -1
+    a.anchor = -1
+    look = 0
+    if some > 0 || string.length(h.cursor) > 0 || string.length(h.anchor) > 0 { look = 1 }
+    for (i = 0; i < a.nrows; i++) {
+        a.sel[i] = 0
+        if look == 0 || a.rows[i].kind != model.ROW_ENTRY { continue }
+        p = entry_at(a, i).path
+        if some > 0 {
+            if map.map_has(h.paths, p) == 1 { a.sel[i] = 1; a.nsel = a.nsel + 1 }
+        }
+        if string.equals(p, h.cursor) == 1 { a.cursel = i }
+        if string.equals(p, h.anchor) == 1 { a.anchor = i }
+    }
+    if a.nsel != had { a.actions_dirty = 1 }
+    if a.grid != null && a.cursel >= 0 && a.cursel != was { _s = ui.datagrid_select(a.grid, a.cursel, 0) }
+    map.map_free(h.paths)
+    heap.free(h)
 }
 
 set_sort(a: *App, col: int) {
@@ -575,9 +655,10 @@ toggle_tree(a: *App) {
 
 // Open or close the folder under a row.
 toggle_expand(a: *App, r: int) {
+    hold(a)
     if r < 0 || r >= a.nrows { return }
     if a.rows[r].kind != model.ROW_ENTRY { return }
-    e = a.folder.entries[a.rows[r].index]
+    e = entry_at(a, r)
     if e.kind != model.KIND_DIR && e.kind != model.KIND_SYMLINK { return }
     at = -1
     for (i = 0; i < a.tree_open.len; i++) {
@@ -596,7 +677,8 @@ toggle_expand(a: *App, r: int) {
         a.tree_open = shorter
         fresh = make([]model.Kid, 0)
         for (i = 0; i < a.tree_kids.len; i++) {
-            if string.starts_with(a.tree_kids[i].path, e.path) == 1 { continue }
+            if string.equals(a.tree_kids[i].path, e.path) == 1 { continue }
+            if string.starts_with(a.tree_kids[i].path, "${e.path}/") == 1 { continue }
             fresh = tree_push_kid(fresh, a.tree_kids[i])
         }
         a.tree_kids = fresh
@@ -627,6 +709,7 @@ tree_cycle_depth(a: *App) {
 }
 
 tree_collapse(a: *App) {
+    hold(a)
     a.tree_limit = 0
     a.tree_open = make([]string, 0)
     a.tree_kids = make([]model.Kid, 0)
@@ -728,12 +811,47 @@ select_all(a: *App) {
     set_status(a, status_text(a))
 }
 
+// Select exactly these, as far as they are shown. Returns how many are.
+select_paths(a: *App, paths: string[]) -> int {
+    want = map.map_new()
+    for (i = 0; i < paths.len; i++) { map.map_put(want, paths[i], "1") }
+    clear_selection(a)
+    first = -1
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY { continue }
+        if map.map_has(want, entry_at(a, i).path) == 0 { continue }
+        set_selected(a, i, 1)
+        if first < 0 { first = i }
+    }
+    map.map_free(want)
+    a.anchor = first
+    a.cursel = first
+    if first >= 0 && a.grid != null { _s = ui.datagrid_select(a.grid, first, 0) }
+    refresh(a)
+    set_status(a, status_text(a))
+    return a.nsel
+}
+
+// The selection that was waiting for this folder to be listed.
+take_due(a: *App) {
+    if a.due.len == 0 { return }
+    paths = a.due
+    a.due = make([]string, 0)
+    n = select_paths(a, paths)
+    set_message(a, picked_words(n, paths.len))
+}
+
+picked_words(n: int, of: int) -> string {
+    if n == of { return "Selected ${n} again" }
+    return "Selected ${n} of ${of}: the rest are not here"
+}
+
 // Select every row whose name matches a wildcard.
 select_matching(a: *App, pattern: string) {
     clear_selection(a)
     for (i = 0; i < a.nrows; i++) {
         if a.rows[i].kind != model.ROW_ENTRY { continue }
-        e = a.folder.entries[a.rows[i].index]
+        e = entry_at(a, i)
         if model.glob_match(pattern, e.name) == 1 { set_selected(a, i, 1) }
     }
     refresh(a)
@@ -804,7 +922,7 @@ move_cursor(a: *App, delta: int) {
 activate_row(a: *App, r: int) {
     if r < 0 || r >= a.nrows { return }
     if a.rows[r].kind != model.ROW_ENTRY { return }
-    e = a.folder.entries[a.rows[r].index]
+    e = entry_at(a, r)
     if e.kind == model.KIND_DIR {
         navigate(a, e.path)
         return

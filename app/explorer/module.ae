@@ -743,7 +743,10 @@ run_explorer(c: *Config) {
         app.after_rebuild = |x: ptr| { views.fill_gallery(x as *session.App) }
         app2.after_rebuild = |x: ptr| { views.fill_gallery(x as *session.App) }
         app.shared.on_clash = |x: ptr| { clash_sheet(x as *session.App) }
-        app.shared.on_shelves = |x: ptr| { refresh_shelves(shell) }
+        app.shared.on_shelves = |x: ptr| {
+            refresh_shelves(shell)
+            fill_selection_menu(c, shell)
+        }
         app.on_pane_click = |x: ptr| { session.shell_set_active(shell, 0) }
         app2.on_pane_click = |x: ptr| { session.shell_set_active(shell, 1) }
 
@@ -900,9 +903,9 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
             text("Rename")
             rfield = textfield_bound("New name", rs) {
                 onsubmit() callback |t: string| {
-                    session.rename_at(app, app.rename_row, t)
+                    session.rename_path(app, app.rename_path, t)
                     ui.set_hidden(app.rename_bar, 1)
-                    app.rename_row = -1
+                    app.rename_path = ""
                 }
                 // F2 again moves the highlight: the name, then the
                 // extension, then the whole name.
@@ -915,7 +918,7 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
             app.rename_field = rfield
             btn("Cancel") callback {
                 ui.set_hidden(app.rename_bar, 1)
-                app.rename_row = -1
+                app.rename_path = ""
             }
         }
         ui.set_hidden(rbar, 1)
@@ -1031,10 +1034,76 @@ commit_name(app: *session.App, typed: string) {
         session.tag_selection(app, typed)
     } else if app.shared.name_action == 5 {
         session.bookmark_rename(app, app.shared.name_row, typed)
+    } else if app.shared.name_action == 6 {
+        session.pick_save(app, typed)
+    } else if app.shared.name_action == 7 {
+        session.pick_forget(app, typed)
     }
     ui.set_hidden(app.shared.name_bar, 1)
     app.shared.name_action = 0
     app.shared.name_row = -1
+}
+
+// The Selection menu ends with the saved selections, so it is filled again
+// when there is one more or one fewer.
+fill_selection_menu(c: *Config, shell: *session.Shell) {
+    editm = shell.shared.picks_menu
+    if editm == 0 { return }
+    picks = shell.shared.picks
+    names = "names"
+    for (i = 0; i < keeping.pick_count(picks); i++) { names = "${names}\n${keeping.pick_at(picks, i).name}" }
+    if string.equals(names, shell.shared.picks_shown) == 1 { return }
+    shell.shared.picks_shown = names
+    ui.menu_clear(editm)
+    add_item(editm, c, "edit.select_all")
+    add_item(editm, c, "edit.invert")
+    add_item(editm, c, "edit.clear_selection")
+    add_item(editm, c, "edit.tag")
+    ui.menu_separator(editm)
+    add_item(editm, c, "stash.add")
+    add_item(editm, c, "stash.show")
+    add_item(editm, c, "stash.take")
+    add_item(editm, c, "stash.copy")
+    add_item(editm, c, "stash.move")
+    add_item(editm, c, "stash.clear")
+    ui.menu_separator(editm)
+    add_item(editm, c, "selection.save")
+    add_item(editm, c, "selection.forget")
+    for (i = 0; i < keeping.pick_count(picks); i++) {
+        name = string.concat(keeping.pick_at(picks, i).name, "")
+        h = ui.command("Select “${name}”", "", || {
+            session.pick_restore(session.shell_active(shell), name)
+        })
+        ui.menu_item_command(editm, h)
+    }
+}
+
+// Save the selection under a name, or forget one that was saved.
+begin_pick_name(app: *session.App, forget: int) {
+    if app.shared.name_bar == ui.NO_WIDGET { return }
+    say = "Save the selection as"
+    start = ""
+    app.shared.name_action = 6
+    if forget == 1 {
+        if keeping.pick_count(app.shared.picks) == 0 {
+            app.shared.name_action = 0
+            session.set_message(app, "There are no saved selections")
+            return
+        }
+        app.shared.name_action = 7
+        say = "Forget the selection called"
+        start = app.shared.pick_last
+    } else if session.selected_count(app) == 0 {
+        app.shared.name_action = 0
+        session.set_message(app, "Select something first")
+        return
+    }
+    app.shared.name_row = -1
+    if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, say) }
+    _s = ui.ui_set_s(app.shared.name_state, start)
+    ui.set_text(app.shared.name_field, start)
+    ui.set_hidden(app.shared.name_bar, 0)
+    ui.focus(app.shared.name_field)
 }
 
 // One set in the Tab menu, added after the menu was built.
@@ -1442,8 +1511,8 @@ begin_rename(app: *session.App) {
     r = app.cursel
     if r < 0 || r >= app.nrows { return }
     if app.rows[r].kind != model.ROW_ENTRY { return }
-    e = app.folder.entries[app.rows[r].index]
-    app.rename_row = r
+    e = session.entry_at(app, r)
+    app.rename_path = string.concat(e.path, "")
     app.rename_stage = 0
     if app.rename_bar == ui.NO_WIDGET { return }
     ui.set_text(app.rename_field, e.name)
@@ -1453,10 +1522,8 @@ begin_rename(app: *session.App) {
 
 // Which part of the name the highlight is on.
 select_rename_part(app: *session.App, field: ui.Widget) {
-    if app.rename_row < 0 || app.rename_row >= app.nrows { return }
-    if app.rows[app.rename_row].kind != model.ROW_ENTRY { return }
-    e = app.folder.entries[app.rows[app.rename_row].index]
-    name = e.name
+    if string.length(app.rename_path) == 0 { return }
+    name = fs.path_basename(app.rename_path)
     total = string.length(name)
     from = 0
     to = total
@@ -1734,19 +1801,9 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     // Not "Edit": a bar without one is given the system's, whose Copy, Paste
     // and Select All are what a text field needs. Grove's own keys of the
     // same names come first while a pane has them: see key_is_ours.
-    editm = ui.menu("Selection")
-    add_item(editm, c, "edit.select_all")
-    add_item(editm, c, "edit.invert")
-    add_item(editm, c, "edit.clear_selection")
-    add_item(editm, c, "edit.tag")
-    ui.menu_separator(editm)
-    add_item(editm, c, "stash.add")
-    add_item(editm, c, "stash.show")
-    add_item(editm, c, "stash.take")
-    add_item(editm, c, "stash.copy")
-    add_item(editm, c, "stash.move")
-    add_item(editm, c, "stash.clear")
-    ui.menu_bar_add(bar, editm)
+    shell.shared.picks_menu = ui.menu("Selection")
+    fill_selection_menu(c, shell)
+    ui.menu_bar_add(bar, shell.shared.picks_menu)
 
     // Actions, the config's surface: the user's own actions and any
     // built-in given conditions, filtered by what is selected now. Built
@@ -1980,6 +2037,10 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Previous Difference", "Alt+Up", || { sheets.compare_step(shell, -1) }))
     register(c, "nav.bookmark", "Bookmark This Folder", "Cmd+B", "Go",
         ui.command("Bookmark This Folder", "Cmd+B", || { session.bookmark_add(session.shell_active(shell)) }))
+    register(c, "selection.save", "Save Selection…", "", "Selection",
+        ui.command("Save Selection…", "", || { begin_pick_name(session.shell_active(shell), 0) }))
+    register(c, "selection.forget", "Forget a Saved Selection…", "", "Selection",
+        ui.command("Forget a Saved Selection…", "", || { begin_pick_name(session.shell_active(shell), 1) }))
     register(c, "stash.add", "Add to the Stash", "Cmd+E", "Selection",
         ui.command("Add to the Stash", "Cmd+E", || { session.stash_add(session.shell_active(shell)) }))
     register(c, "stash.show", "Show or Hide the Stash", "Cmd+Shift+E", "Selection",
@@ -2033,7 +2094,7 @@ declare_commands(c: *Config, shell: *session.Shell) {
     register(c, "edit.invert", "Invert selection", "Cmd+Shift+A", "Edit",
         ui.command("Invert selection", "Cmd+Shift+A", || { session.invert_selection(session.shell_active(shell)) }))
     register(c, "edit.clear_selection", "Clear selection", "Cmd+Shift+D", "Edit",
-        ui.command("Clear selection", "Cmd+D", || {
+        ui.command("Clear selection", "Cmd+Shift+D", || {
             session.clear_selection(session.shell_active(shell))
             session.refresh(session.shell_active(shell))
             session.set_status(session.shell_active(shell), session.status_text(session.shell_active(shell)))

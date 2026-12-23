@@ -617,6 +617,25 @@ flat view and the clipboard work as they were.
   finished, and could use one that had been freed. It fills its own now.
 - "Extract here" stopped at the library's 10,000 entries. A million now.
 
+## Step 11, another — saved selections, and the right file
+
+A saved selection is a name, a folder and paths (`keeping.Pick`), kept in
+the state file. It follows files Grove moves or renames. One made in search
+results has no folder of its own, and is found only where its files show.
+
+Two faults came up on the way, and both could act on the wrong file:
+
+- The selection was a flag per row, and sorting, filtering or opening a
+  folder in the tree moved the rows under it. `rebuild` now notes it by path
+  first and finds it again after; what is hidden is let go of. The cursor,
+  the anchor and the name being typed in the rename row go by path too.
+- In the tree, commands looked a nested row up in the top folder: trashing a
+  file in an open folder trashed the folder. All of them use `entry_at` now.
+  A folder selected along with things in it stands for them.
+
+Also: a tab keeps its own open folders, they are listed again on a reload,
+and rows in them show their sizes.
+
 ## Tests
 
 ```
