@@ -2,6 +2,7 @@
 
 import std.spec
 import std.string
+import std.fs
 import pathname
 
 const NIX = 0
@@ -10,6 +11,10 @@ const WIN = 1
 specs() {
     fw = spec.init()
     spec.describe(fw, "paths") {
+        spec.it("knows a Mac when it is on one") callback {
+            // What only a Mac has, and always.
+            spec.assert_eq(pathname.mac(), fs.exists("/System/Library/CoreServices"), "as the disk says")
+        }
         spec.it("has / between the parts, whoever wrote it") callback {
             spec.assert_str_eq(pathname.ours_as("C:\\Users\\nic\\a b.txt", WIN), "C:/Users/nic/a b.txt", "Windows'")
             spec.assert_str_eq(pathname.ours_as("c:/x", WIN), "C:/x", "a drive is one drive")

@@ -9,13 +9,16 @@
 // tested on either.
 
 exports(
-    windows, ours, theirs, is_absolute, is_root, root_of, parent, leaf, join, under, home,
+    mac, windows, ours, theirs, is_absolute, is_root, root_of, parent, leaf, join, under, home,
     ours_as, is_absolute_as, root_as, parent_as, leaf_as, list_mark, real, temp_dir, look
 )
 
 import std.string
 import std.fs
-import std.os (os_getenv)
+import std.os (os_getenv, platform)
+
+// Aether calls a Mac "darwin".
+mac() -> int { return string.equals(platform(), "darwin") }
 
 windows() -> int { return string.equals(fs.path_separator(), "\\") }
 

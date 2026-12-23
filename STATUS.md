@@ -86,10 +86,9 @@ on an open question to aether-ui; closing it is a one-word edit).
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
 
-Windows: builds and runs, but the listing is too narrow and the disk map does
-not show until a fault in aether-ui's split view is mended. With that mended
-on the test machine the specs that can run there are green (`PROGRESS.md`,
-"Windows"). Use an MSYS2 MINGW64 shell.
+Windows: builds and runs, and the specs that can run with nobody logged on are
+green (`PROGRESS.md`, "Windows"); not yet looked at on a screen. Use an MSYS2
+MINGW64 shell.
 
 Aether: 0.1020.0 or later, as released: it is the first with
 [aether#4171](https://github.com/aether-lang-dev/aether/pull/4171). `build.sh`

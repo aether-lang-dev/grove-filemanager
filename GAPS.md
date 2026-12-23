@@ -368,13 +368,10 @@ which `start` gives a window of its own; it takes a line of 2,900 letters.
 
 ### On Windows, what aether-ui does not do (2026-12-23)
 
-- **A split view keeps the room of a pane that is hidden.** A Mac and GTK give
-  all of it to the other. Grove has one inside the other, for the second pane
-  and the preview, so with neither showing the list is a quarter as wide as it
-  should be and the disk map has no room at all. **Not worked round**: the
-  fix is nine lines in `aether_ui_win32.c`, where `WK_SPLITVIEW` is laid out:
-  when `nchildren` is 1, that child is given the whole. Tried on the test
-  machine, and the disk map's eleven specs went from none to all.
+- **A split view kept the room of a pane that is hidden**: mended by aether-ui
+  `36438e9d`, which the pin now has. On a Mac it still does so once a position
+  was set (`AeuiSplitHold`): close the preview and the list stays as narrow as
+  it was beside it.
 - **`Cmd` and `Option` in a shortcut are not heard**: a keyboard says `Ctrl`
   and `Alt`, and only `Primary` is put into those words. A sign with Shift is
   heard as what Shift makes of it (`Ctrl+Shift+greater`). `keynames.win_key`

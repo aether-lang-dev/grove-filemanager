@@ -310,7 +310,7 @@ start_terminal(line: string) -> string {
         list.list_add(argv, power_coded(line))
         return let_go("cmd.exe", argv)
     }
-    if string.equals(os.platform(), "macos") == 1 {
+    if pathname.mac() == 1 {
         if has_control(line) == 1 {
             return "the name holds a control character, which Terminal would act on"
         }

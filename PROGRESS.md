@@ -964,19 +964,19 @@ Running the window specs there brought out what the unit specs could not:
 - After something was given a name, the keys that edit text went on being the
   hidden field's: Ctrl+A and the trash key did nothing.
 - F2 selected none of the name, so what was typed was added to it.
-- **Not mended here: the listing is a quarter as wide as it should be, and the
-  disk map has no room.** It is aether-ui's split view, which keeps the room of
-  a hidden pane; the fix is known and tried (`GAPS.md`).
+- The listing was a quarter as wide as it should be, and the disk map had no
+  room. That was aether-ui's split view, mended there (`36438e9d`).
 
-With that fix put into the test machine's copy of aether-ui, and only there,
-all that ran passed: 294 unit specs and 208 window specs. Without it the disk
-map's fail, among others. Not run, for want of anybody logged on: dropping
-files, right clicks, typing into a field with real keys, and a very long
-Markdown page (Windows has room for about 1,800 widgets then, for all that
-runs, which is also why the window specs run one at a time there). Nobody has
-yet looked at Grove on a Windows screen.
+And on a Mac: "Open in Terminal" had been looking for a system called "macos",
+which Aether calls "darwin", and so never found Terminal.
 
-A Mac has 298 unit specs and 235 window specs, and Linux 298 and 233.
+On Windows 295 unit specs and 208 window specs pass. Not run there, for want
+of anybody logged on: dropping files, right clicks, typing into a field with
+real keys, and a very long Markdown page (Windows has room for about 1,800
+widgets then, for all that runs, which is also why the window specs run one at
+a time there). Nobody has yet looked at Grove on a Windows screen.
+
+A Mac has 299 unit specs and 235 window specs, and Linux 299 and 233.
 
 ## Known shortfalls
 

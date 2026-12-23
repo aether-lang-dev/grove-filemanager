@@ -18,7 +18,6 @@ exports(
 
 import std.fs
 import std.list
-import std.os
 import std.string
 import pathname
 import ui
@@ -308,7 +307,7 @@ saying(a: *App, d: *Carry) -> string {
     name = pathname.leaf(d.dest)
     if verb(d) == fsops.OP_COPY { return "Copy ${what} to ${name}" }
     key = "Alt"
-    if string.equals(os.platform(), "macos") == 1 { key = "Option" }
+    if pathname.mac() == 1 { key = "Option" }
     return "Move ${what} to ${name} — hold ${key} to copy"
 }
 
