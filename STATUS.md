@@ -57,7 +57,8 @@ What is left, in the plan's order:
   And **saved selections**: a name for what is selected, chosen again from
   the Selection menu, which goes to its folder if need be.
   Left: bookmarks in groups; dropping
-  files onto the stash or a bookmark; changing an archive in place.
+  files onto the stash or a bookmark (waits on `widget_rect` from aether-ui,
+  GAPS.md); changing an archive in place.
 - **Step 12 — the job queue and operations panel**. Its first slice landed
   on 2026-12-23, ahead of step 11 because the power tools want it: every
   batch runs off the UI thread, one at a time, with a panel to pause and

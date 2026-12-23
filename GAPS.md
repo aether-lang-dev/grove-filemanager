@@ -49,6 +49,26 @@ Where it would be called: `views.details_grid`'s name column, and the
 preview pane's information strip. Until then the Name column carries the
 name alone and the Kind column says what the file is.
 
+### Where a widget is, for dropping one thing on another
+
+A drag inside the app cannot say what it was let go over. `on_drag` gives
+the pointer's offset from the press, `get_width` and `get_height` give a
+size, and nothing gives a position. `on_file_drop` says which files came
+and not where. `reorderable` works only within its own stack.
+
+Adding up the heights of what is above is not a way round it: the sidebar
+scrolls, nothing says how far, and a wrong answer puts files in the wrong
+folder.
+
+Smallest API: `ui.widget_rect(handle) -> (x, y, w, h, shown)`, in window
+coordinates and the units `on_drag` uses, cut to the part a scroll view
+shows, with `shown` 0 when none of it is. The backends work the rectangle
+out for the test driver already (`widget_rect` in its hooks).
+
+Where it would be called: one `on_drag` on each pane's grid. On the release
+it would look for the stash button, a bookmark, the other pane, a tab or a
+breadcrumb under the pointer. The stash and `fsops` plans do the rest.
+
 ### Dragging files out to other apps
 
 `on_file_drop` takes files in. Nothing sends them out, and there is no
