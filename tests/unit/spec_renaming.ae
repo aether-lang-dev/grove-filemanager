@@ -1,0 +1,189 @@
+// spec_renaming — many files, one recipe.
+
+import std.spec
+import std.string
+import std.fs
+import renaming
+import fsops
+
+body_of(p: string) -> string {
+    t, _e = fs.read(p)
+    return t
+}
+
+// Files called `names`, each holding its own name, and their paths.
+folder(names: string[]) -> (string, string[]) {
+    dir, _e = fs.make_temp_dir("", "grove-renaming")
+    paths = make([]string, names.len)
+    for (i = 0; i < names.len; i++) {
+        paths[i] = "${dir}/${names[i]}"
+        fs.write(paths[i], names[i])
+    }
+    return dir, paths
+}
+
+count_in(dir: string) -> int {
+    lst, _e = fs.list_dir(dir)
+    n = fs.dir_list_count(lst)
+    fs.dir_list_free(lst)
+    return n
+}
+
+main() {
+    fw = spec.init()
+    names = make([]string, 3)
+    names[0] = "holiday photo.JPG"
+    names[1] = "don't panic.txt"
+    names[2] = "README"
+    dir, paths = folder(names)
+
+    spec.describe(fw, "the names") {
+        spec.it("left alone, nothing changes") callback {
+            p = renaming.rename_preview(paths, renaming.recipe_new())
+            spec.assert_eq(renaming.preview_changed(p), 0, "none")
+            spec.assert_eq(renaming.preview_wrong(p), 0, "and none is wrong")
+            spec.assert_true(renaming.rename_plan(p) == null, "so there is no plan")
+        }
+        spec.it("a counter, padded and stepped, before the extension") callback {
+            r = renaming.recipe_new()
+            r.pattern = "trip-{n}{ext}"
+            r.start = 5
+            r.step = 10
+            r.digits = 3
+            p = renaming.rename_preview(paths, r)
+            spec.assert_str_eq(renaming.preview_new(p, 0), "trip-005.JPG", "the first")
+            spec.assert_str_eq(renaming.preview_new(p, 1), "trip-015.txt", "the second")
+            spec.assert_str_eq(renaming.preview_new(p, 2), "trip-025", "no extension, no dot")
+        }
+        spec.it("find and replace, and case, leave the extension be") callback {
+            r = renaming.recipe_new()
+            r.find = "o"
+            r.put = "0"
+            r.letters = renaming.CASE_UPPER
+            p = renaming.rename_preview(paths, r)
+            spec.assert_str_eq(renaming.preview_new(p, 0), "H0LIDAY PH0T0.JPG", "the stem only")
+            r2 = renaming.recipe_new()
+            r2.letters = renaming.CASE_TITLE
+            p2 = renaming.rename_preview(paths, r2)
+            spec.assert_str_eq(renaming.preview_new(p2, 0), "Holiday Photo.JPG", "each word")
+            spec.assert_str_eq(renaming.preview_new(p2, 1), "Don't Panic.txt", "not after an apostrophe")
+        }
+        spec.it("a regular expression with groups; a bad one is said, not guessed at") callback {
+            r = renaming.recipe_new()
+            r.regex = 1
+            r.find = "([a-z]+) ([a-z]+)"
+            r.put = "$2 $1"
+            p = renaming.rename_preview(paths, r)
+            spec.assert_str_eq(renaming.preview_new(p, 0), "photo holiday.JPG", "swapped")
+            r.find = "("
+            bad = renaming.rename_preview(paths, r)
+            spec.assert_true(string.length(renaming.preview_error(bad)) > 0, "an error")
+            spec.assert_true(renaming.rename_plan(bad) == null, "and no plan")
+        }
+        spec.it("a token inside a file's own name is not a token") callback {
+            odd = make([]string, 1)
+            odd[0] = "{n}.txt"
+            d2, p2 = folder(odd)
+            p = renaming.rename_preview(p2, renaming.recipe_new())
+            spec.assert_str_eq(renaming.preview_new(p, 0), "{n}.txt", "kept")
+            fs.remove_tree(d2)
+        }
+        spec.it("a preset comes back as it was") callback {
+            r = renaming.recipe_new()
+            r.pattern = "{date} {name}{ext}"
+            r.find = "a|b"
+            r.regex = 1
+            r.digits = 4
+            q = renaming.recipe_new()
+            spec.assert_eq(renaming.recipe_unpack(renaming.recipe_pack(r), q), 1, "it reads")
+            spec.assert_str_eq(renaming.recipe_pack(q), renaming.recipe_pack(r), "the same")
+            spec.assert_eq(renaming.recipe_unpack("nonsense", q), 0, "nonsense does not")
+        }
+    }
+
+    spec.describe(fw, "what is wrong with them") {
+        spec.it("two alike, one taken, one empty, one with a slash") callback {
+            r = renaming.recipe_new()
+            r.pattern = "same"
+            spec.assert_eq(renaming.preview_wrong(renaming.rename_preview(paths, r)), 2, "the second and third")
+            one = make([]string, 1)
+            one[0] = paths[0]
+            r.pattern = "README"
+            p = renaming.rename_preview(one, r)
+            spec.assert_str_eq(renaming.preview_problem(p, 0), "already taken", "by a file not in the batch")
+            spec.assert_true(renaming.rename_plan(p) == null, "no plan")
+            r.pattern = ""
+            spec.assert_eq(renaming.preview_wrong(renaming.rename_preview(one, r)), 1, "empty")
+            r.pattern = "a/b"
+            spec.assert_eq(renaming.preview_wrong(renaming.rename_preview(one, r)), 1, "a slash")
+        }
+    }
+
+    spec.describe(fw, "on the disk") {
+        spec.it("a chain: each takes the name the next one leaves") callback {
+            c = make([]string, 3)
+            c[0] = "f1"
+            c[1] = "f2"
+            c[2] = "f3"
+            d2, p2 = folder(c)
+            r = renaming.recipe_new()
+            r.pattern = "f{n}"
+            r.start = 2
+            plan = renaming.rename_plan(renaming.rename_preview(p2, r))
+            w, err = fsops.apply(plan, null)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_eq(w, 3, "three")
+            spec.assert_str_eq(body_of("${d2}/f4"), "f3", "f3 is f4")
+            spec.assert_str_eq(body_of("${d2}/f2"), "f1", "f1 is f2")
+            spec.assert_eq(count_in(d2), 3, "none lost")
+            fs.remove_tree(d2)
+        }
+        spec.it("a ring goes round, and comes back") callback {
+            c = make([]string, 3)
+            c[0] = "3"
+            c[1] = "1"
+            c[2] = "2"
+            d2, p2 = folder(c)
+            r = renaming.recipe_new()
+            r.pattern = "{n}"
+            plan = renaming.rename_plan(renaming.rename_preview(p2, r))
+            _w, err = fsops.apply(plan, null)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_str_eq(body_of("${d2}/1"), "3", "3 is 1")
+            spec.assert_str_eq(body_of("${d2}/2"), "1", "1 is 2")
+            spec.assert_str_eq(body_of("${d2}/3"), "2", "2 is 3")
+            spec.assert_eq(count_in(d2), 3, "and nobody is left standing aside")
+            _w2, err2 = fsops.apply(fsops.inverse(plan), null)
+            spec.assert_str_eq(err2, "", "undone")
+            for (i = 0; i < 3; i++) {
+                spec.assert_str_eq(body_of(p2[i]), c[i], "${c[i]} is itself again")
+            }
+            spec.assert_eq(count_in(d2), 3, "all three")
+            fs.remove_tree(d2)
+        }
+        spec.it("only the case, and a folder with a file in it") callback {
+            c = make([]string, 1)
+            c[0] = "inner.txt"
+            d2, _p2 = folder(c)
+            fs.mkdir_p("${d2}/box.d")
+            fs.rename("${d2}/inner.txt", "${d2}/box.d/inner.txt")
+            both = make([]string, 2)
+            both[0] = "${d2}/box.d"
+            both[1] = "${d2}/box.d/inner.txt"
+            r = renaming.recipe_new()
+            r.letters = renaming.CASE_UPPER
+            plan = renaming.rename_plan(renaming.rename_preview(both, r))
+            _w, err = fsops.apply(plan, null)
+            spec.assert_str_eq(err, "", "no error")
+            lst, _le = fs.list_dir(d2)
+            spec.assert_str_eq(fs.dir_list_get(lst, 0), "BOX.D", "the folder, dot and all")
+            fs.dir_list_free(lst)
+            l2, _l2e = fs.list_dir("${d2}/BOX.D")
+            spec.assert_str_eq(fs.dir_list_get(l2, 0), "INNER.txt", "and the file in it")
+            fs.dir_list_free(l2)
+            fs.remove_tree(d2)
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

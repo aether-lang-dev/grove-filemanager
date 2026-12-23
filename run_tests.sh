@@ -15,7 +15,7 @@
 # AETHER_UI_HEADLESS=1.
 #
 # Each spec runs on its own — its own app, port, fixture folder, state file
-# and trash — so a few run at once (GROVE_JOBS, 4 unless set). What each
+# and trash — so a few run at once (GROVE_JOBS, 8 unless set). What each
 # printed is shown whole, in order.
 set -u
 
@@ -24,7 +24,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 export AETHER_LIB_DIR="$ROOT/app:$ROOT/ext/aether-ui/tests/lib:$ROOT/ext/aether-ui"
 WHAT="${1:-all}"
 ONLY="${2:-}"
-JOBS="${GROVE_JOBS:-4}"
+JOBS="${GROVE_JOBS:-8}"
 WORK="$(mktemp -d /tmp/grove-tests.XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT
 fails=0

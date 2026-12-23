@@ -1,0 +1,261 @@
+// sheets — the windows of the power tools.
+//
+// Each is a sheet over the explorer: it shows what would happen while it is
+// being decided, and what is agreed goes to the queue as one job and one
+// step to undo. The working-out is in a module of its own beside this one,
+// with no window in it, which is where its rules are tested.
+
+exports(rename_sheet)
+
+import std.string
+import std.list
+import ui
+import ui (vstack, hstack, text, btn, spacer, textfield, height, width, weight)
+import session
+import renaming
+
+// The paths of a selection as an array: the list belongs to the session.
+paths_array(l: ptr) -> string[] {
+    n = list.list_size(l)
+    out = make([]string, n)
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(l, i)
+        out[i] = string.concat(p, "")
+    }
+    return out
+}
+
+// A number typed into a field; what it was when it is not one.
+number_or(s: string, was: int) -> int {
+    v, err = string.to_int(s)
+    if string.length(err) != 0 { return was }
+    return v
+}
+
+// ── Rename many ──────────────────────────────────────────────────────
+
+struct RenameSheet {
+    app: *session.App
+    paths: string[]
+    recipe: *renaming.Recipe
+    preview: *renaming.Preview
+    grid: ptr
+    line: ui.Widget        // what would happen, in a sentence
+    pattern: ui.Widget
+    find: ui.Widget
+    put: ui.Widget
+    start: ui.Widget
+    step: ui.Widget
+    digits: ui.Widget
+    how: ui.Widget         // text or expression
+    letters: ui.Widget
+}
+
+rename_sheet(app: *session.App) {
+    paths = paths_array(session.selected_paths(app))
+    if paths.len == 0 {
+        session.set_message(app, "Select what to rename first")
+        return
+    }
+    s = heap.new(RenameSheet)
+    s.app = app
+    s.paths = paths
+    s.recipe = renaming.recipe_new()
+    s.preview = renaming.rename_preview(paths, s.recipe)
+    s.grid = null
+    s.line = ui.NO_WIDGET
+    npresets = list.list_size(app.shared.renames)
+
+    // Made before its body: a button's closure takes the handle as it is
+    // when the button is made, and a 0 taken early dismisses nothing.
+    sh = ui.sheet_create("Rename many", 760, 520)
+    body = vstack(8) {
+        hstack(8) {
+            height(30)
+            text("New name")
+            f1 = textfield("{name}{ext}") callback |v: string| {
+                s.recipe.pattern = string.concat(v, "")
+                rename_again(s)
+            }
+            s.pattern = f1
+            ui.weight(f1 as int, 1)
+        }
+        text("{name} {ext} {n} {date} {parent}")
+        hstack(8) {
+            height(30)
+            b1 = btn("Find: text") callback {
+                s.recipe.regex = 1 - s.recipe.regex
+                rename_captions(s)
+                rename_again(s)
+            }
+            s.how = b1
+            f2 = textfield("find") callback |v: string| {
+                s.recipe.find = string.concat(v, "")
+                rename_again(s)
+            }
+            s.find = f2
+            text("becomes")
+            f3 = textfield("nothing") callback |v: string| {
+                s.recipe.put = string.concat(v, "")
+                rename_again(s)
+            }
+            s.put = f3
+            ui.weight(f2 as int, 1)
+            ui.weight(f3 as int, 1)
+        }
+        hstack(8) {
+            height(30)
+            b2 = btn("Case: as it is") callback {
+                s.recipe.letters = (s.recipe.letters + 1) % 4
+                rename_captions(s)
+                rename_again(s)
+            }
+            s.letters = b2
+            text("Count from")
+            f4 = textfield("1") callback |v: string| {
+                s.recipe.start = number_or(v, s.recipe.start)
+                rename_again(s)
+            }
+            s.start = f4
+            text("by")
+            f5 = textfield("1") callback |v: string| {
+                s.recipe.step = number_or(v, s.recipe.step)
+                rename_again(s)
+            }
+            s.step = f5
+            text("digits")
+            f6 = textfield("1") callback |v: string| {
+                s.recipe.digits = number_or(v, s.recipe.digits)
+                rename_again(s)
+            }
+            s.digits = f6
+            ui.width(f4 as int, 60)
+            ui.width(f5 as int, 60)
+            ui.width(f6 as int, 60)
+            spacer()
+        }
+        if npresets > 0 {
+            hstack(8) {
+                height(30)
+                text("Presets")
+                // The last few saved, the newest first.
+                for (i = npresets - 1; i >= 0 && i > npresets - 5; i--) {
+                    line, _le = list.get_string(app.shared.renames, i)
+                    preset_button(s, string.concat(line, ""))
+                }
+                spacer()
+            }
+        }
+        g = ui.datagrid(0, 3, 0, 0, 0) {
+            ui.cells() callback |r: int, c: int| { return rename_cell(s, r, c) }
+            ui.headers() callback |c: int| {
+                if c == 0 { return "Now" }
+                if c == 1 { return "Will be" }
+                return "In the way"
+            }
+            ui.cell_style() callback |r: int, c: int| { return rename_style(s, r, c) }
+        }
+        _w0 = ui.datagrid_set_col_width(g, 0, 250)
+        _w1 = ui.datagrid_set_col_width(g, 1, 250)
+        _w2 = ui.datagrid_set_col_width(g, 2, 220)
+        s.grid = g
+        hstack(8) {
+            height(34)
+            tl = text("")
+            s.line = tl
+            spacer()
+            btn("Save preset") callback {
+                list.list_add(app.shared.renames, renaming.recipe_pack(s.recipe))
+                session.tab_save(app)
+                ui.set_text(s.line, "Saved: it is offered the next time")
+            }
+            btn("Cancel") callback { ui.sheet_dismiss(sh) }
+            btn("Rename") callback {
+                plan = renaming.rename_plan(s.preview)
+                if plan != null {
+                    ui.sheet_dismiss(sh)
+                    session.queue_plan(app, plan, 0, 0)
+                }
+            }
+        }
+    }
+    rename_fill(s)
+    _in = ui.content_inset(body)
+    ui.sheet_set_body(sh, body)
+    ui.sheet_present(sh)
+}
+
+preset_button(s: *RenameSheet, line: string) {
+    r = renaming.recipe_new()
+    if renaming.recipe_unpack(line, r) == 0 { return }
+    label = r.pattern
+    if string.length(r.find) > 0 { label = "${label} · ${r.find} → ${r.put}" }
+    btn(label) callback {
+        _ok = renaming.recipe_unpack(line, s.recipe)
+        rename_fill(s)
+    }
+}
+
+// The recipe into the fields, and the preview after it.
+rename_fill(s: *RenameSheet) {
+    // Read out first: setting one field runs its own handler, and a handler
+    // writes the recipe this is reading.
+    pattern = s.recipe.pattern
+    find = s.recipe.find
+    put = s.recipe.put
+    ui.set_text(s.pattern, pattern)
+    ui.set_text(s.find, find)
+    ui.set_text(s.put, put)
+    ui.set_text(s.start, "${s.recipe.start}")
+    ui.set_text(s.step, "${s.recipe.step}")
+    ui.set_text(s.digits, "${s.recipe.digits}")
+    rename_captions(s)
+    rename_again(s)
+}
+
+rename_captions(s: *RenameSheet) {
+    how = "Find: text"
+    if s.recipe.regex == 1 { how = "Find: expression" }
+    ui.set_button_label(s.how, how)
+    l = "Case: as it is"
+    if s.recipe.letters == renaming.CASE_LOWER { l = "Case: lower" }
+    if s.recipe.letters == renaming.CASE_UPPER { l = "Case: UPPER" }
+    if s.recipe.letters == renaming.CASE_TITLE { l = "Case: Title" }
+    ui.set_button_label(s.letters, l)
+}
+
+rename_again(s: *RenameSheet) {
+    if s.grid == null || s.line == ui.NO_WIDGET { return }
+    s.preview = renaming.rename_preview(s.paths, s.recipe)
+    p = s.preview
+    _g = ui.datagrid_set_rows(s.grid, renaming.preview_count(p))
+    _g2 = ui.datagrid_refresh(s.grid)
+    said = "${renaming.preview_changed(p)} of ${renaming.preview_count(p)} will be renamed"
+    if renaming.preview_wrong(p) > 0 {
+        said = "${renaming.preview_wrong(p)} cannot have that name, so nothing will be renamed yet"
+    }
+    if string.length(renaming.preview_error(p)) > 0 {
+        said = "The expression is not right: ${renaming.preview_error(p)}"
+    }
+    ui.set_text(s.line, said)
+}
+
+rename_cell(s: *RenameSheet, r: int, c: int) -> string {
+    if r < 0 || r >= renaming.preview_count(s.preview) { return "" }
+    if c == 0 { return renaming.preview_old(s.preview, r) }
+    if c == 1 { return renaming.preview_new(s.preview, r) }
+    return renaming.preview_problem(s.preview, r)
+}
+
+rename_style(s: *RenameSheet, r: int, c: int) -> string {
+    if r < 0 || r >= renaming.preview_count(s.preview) { return "" }
+    if string.length(renaming.preview_problem(s.preview, r)) > 0 {
+        return "color: #b00020; background-color: #fdecea"
+    }
+    if c == 1 {
+        if string.equals(renaming.preview_old(s.preview, r), renaming.preview_new(s.preview, r)) == 0 {
+            return "font-weight: bold"
+        }
+    }
+    return ""
+}

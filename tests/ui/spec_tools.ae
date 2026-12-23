@@ -1,0 +1,220 @@
+// spec_tools — the power tools, through the real window.
+//
+// Their rules are in the unit specs; here is what a person sees: the preview
+// before anything is written, one job, one step back.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
+            par = uidriver.field_int(w, "parent")
+            pw = 0
+            if par != 0 { pw = uidriver.widget_int_field_by_id(par, "w") }
+            if pw >= 100 { g = uidriver.field_int(w, "id") }
+        }
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gy = uidriver.widget_int_field_by_id(g, "y")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    gh = uidriver.widget_int_field_by_id(g, "h")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        y = uidriver.field_int(w, "y")
+        if x < gx || x > gx + gw { continue }
+        if y < gy || y > gy + gh { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+grid_up(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        id = grid_cell(t)
+        if id != 0 { return id }
+        sleep(100)
+    }
+    return 0
+}
+
+by_id_raw(v: ptr, id: int) -> ptr {
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { return w }
+    }
+    return null
+}
+
+name_row_field(label: string) -> int {
+    lab = uidriver.widget_id_by_text(label)
+    if lab == 0 { return 0 }
+    v = all_widgets()
+    if v == null { return 0 }
+    row = uidriver.field_int(by_id_raw(v, lab), "parent")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "parent") != row { continue }
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+commit(field: int, text: string) {
+    uidriver.post_ok("/widget/${field}/set_text?v=${text}", "type ${text}")
+    uidriver.post_ok("/widget/${field}/submit", "commit with Return")
+}
+
+at(name: string) -> string {
+    dir = os_getenv("EXPLORER_START")
+    return "${dir}/${name}"
+}
+
+body_of(path: string) -> string {
+    b, _e = fs.read(path)
+    return b
+}
+
+pick(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(300)
+}
+
+press(label: string) {
+    // The last of the name: the bars that are hidden have a Cancel too, and
+    // the sheet was built after them.
+    id = uidriver.widget_id_last_of("button", label)
+    spec.assert_true(id != 0, "there is a ${label} button")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(500)
+}
+
+// Is something with this text in the window? A dismissed sheet's body is
+// gone from the registry, so this answers "is the sheet up".
+up(t: string) -> int {
+    if uidriver.widget_id_by_text(t) != 0 { return 1 }
+    return 0
+}
+
+
+// Wait for a file to be there (1) or not (0).
+settled(path: string, want: int) -> int {
+    for (i = 0; i < 60; i++) {
+        if fs.exists(path) == want { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+go_into(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    uidriver.post_ok("/widget/${id}/click", "pick ${name}")
+    uidriver.window_key("Return")
+    sleep(500)
+}
+
+// The field with this placeholder.
+hinted(hint: string) -> int {
+    v = all_widgets()
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        if string.equals(uidriver.field_str(w, "placeholder"), hint) == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+type_in(field: int, encoded: string) {
+    uidriver.post_ok("/widget/${field}/set_text?v=${encoded}", "type ${encoded}")
+    sleep(200)
+}
+
+shown(t: string) -> int { return uidriver.wait_body_contains("/widgets", t, 20) }
+
+rename_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+    dir = at("with spaces")
+    fs.write("${dir}/a.txt", "A")
+    fs.write("${dir}/b.txt", "B")
+    fs.write("${dir}/c.txt", "C")
+
+    spec.describe(fw, "rename many") {
+        spec.it("shows every new name as the pattern is typed, before anything is written") callback {
+            go_into("with spaces")
+            uidriver.menu_activate_item("Select all  Cmd+A")
+            uidriver.menu_activate_item("Rename many…  Cmd+Shift+R")
+            spec.assert_eq(shown("0 of 3 will be renamed"), 1, "nothing yet")
+            f = hinted("{name}{ext}")
+            spec.assert_true(f != 0, "the pattern's field")
+            type_in(f, "trip-%7Bn%7D%7Bext%7D")
+            spec.assert_eq(shown("3 of 3 will be renamed"), 1, "all three")
+            spec.assert_eq(shown("trip-2.txt"), 1, "the second's new name is in the grid")
+            spec.assert_eq(fs.exists("${dir}/a.txt"), 1, "and nothing has been written")
+        }
+        spec.it("will not go ahead while two would be called the same") callback {
+            type_in(hinted("{name}{ext}"), "same")
+            spec.assert_eq(shown("nothing will be renamed yet"), 1, "it says so")
+            spec.assert_eq(shown("another file here would have this name"), 1, "and beside which")
+            press("Rename")
+            spec.assert_eq(fs.exists("${dir}/a.txt"), 1, "and nothing is")
+        }
+        spec.it("renames them as one step, and undo takes back all three") callback {
+            type_in(hinted("{name}{ext}"), "trip-%7Bn%7D%7Bext%7D")
+            press("Save preset")
+            press("Rename")
+            spec.assert_eq(settled("${dir}/trip-3.txt", 1), 1, "renamed")
+            spec.assert_str_eq(body_of("${dir}/trip-1.txt"), "A", "a is the first")
+            spec.assert_eq(shown("Renamed 3 items"), 1, "and it says so")
+            sleep(300)
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            spec.assert_eq(settled("${dir}/c.txt", 1), 1, "back")
+            spec.assert_str_eq(body_of("${dir}/a.txt"), "A", "a is a")
+            spec.assert_eq(fs.exists("${dir}/trip-1.txt"), 0, "all of them")
+        }
+        spec.it("offers the preset the next time, and it fills the fields") callback {
+            sleep(400)
+            uidriver.menu_activate_item("Select all  Cmd+A")
+            uidriver.menu_activate_item("Rename many…  Cmd+Shift+R")
+            spec.assert_eq(shown("0 of 3 will be renamed"), 1, "a fresh sheet")
+            press("trip-{n}{ext}")
+            spec.assert_eq(shown("3 of 3 will be renamed"), 1, "the preset is in use")
+            press("Cancel")
+            spec.assert_eq(fs.exists("${dir}/a.txt"), 1, "and cancelling writes nothing")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    rc = 0
+    rc = rc + rename_specs()
+    return rc
+}

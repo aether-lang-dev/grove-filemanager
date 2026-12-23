@@ -1,0 +1,351 @@
+// renaming — many files renamed by one recipe.
+//
+// The recipe is a pattern of tokens, a find-and-replace and a change of
+// case. `rename_preview` says what every file would be called and what is
+// wrong with it; `rename_plan` turns a preview with nothing wrong into a
+// plan for the queue, which is what makes it one step to undo. Nothing here
+// touches the disk but to ask what is there.
+//
+//   {name}    the name without its extension, after find, replace and case
+//   {ext}     the extension with its dot, or nothing
+//   {n}       the counter: start, step and width are the recipe's
+//   {date}    the day it was modified, 2026-12-23
+//   {parent}  the name of the folder it is in
+
+exports(
+    Recipe, recipe_new, recipe_pack, recipe_unpack,
+    CASE_KEEP, CASE_LOWER, CASE_UPPER, CASE_TITLE,
+    Preview, rename_preview, rename_plan,
+    preview_error, preview_changed, preview_wrong,
+    preview_old, preview_new, preview_problem, preview_count
+)
+
+import std.string
+import std.fs
+import std.map
+import std.regex
+import model
+import fsops
+
+const CASE_KEEP = 0
+const CASE_LOWER = 1
+const CASE_UPPER = 2
+const CASE_TITLE = 3
+
+struct Recipe {
+    pattern: string
+    find: string
+    put: string            // what `find` becomes
+    regex: int             // 1 when `find` is a regular expression
+    letters: int           // CASE_*
+    start: int
+    step: int
+    digits: int            // the counter's least width, padded with zeros
+}
+
+recipe_new() -> *Recipe {
+    r = heap.new(Recipe)
+    r.pattern = "{name}{ext}"
+    r.find = ""
+    r.put = ""
+    r.regex = 0
+    r.letters = CASE_KEEP
+    r.start = 1
+    r.step = 1
+    r.digits = 1
+    return r
+}
+
+struct Line {
+    path: string
+    dir: string
+    old: string
+    new: string
+    problem: string        // "" when it can go ahead
+}
+
+struct Preview {
+    lines: Line[]
+    n: int
+    error: string          // the recipe itself is wrong: a bad expression
+    changed: int           // how many would get another name
+    wrong: int             // how many cannot have the one they would get
+}
+
+preview_count(p: *Preview) -> int { return p.n }
+preview_error(p: *Preview) -> string { return p.error }
+preview_changed(p: *Preview) -> int { return p.changed }
+preview_wrong(p: *Preview) -> int { return p.wrong }
+preview_old(p: *Preview, i: int) -> string { return p.lines[i].old }
+preview_new(p: *Preview, i: int) -> string { return p.lines[i].new }
+preview_problem(p: *Preview, i: int) -> string { return p.lines[i].problem }
+
+// What one spelling of a path is known by. The disk this runs on may fold
+// case, so "A.txt" and "a.txt" are treated as one name everywhere: at worst
+// that refuses a pair a stricter disk would have taken.
+key_of(path: string) -> string { return string.to_lower(path) }
+
+rename_preview(paths: string[], r: *Recipe) -> *Preview {
+    p = heap.new(Preview)
+    p.n = paths.len
+    p.lines = make([]Line, paths.len)
+    p.error = ""
+    p.changed = 0
+    p.wrong = 0
+
+    re = null
+    if r.regex == 1 && string.length(r.find) > 0 {
+        got, err = regex.compile(r.find)
+        if string.length(err) != 0 { p.error = string.concat(err, "") }
+        else { re = got }
+    }
+
+    // Who is leaving which name, and who wants which: a name in use is free
+    // when the file that has it is being renamed too.
+    from = map.map_new()
+    wants = map.map_new()
+    for (i = 0; i < p.n; i++) {
+        path = paths[i]
+        old = fs.path_basename(path)
+        dir = fs.path_dirname(path)
+        name = old
+        if string.length(p.error) == 0 { name = new_name(path, old, dir, r, re, i) }
+        p.lines[i] = Line { path: path, dir: dir, old: old, new: name, problem: "" }
+        map.map_put(from, key_of(path), "1")
+    }
+    if re != null { regex.free(re) }
+
+    for (i = 0; i < p.n; i++) {
+        l = p.lines[i]
+        why = bad_name(l.new)
+        target = model.join(l.dir, l.new)
+        k = key_of(target)
+        if string.length(why) == 0 {
+            if map.map_has(wants, k) == 1 {
+                why = "another file here would have this name"
+            } else if string.equals(l.new, l.old) == 0 && map.map_has(from, k) == 0 {
+                if fs.exists(target) == 1 { why = "already taken" }
+            }
+        }
+        map.map_put(wants, k, "1")
+        if string.length(why) != 0 {
+            p.lines[i].problem = why
+            p.wrong = p.wrong + 1
+        }
+        if string.equals(l.new, l.old) == 0 { p.changed = p.changed + 1 }
+    }
+    map.map_free(from)
+    map.map_free(wants)
+    return p
+}
+
+// Why nothing can be called this, or "".
+bad_name(name: string) -> string {
+    if string.length(name) == 0 { return "the name is empty" }
+    if string.equals(name, ".") == 1 || string.equals(name, "..") == 1 {
+        return "not a name"
+    }
+    if string.length(name) > 255 { return "the name is too long" }
+    for (i = 0; i < string.length(name); i++) {
+        c = string.char_at(name, i)
+        if c == 47 { return "a name cannot hold a /" }
+        if c < 32 && c >= 0 { return "a name cannot hold a control character" }
+    }
+    return ""
+}
+
+new_name(path: string, old: string, dir: string, r: *Recipe, re: ptr, i: int) -> string {
+    k, _sz, mtime, _e = fs.file_stat(path)
+    ext = ""
+    dot = model.index_of_last(old, ".")
+    // A folder has no extension, whatever its name looks like.
+    if dot > 0 && k != model.KIND_DIR { ext = string.substring(old, dot, string.length(old)) }
+    stem = string.substring(old, 0, string.length(old) - string.length(ext))
+
+    if string.length(r.find) > 0 {
+        if re != null {
+            swapped, rerr = regex.replace_all(re, stem, r.put)
+            if string.length(rerr) == 0 { stem = swapped }
+        } else {
+            stem = string.string_replace_all(stem, r.find, r.put)
+        }
+    }
+    if r.letters == CASE_LOWER { stem = string.to_lower(stem) }
+    if r.letters == CASE_UPPER { stem = string.to_upper(stem) }
+    if r.letters == CASE_TITLE { stem = title_case(stem) }
+
+    // One pass: what a token brings in is never looked at for tokens, so a
+    // file really called "{n}.txt" keeps its name.
+    out = ""
+    at = 0
+    n = string.length(r.pattern)
+    while at < n {
+        rest = string.substring(r.pattern, at, n)
+        if string.starts_with(rest, "{name}") == 1 { out = "${out}${stem}"; at = at + 6; continue }
+        if string.starts_with(rest, "{ext}") == 1 { out = "${out}${ext}"; at = at + 5; continue }
+        if string.starts_with(rest, "{n}") == 1 {
+            out = "${out}${padded(r.start + i * r.step, r.digits)}"
+            at = at + 3
+            continue
+        }
+        if string.starts_with(rest, "{date}") == 1 { out = "${out}${model.ymd(mtime)}"; at = at + 6; continue }
+        if string.starts_with(rest, "{parent}") == 1 {
+            out = "${out}${fs.path_basename(dir)}"
+            at = at + 8
+            continue
+        }
+        // Up to the next brace, whole, so no character is cut in two.
+        next = at + 1
+        while next < n && string.char_at(r.pattern, next) != 123 { next = next + 1 }
+        out = "${out}${string.substring(r.pattern, at, next)}"
+        at = next
+    }
+    return out
+}
+
+padded(v: int, digits: int) -> string {
+    sign = ""
+    if v < 0 { sign = "-"; v = 0 - v }
+    s = "${v}"
+    while string.length(s) < digits { s = "0${s}" }
+    return "${sign}${s}"
+}
+
+title_case(s: string) -> string {
+    low = string.to_lower(s)
+    out = ""
+    from = 0
+    fresh = 1
+    n = string.length(low)
+    for (i = 0; i < n; i++) {
+        c = string.char_at(low, i)
+        letter = 0
+        if c >= 97 && c <= 122 { letter = 1 }
+        if letter == 1 && fresh == 1 {
+            up = string.to_upper(string.substring(low, i, i + 1))
+            out = "${out}${string.substring(low, from, i)}${up}"
+            from = i + 1
+        }
+        // A space, a dash, an underscore, a dot or a bracket starts a word.
+        // An apostrophe does not: "don't", not "Don'T".
+        fresh = 0
+        if c == 32 || c == 45 || c == 95 || c == 46 || c == 40 { fresh = 1 }
+    }
+    return "${out}${string.substring(low, from, n)}"
+}
+
+// ── The plan ─────────────────────────────────────────────────────────
+//
+// A name can only be taken once it has been left, so the order matters:
+// when a becomes b and b becomes c, b goes first. When they go round in a
+// ring one of them steps aside, under a name that still says what it was,
+// and takes its place when the rest have moved. Deeper files go before the
+// folders they are in, or their paths would be gone.
+//
+// Returns null when there is something wrong, or nothing to do.
+rename_plan(p: *Preview) -> *fsops.Plan {
+    if string.length(p.error) != 0 || p.wrong > 0 || p.changed == 0 { return null }
+    plan = fsops.plan_new()
+    at = map.map_new()          // key of a path -> its line
+    deepest = 0
+    for (i = 0; i < p.n; i++) {
+        map.map_put(at, key_of(p.lines[i].path), "${i}")
+        d = depth_of(p.lines[i].path)
+        if d > deepest { deepest = d }
+    }
+    done = make([]int, p.n)     // 0 waiting, 1 on the road being walked, 2 planned
+    road = make([]int, p.n + 1)
+    for (depth = deepest; depth >= 0; depth--) {
+        for (i = 0; i < p.n; i++) {
+            if done[i] != 0 || depth_of(p.lines[i].path) != depth { continue }
+            // Follow who is in whose way until somebody is free to go.
+            len = 0
+            cur = i
+            ring = -1
+            while cur >= 0 {
+                done[cur] = 1
+                road[len] = cur
+                len = len + 1
+                l = p.lines[cur]
+                if string.equals(l.old, l.new) == 1 { break }
+                nxt = blocker(at, model.join(l.dir, l.new))
+                if nxt == cur || nxt < 0 { break }
+                if done[nxt] == 2 { break }
+                if done[nxt] == 1 { ring = nxt; break }
+                cur = nxt
+            }
+            aside = ""
+            if ring >= 0 {
+                l = p.lines[ring]
+                aside = model.join(l.dir, fsops.unique_name(l.dir, "${fsops.ASIDE}${l.old}"))
+                fsops.plan_add(plan, fsops.OP_RENAME, l.path, aside, fsops.CLASH_NONE)
+            }
+            for (k = len - 1; k >= 0; k--) {
+                j = road[k]
+                done[j] = 2
+                l = p.lines[j]
+                if string.equals(l.old, l.new) == 1 { continue }
+                src = l.path
+                if j == ring { src = aside }
+                fsops.plan_add(plan, fsops.OP_RENAME, src, model.join(l.dir, l.new), fsops.CLASH_NONE)
+            }
+        }
+    }
+    map.map_free(at)
+    return plan
+}
+
+// The line whose file has this path now, or -1.
+blocker(at: ptr, path: string) -> int {
+    k = key_of(path)
+    if map.map_has(at, k) == 0 { return -1 }
+    v, _e = map.get_string(at, k)
+    n, err = string.to_int(v)
+    if string.length(err) != 0 { return -1 }
+    return n
+}
+
+depth_of(path: string) -> int {
+    d = 0
+    for (i = 0; i < string.length(path); i++) {
+        if string.char_at(path, i) == 47 { d = d + 1 }
+    }
+    return d
+}
+
+// ── A recipe as one line, for the presets ────────────────────────────
+
+recipe_pack(r: *Recipe) -> string {
+    return "${r.regex}\t${r.letters}\t${r.start}\t${r.step}\t${r.digits}\t${r.pattern}\t${r.find}\t${r.put}"
+}
+
+// The line back into `r`. 0, and `r` left alone, when it is not one.
+recipe_unpack(line: string, r: *Recipe) -> int {
+    f = make([]string, 8)
+    from = 0
+    k = 0
+    n = string.length(line)
+    for (i = 0; i <= n; i++) {
+        if i < n { if string.char_at(line, i) != 9 { continue } }
+        if k >= 8 { return 0 }
+        f[k] = string.substring(line, from, i)
+        k = k + 1
+        from = i + 1
+    }
+    if k != 8 { return 0 }
+    nums = make([]int, 5)
+    for (i = 0; i < 5; i++) {
+        v, err = string.to_int(f[i])
+        if string.length(err) != 0 { return 0 }
+        nums[i] = v
+    }
+    r.regex = nums[0]
+    r.letters = nums[1]
+    r.start = nums[2]
+    r.step = nums[3]
+    r.digits = nums[4]
+    r.pattern = f[5]
+    r.find = f[6]
+    r.put = f[7]
+    return 1
+}

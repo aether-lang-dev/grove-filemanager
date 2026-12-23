@@ -539,7 +539,7 @@ headless on a free port with a fresh `GROVE_STATE` per spec and runs every
 `tests/ui/spec_*.ae` against it — `spec_window`, `spec_search`,
 `spec_tabs`, `spec_panes`, `spec_palette`, `spec_views`, `spec_viewmodes`,
 `spec_gallery`, `spec_actions`, `spec_safety`, `spec_jobs`.
-`./run_tests.sh` runs both, four specs at a time (`GROVE_JOBS`);
+`./run_tests.sh` runs both, eight specs at a time (`GROVE_JOBS`);
 `./run_tests.sh ui jobs` runs the ones with that in the name.
 `tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into
 `shots/`; a picture that takes doing has a script at

@@ -69,6 +69,9 @@ struct Saved {
     // max bytes, newer days, older days — tab-separated
     searches: string[]
 
+    // the multi-rename's presets, each a recipe as one line
+    renames: string[]
+
     // the named sets: one name and one active index per set, and every
     // set's paths end to end in `set_paths`
     set_names: string[]
@@ -92,6 +95,7 @@ saved_new() -> *Saved {
     s.tags = make([]string, 0)
     s.trashed = make([]string, 0)
     s.searches = make([]string, 0)
+    s.renames = make([]string, 0)
     s.set_names = make([]string, 0)
     s.set_active = make([]int, 0)
     s.set_counts = make([]int, 0)
@@ -224,6 +228,7 @@ state_read(path: string) -> *Saved {
     }
     s.tags = read_strings(doc, "tags")
     s.trashed = read_strings(doc, "trashed")
+    s.renames = read_strings(doc, "renames")
     sv, _v = json.object_get(doc, "searches")
     if sv != null {
         n = json.json_array_size(sv)
@@ -342,6 +347,11 @@ state_write(path: string, s: *Saved) -> string {
         _sv = json.push(searches, json.str(s.searches[i]))
     }
     _svs = json.set(root, "searches", searches)
+    renames = json.arr()
+    for (i = 0; i < s.renames.len; i++) {
+        _rn = json.push(renames, json.str(s.renames[i]))
+    }
+    _rns = json.set(root, "renames", renames)
     sets = json.arr()
     for (i = 0; i < s.set_names.len; i++) {
         st = json.obj()

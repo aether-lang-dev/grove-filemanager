@@ -23,7 +23,7 @@
 
 exports(
     CLASH_NONE, CLASH_REPLACE, CLASH_SKIP, CLASH_KEEP,
-    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_DELETE,
+    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_DELETE, ASIDE,
     Change, change_new,
     Clash, clash_new,
     Plan, plan_new, plan_add, plan_clashes, plan_resolve,
@@ -51,6 +51,9 @@ const OP_NEW_DIR = 3
 const OP_NEW_FILE = 4
 const OP_TRASH = 5
 const OP_LINK = 6
+// What a file is called while it waits for another to leave its new name.
+const ASIDE = ".renaming-"
+
 const OP_DELETE = 7        // for good: there is no way back from this one
 
 const CLASH_NONE = 0       // nothing there: just write it

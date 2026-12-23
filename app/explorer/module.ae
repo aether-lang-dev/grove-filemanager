@@ -70,6 +70,7 @@ import ui (Widget, progressbar, window, vstack, hstack, text, text_wrapped, btn,
 import model
 import session
 import views
+import sheets
 import tabs
 
 // ── The configuration ────────────────────────────────────────────────
@@ -1842,6 +1843,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Delete permanently", "Cmd+Option+Backspace", || {
             ask_delete(session.shell_active(shell))
         }))
+    register(c, "tools.rename", "Rename many…", "Cmd+Shift+R", "Tools",
+        ui.command("Rename many…", "Cmd+Shift+R", || { sheets.rename_sheet(session.shell_active(shell)) }))
     register(c, "edit.undo", "Undo", "Cmd+Z", "Edit",
         ui.command("Undo", "Cmd+Z", || { session.undo_last(session.shell_active(shell)) }))
     register(c, "file.job_pause", "Pause or resume the job", "", "File",

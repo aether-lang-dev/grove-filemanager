@@ -158,6 +158,7 @@ struct Shared {
     // own takes the nearest ancestor's, which is what "inherited by its
     // subfolders" means without anyone having to save it forty times.
     layouts: ptr            // a std.map of path -> record
+    renames: ptr            // a list: the multi-rename's presets
 
     // the searches saved while the app was open — the config's
     // `saved_search` entries at the front, in the same record form — and
@@ -341,6 +342,7 @@ shared_new() -> *Shared {
     s.s_newer = 0
     s.s_older = 0
     s.layouts = map.map_new()
+    s.renames = list.list_new()
     s.searches = list.list_new()
     s.last_search = ""
     s.palette_bar = ui.NO_WIDGET
