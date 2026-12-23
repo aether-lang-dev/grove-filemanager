@@ -22,7 +22,7 @@ exports(
     Entry, entry_blank, entry_is_dir, entry_ext, kind_name,
     format_size, format_date, hhmm, ymd, pad2,
     Folder, folder_new, folder_find, folder_index_of_path,
-    list_folder, list_into, stat_folder, folder_size, join, read_prefix,
+    list_folder, list_into, stat_folder, folder_size, join, read_prefix, tag_read, tag_write,
     flatten_into, FLAT_MAX_DEPTH,
     natural_cmp, nat_key, is_digit, fold_case_char, index_of_last, upper_first,
     SortKey, sort_key_new, cmp_entries, cmp_by, sort_indices, sort_by_keys,
@@ -553,6 +553,26 @@ read_prefix(path: string, limit: int) -> (string, string) {
     _ce = fs.close(h)
     if string.length(err) != 0 { return "", err }
     return data, ""
+}
+
+// ── Tags on the file ─────────────────────────────────────────────────
+//
+// An extended attribute of Grove's own, "red,work". Not Finder's tags,
+// which are a binary property list under a name of Apple's.
+
+const TAG_ATTR = "dev.aether-lang.grove.tags"
+
+tag_read(path: string) -> string {
+    v, kind, _e = fs.getxattr(path, TAG_ATTR)
+    if kind != fs.KIND_OK { return "" }
+    return v
+}
+
+// 1 when the file took them, 0 when it would not.
+tag_write(path: string, tags: string) -> int {
+    _n, kind, _e = fs.setxattr(path, TAG_ATTR, string.bytes(tags))
+    if kind == fs.KIND_OK { return 1 }
+    return 0
 }
 
 // ── Natural order ────────────────────────────────────────────────────

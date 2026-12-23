@@ -344,7 +344,7 @@ undoing() {
             w, err = fsops.apply(p, null)
             spec.assert_eq(w, 1, "the one before it")
             spec.assert_true(string.length(err) > 0, "and the error")
-            spec.assert_eq(fsops.plan_rest(p).n, 2, "two are left")
+            spec.assert_eq(fsops.plan_rest(p).n, 1, "one is left: the missing file has nothing to do")
         }
     }
 

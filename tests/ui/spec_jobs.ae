@@ -1,0 +1,278 @@
+// spec_jobs — the queue and undo, through the real window.
+//
+// The rules: a long job does not hold the window, shows itself, pauses and
+// stops; and what a job did, Undo takes back.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
+            par = uidriver.field_int(w, "parent")
+            pw = 0
+            if par != 0 { pw = uidriver.widget_int_field_by_id(par, "w") }
+            if pw >= 100 { g = uidriver.field_int(w, "id") }
+        }
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gy = uidriver.widget_int_field_by_id(g, "y")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    gh = uidriver.widget_int_field_by_id(g, "h")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        y = uidriver.field_int(w, "y")
+        if x < gx || x > gx + gw { continue }
+        if y < gy || y > gy + gh { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+grid_up(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        id = grid_cell(t)
+        if id != 0 { return id }
+        sleep(100)
+    }
+    return 0
+}
+
+by_id_raw(v: ptr, id: int) -> ptr {
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { return w }
+    }
+    return null
+}
+
+name_row_field(label: string) -> int {
+    lab = uidriver.widget_id_by_text(label)
+    if lab == 0 { return 0 }
+    v = all_widgets()
+    if v == null { return 0 }
+    row = uidriver.field_int(by_id_raw(v, lab), "parent")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "parent") != row { continue }
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+commit(field: int, text: string) {
+    uidriver.post_ok("/widget/${field}/set_text?v=${text}", "type ${text}")
+    uidriver.post_ok("/widget/${field}/submit", "commit with Return")
+}
+
+at(name: string) -> string {
+    dir = os_getenv("EXPLORER_START")
+    return "${dir}/${name}"
+}
+
+body_of(path: string) -> string {
+    b, _e = fs.read(path)
+    return b
+}
+
+pick(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(300)
+}
+
+press(label: string) {
+    // The last of the name: the bars that are hidden have a Cancel too, and
+    // the sheet was built after them.
+    id = uidriver.widget_id_last_of("button", label)
+    spec.assert_true(id != 0, "there is a ${label} button")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(500)
+}
+
+// Is something with this text in the window? A dismissed sheet's body is
+// gone from the registry, so this answers "is the sheet up".
+up(t: string) -> int {
+    if uidriver.widget_id_by_text(t) != 0 { return 1 }
+    return 0
+}
+
+
+const MANY = 6000
+
+count_in(dir: string) -> int {
+    lst, _e = fs.list_dir(dir)
+    if lst == null { return -1 }
+    n = fs.dir_list_count(lst)
+    fs.dir_list_free(lst)
+    return n
+}
+
+// Wait for the panel to be up (1) or gone (0). Hidden widgets stay in the
+// tree, so it is the bar's own flag that says.
+panel(want: int) -> int {
+    for (i = 0; i < 100; i++) {
+        id = uidriver.widget_id_by_text("Stop job")
+        bar = uidriver.widget_int_field_by_id(id, "parent")
+        if uidriver.widget_bool_by_id(bar, "visible") == want { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+// Wait for a file to be there (1) or not (0).
+settled(path: string, want: int) -> int {
+    for (i = 0; i < 60; i++) {
+        if fs.exists(path) == want { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+go_into(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    uidriver.post_ok("/widget/${id}/click", "pick ${name}")
+    uidriver.window_key("Return")
+    sleep(500)
+}
+
+undo_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+
+    spec.describe(fw, "undo") {
+        spec.it("takes back a duplicate") callback {
+            pick("notes.txt")
+            uidriver.menu_activate_item("Duplicate  Cmd+D")
+            spec.assert_eq(settled(at("notes (1).txt"), 1), 1, "it was made")
+            sleep(600)
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Copied 1 item", 5), 1, "what it did is still said after the reload")
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            spec.assert_eq(settled(at("notes (1).txt"), 0), 1, "and taken away")
+            spec.assert_str_eq(body_of(at("notes.txt")), "hello", "the original is itself")
+        }
+        spec.it("takes back the trash, then the thing before it") callback {
+            sleep(400)
+            uidriver.menu_activate_item("New Folder  Cmd+Shift+N")
+            spec.assert_eq(settled(at("New Folder"), 1), 1, "a folder was made")
+            sleep(400)
+            pick("data.log")
+            uidriver.menu_activate_item("Move to Trash  Cmd+Backspace")
+            spec.assert_eq(settled(at("data.log"), 0), 1, "the file went")
+            sleep(400)
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            spec.assert_eq(settled(at("data.log"), 1), 1, "the file is back")
+            spec.assert_eq(fs.exists(at("New Folder")), 1, "the folder is still there")
+            sleep(400)
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            spec.assert_eq(settled(at("New Folder"), 0), 1, "until its own turn")
+        }
+        spec.it("is not stuck behind a step something else already took back") callback {
+            sleep(400)
+            uidriver.menu_activate_item("New Folder  Cmd+Shift+N")
+            spec.assert_eq(settled(at("New Folder"), 1), 1, "a folder was made")
+            sleep(400)
+            pick("data.log")
+            uidriver.menu_activate_item("Move to Trash  Cmd+Backspace")
+            spec.assert_eq(settled(at("data.log"), 0), 1, "the file went")
+            sleep(400)
+            uidriver.menu_activate_item("Put Back")
+            spec.assert_eq(settled(at("data.log"), 1), 1, "Put Back brought it back")
+            sleep(400)
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            sleep(400)
+            spec.assert_eq(fs.exists(at("data.log")), 1, "the spent step does no harm")
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            spec.assert_eq(settled(at("New Folder"), 0), 1, "and the one before it is reached")
+        }
+        spec.it("with nothing left, says so") callback {
+            sleep(400)
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Nothing to undo", 20), 1, "it says so")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+queue_specs() {
+    fw = spec.init()
+    many = at("Empty Folder")
+    to = at("with spaces")
+    for (i = 0; i < MANY; i++) { fs.write("${many}/n${i}.txt", "x") }
+
+    spec.describe(fw, "a long job") {
+        spec.it("leaves the window answering: it can be paused as soon as it starts") callback {
+            go_into("Empty Folder")
+            uidriver.menu_activate_item("Select all  Cmd+A")
+            uidriver.menu_activate_item("Copy  Cmd+C")
+            uidriver.menu_activate_item("Up one folder  Cmd+↑")
+            sleep(500)
+            go_into("with spaces")
+            uidriver.menu_activate_item("Paste  Cmd+V")
+            // At once, by the menu: how fast a disk is must not decide
+            // whether there is still a job here to look at.
+            uidriver.menu_activate_item("Pause or resume the job")
+            spec.assert_eq(panel(1), 1, "the panel is up")
+            sleep(300)
+            one = count_in(to)
+            spec.assert_true(one > 0 && one < MANY, "part of the way (${one})")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Paused. Copying", 20), 1, "and says it is paused")
+            sleep(400)
+            spec.assert_eq(count_in(to), one, "nothing is written while it is paused")
+        }
+        spec.it("goes on from where it was") callback {
+            one = count_in(to)
+            on = uidriver.widget_id_last_of("button", "Resume")
+            spec.assert_true(on != 0, "Pause has become Resume")
+            uidriver.click_widget(on)
+            uidriver.click_widget(on)
+            sleep(400)
+            two = count_in(to)
+            spec.assert_true(two > one && two < MANY, "some more (${one}, then ${two})")
+        }
+        spec.it("stops when told, and undo takes back what it did") callback {
+            press("Stop job")
+            spec.assert_eq(panel(0), 1, "the panel goes")
+            got = count_in(to)
+            spec.assert_true(got > 0 && got < MANY, "part of the way (${got})")
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            for (i = 0; i < 200; i++) {
+                if count_in(to) == 0 { break }
+                sleep(50)
+            }
+            spec.assert_eq(count_in(to), 0, "every one of them")
+            spec.assert_eq(count_in(many), MANY, "and no original")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    rc = 0
+    rc = rc + undo_specs()
+    rc = rc + queue_specs()
+    return rc
+}

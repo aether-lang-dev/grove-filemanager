@@ -87,8 +87,9 @@ clash_new(path: string, resolution: int) -> Clash {
 // ── The plan ─────────────────────────────────────────────────────────
 
 struct Plan {
-    changes: Change[]
+    changes: Change[]      // n of them, and room to grow
     n: int
+    going: ptr             // a map of every destination planned so far
     clashes: Clash[]
     nclash: int
 
@@ -106,9 +107,10 @@ struct Plan {
 
 plan_new() -> *Plan {
     p = heap.new(Plan)
-    p.changes = make([]Change, 0)
+    p.changes = make([]Change, 8)
+    p.going = map.map_new()
     p.n = 0
-    p.clashes = make([]Clash, 0)
+    p.clashes = make([]Clash, 8)
     p.nclash = 0
     p.at = 0
     p.written = 0
@@ -165,26 +167,30 @@ plan_add(p: *Plan, op: int, src: string, dst: string, on_clash: int) {
     }
     if c.clashed == 1 {
         c.clash = on_clash
-        wider = make([]Clash, p.nclash + 1)
-        for (i = 0; i < p.nclash; i++) { wider[i] = p.clashes[i] }
-        wider[p.nclash] = clash_new(dst, on_clash)
-        p.clashes = wider
+        if p.nclash >= p.clashes.len {
+            wider = make([]Clash, p.nclash * 2)
+            for (i = 0; i < p.nclash; i++) { wider[i] = p.clashes[i] }
+            p.clashes = wider
+        }
+        p.clashes[p.nclash] = clash_new(dst, on_clash)
         p.nclash = p.nclash + 1
     }
-    wider2 = make([]Change, p.n + 1)
-    for (i = 0; i < p.n; i++) { wider2[i] = p.changes[i] }
-    wider2[p.n] = c
-    p.changes = wider2
+    // Doubled, not grown by one: a batch can be a hundred thousand files,
+    // and the window waits while it is planned.
+    if p.n >= p.changes.len {
+        wider2 = make([]Change, p.n * 2)
+        for (i = 0; i < p.n; i++) { wider2[i] = p.changes[i] }
+        p.changes = wider2
+    }
+    p.changes[p.n] = c
     p.n = p.n + 1
+    if string.length(dst) > 0 { map.map_put(p.going, dst, "1") }
 }
 
 // Is something in this batch already going to `dst`?
 planned(p: *Plan, dst: string) -> int {
     if string.length(dst) == 0 { return 0 }
-    for (i = 0; i < p.n; i++) {
-        if string.equals(p.changes[i].dst, dst) == 1 { return 1 }
-    }
-    return 0
+    return map.map_has(p.going, dst)
 }
 
 // How many destinations were taken.
@@ -322,7 +328,12 @@ copy_one(src: string, dst: string) -> string {
 move_one(src: string, dst: string) -> string {
     k, _sz, _mt, _se = fs.file_stat(src)
     if k == model.KIND_FILE {
+        // Another volume means a copy, and a copy need not carry the tags.
+        tags = model.tag_read(src)
         _n, _kind, err = fs.move(src, dst)
+        if string.length(err) == 0 && string.length(tags) > 0 {
+            if string.length(model.tag_read(dst)) == 0 { _t = model.tag_write(dst, tags) }
+        }
         return err
     }
     return fs.rename(src, dst)
@@ -367,13 +378,17 @@ inverse(p: *Plan) -> *Plan {
     return q
 }
 
-// What a plan that ended early did not do, as a plan of its own.
+// What a plan that ended early did not do, as a plan of its own. A change
+// whose file has gone from where it was has nothing left to do, and would
+// only fail for ever.
 plan_rest(p: *Plan) -> *Plan {
     q = plan_new()
     for (i = 0; i < p.n; i++) {
         c = p.changes[i]
         if c.done == 1 { continue }
         if c.clashed == 1 && c.clash == CLASH_SKIP { continue }
+        _k, _sz, _mt, gone = fs.file_stat(c.src)
+        if string.length(gone) != 0 { continue }
         plan_add(q, c.op, c.src, c.dst, c.clash)
     }
     return q

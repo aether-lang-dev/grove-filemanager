@@ -268,6 +268,25 @@ tree() {
             spec.assert_eq(has(names, x.npending, "binary.dat"), 0, "the binary file is skipped")
             search.search_free(s)
         }
+        spec.it("content search reads UTF-16 and Windows-1252, not only bytes") callback {
+            d2, _de = fs.make_temp_dir("", "grove-enc")
+            // "a needle" in UTF-16 with its mark, and "café needle" in 1252.
+            _w1 = fs.write("${d2}/wide.txt", "\xFF\xFEa\x00 \x00n\x00e\x00e\x00d\x00l\x00e\x00")
+            _w2 = fs.write("${d2}/old.txt", "caf\xE9 needle")
+            c = crit_at(d2, "")
+            c.content = "needle"
+            s = run_search(c)
+            x = s as *search.Search
+            spec.assert_eq(x.matches, 2, "both — got ${x.matches}")
+            search.search_free(s)
+            c2 = crit_at(d2, "")
+            c2.content = "café"
+            s2 = run_search(c2)
+            x2 = s2 as *search.Search
+            spec.assert_eq(x2.matches, 1, "and the accent, typed in UTF-8 — got ${x2.matches}")
+            search.search_free(s2)
+            fs.remove_tree(d2)
+        }
         spec.it("content search, case-sensitive, finds only the uppercase") callback {
             c = crit_at(dir, "")
             c.content = "NEEDLE"

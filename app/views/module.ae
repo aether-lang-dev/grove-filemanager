@@ -18,6 +18,7 @@ exports(details_grid, apply_selection_painting, selection_style, row_style,
 
 import std.string
 import std.fs
+import std.encoding
 import std.map
 import ui
 // The in-block words, bare: a dotted `ui.width(320)` inside a block
@@ -191,9 +192,7 @@ cell_text(app: *session.App, r: int, c: int) -> string {
         return string.substring(x, 1, string.length(x))
     }
     if c == session.C_TAGS {
-        if app.shared.tags == null { return "" }
-        t, _te = map.get_string(app.shared.tags, e.path)
-        return t
+        return session.tags_for(app, e.path)
     }
     return ""
 }
@@ -329,15 +328,12 @@ looks_like_image(path: string) -> int {
     return 0
 }
 
-// Is this a document rather than a blob? One NUL byte in the first eight
-// thousand is the answer; text does not hold one.
+// Is this a document rather than a blob? The first eight thousand bytes
+// say: text in any encoding Aether knows, or not text.
 looks_like_text(path: string) -> int {
     data, err = model.read_prefix(path, 8000)
     if string.length(err) != 0 { return 0 }
-    n = string.length(data)
-    for (i = 0; i < n; i++) {
-        if string.char_at(data, i) == 0 { return 0 }
-    }
+    if string.equals(encoding.text_detect(string.bytes(data)), "binary") == 1 { return 0 }
     return 1
 }
 
@@ -370,7 +366,7 @@ refresh_preview(app: *session.App) {
     add_text(box, e.name) { ui.font_bold() }
     add_text(box, "${model.kind_label(e)} · ${model.format_size(e.size, app.shared.size_units)}")
     if e.sized == 1 { add_text(box, "changed ${model.format_date(e.mtime, app.now)}") }
-    tags = tags_of(app, e.path)
+    tags = session.tags_for(app, e.path)
     if string.length(tags) > 0 { add_text(box, "tags: ${tags}") }
 
     if e.kind == model.KIND_DIR {
@@ -388,12 +384,6 @@ refresh_preview(app: *session.App) {
         return
     }
     show_hex(app, box, e.path)
-}
-
-tags_of(app: *session.App, path: string) -> string {
-    if app.shared.tags == null { return "" }
-    t, _e = map.get_string(app.shared.tags, path)
-    return t
 }
 
 // A widget that says one line, parented explicitly: this function is not
@@ -414,6 +404,13 @@ show_text_preview(app: *session.App, box: ui.Widget, path: string) {
     if string.length(data) > PREVIEW_BYTES {
         data = string.substring(data, 0, PREVIEW_BYTES)
         add_text(box, "the first ${PREVIEW_BYTES} bytes")
+    }
+    // Shown as UTF-8 whatever it was written in, and saying so when it was
+    // something else.
+    shown, enc = encoding.text_to_utf8(string.bytes(data))
+    if string.equals(enc, "binary") == 0 {
+        data = shown
+        if string.equals(enc, "utf-8") == 0 { add_text(box, "read as ${enc}") }
     }
     ta = ui.textarea(box as int, "", null)
     ui.textarea_set_text(ta, data)

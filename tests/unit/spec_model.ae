@@ -424,6 +424,18 @@ prefix_specs() {
             spec.assert_true(string.length(e) > 0, "it says so")
         }
     }
+    spec.describe(fw, "tags on the file") {
+        spec.it("are read back, and go where the file goes") callback {
+            p = join(dir, "tagged.txt")
+            fs.write(p, "x")
+            spec.assert_str_eq(model.tag_read(p), "", "none to begin with")
+            spec.assert_eq(model.tag_write(p, "red,work"), 1, "it took them")
+            q = join(dir, "elsewhere.txt")
+            _e = fs.rename(p, q)
+            spec.assert_str_eq(model.tag_read(q), "red,work", "moved by something that is not Grove")
+            spec.assert_eq(model.tag_write(join(dir, "nowhere"), "red"), 0, "a file that is not there takes none")
+        }
+    }
     fs.remove_tree(dir)
     return spec.run_summary(fw)
 }

@@ -44,7 +44,7 @@ import std.string
 import std.fs
 import std.list
 import std.time
-import std.os (os_getenv, exec, run_capture)
+import std.os (os_getenv, spawn_detached)
 import ui
 import fsops
 import search
@@ -52,7 +52,7 @@ import search
 // inside a block does NOT get the ambient receiver injected — it compiles,
 // sizes nothing, and the bar quietly balloons to half the window. The bare
 // form is the one the toolkit's own examples use, and the one that works.
-import ui (Widget, window, vstack, hstack, text, text_wrapped, btn, spacer, divider,
+import ui (Widget, progressbar, window, vstack, hstack, text, text_wrapped, btn, spacer, divider,
     image, image_size,
     height, width, weight, min_width, min_height, bg_color, text_color,
     font_size, font_bold, content_inset, textfield, textfield_bound,
@@ -676,6 +676,23 @@ run_explorer(c: *Config) {
             }
             split_set_position(body, 220)
 
+            // The operations panel: the job that is writing now. Up only
+            // while one has gone on long enough to be worth a line.
+            obar = hstack(8) {
+                height(34)
+                bg_color(0.93, 0.96, 0.93, 1.0)
+                oline = text("")
+                app.shared.ops_line = oline
+                obart = progressbar(0.0)
+                app.shared.ops_part = obart
+                spacer()
+                opause = btn("Pause") callback { session.job_pause(app.shared) }
+                app.shared.ops_pause = opause
+                btn("Stop job") callback { session.job_stop(app.shared) }
+            }
+            ui.set_hidden(obar, 1)
+            app.shared.ops_bar = obar
+
             // The status bar: what is here, what is picked, what is free.
             hstack(8) {
                 height(24)
@@ -735,6 +752,7 @@ run_explorer(c: *Config) {
         // a closure made here captures the locals that outlive it, where
         // one made inside a function would capture its own parameters.
         _atick = ui.timer(150, || { actions_tick(c, shell) })
+        _otick = ui.timer(150, || { ops_tick(shell.shared) })
 
         build_menu_bar(c, shell)
         build_keymap(c)
@@ -1394,7 +1412,7 @@ cycle_search_kind(app: *session.App) {
     if app.shared.s_kind == search.SK_FILE + search.SK_DIR { label = "Kind: files & folders" }
     if app.shared.s_kind == search.SK_FILE { label = "Kind: files" }
     if app.shared.s_kind == search.SK_DIR { label = "Kind: folders" }
-    if app.shared.s_kind_btn != ui.NO_WIDGET { ui.set_text(app.shared.s_kind_btn, label) }
+    if app.shared.s_kind_btn != ui.NO_WIDGET { ui.set_button_label(app.shared.s_kind_btn, label) }
 }
 
 // The content mode: a substring, or a regex.
@@ -1402,7 +1420,7 @@ cycle_search_regex(app: *session.App) {
     app.shared.s_regex = 1 - app.shared.s_regex
     label = "Content: text"
     if app.shared.s_regex == 1 { label = "Content: regex" }
-    if app.shared.s_regex_btn != ui.NO_WIDGET { ui.set_text(app.shared.s_regex_btn, label) }
+    if app.shared.s_regex_btn != ui.NO_WIDGET { ui.set_button_label(app.shared.s_regex_btn, label) }
 }
 
 do_search(app: *session.App) {
@@ -1604,9 +1622,14 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "file.trash")
     add_item(filem, c, "file.put_back")
     add_item(filem, c, "file.delete")
+    ui.menu_separator(filem)
+    add_item(filem, c, "file.job_pause")
+    add_item(filem, c, "file.job_stop")
     ui.menu_bar_add(bar, filem)
 
     editm = ui.menu("Edit")
+    add_item(editm, c, "edit.undo")
+    ui.menu_separator(editm)
     add_item(editm, c, "edit.select_all")
     add_item(editm, c, "edit.invert")
     add_item(editm, c, "edit.clear_selection")
@@ -1819,6 +1842,12 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Delete permanently", "Cmd+Option+Backspace", || {
             ask_delete(session.shell_active(shell))
         }))
+    register(c, "edit.undo", "Undo", "Cmd+Z", "Edit",
+        ui.command("Undo", "Cmd+Z", || { session.undo(session.shell_active(shell)) }))
+    register(c, "file.job_pause", "Pause or resume the job", "", "File",
+        ui.command("Pause or resume the job", "", || { session.job_pause(shell.shared) }))
+    register(c, "file.job_stop", "Stop the job", "", "File",
+        ui.command("Stop the job", "", || { session.job_stop(shell.shared) }))
     register(c, "file.put_back", "Put Back", "", "File",
         ui.command("Put Back", "", || { session.put_back(session.shell_active(shell)) }))
     // The palette takes Cmd+Shift+P, as PROMPT.md asks, and Preview moves
@@ -2046,15 +2075,19 @@ run_in_terminal(cmdline: string) -> string {
     }
     esc = string.string_replace_all(cmdline, "\\", "\\\\")
     esc = string.string_replace_all(esc, "\"", "\\\"")
-    script = "tell application \"Terminal\" to do script \"${esc}\""
+    return let_go("/usr/bin/osascript", "-e",
+        "tell application \"Terminal\" to do script \"${esc}\"")
+}
+
+// Start a program and leave it to run: the window does not wait for it,
+// and how it ends is its own business. Returns "" or why it did not start.
+let_go(prog: string, flag: string, arg: string) -> string {
     argv = list.list_new()
-    list.list_add(argv, "-e")
-    list.list_add(argv, script)
-    out, st, err = run_capture("osascript", argv, null)
+    list.list_add(argv, flag)
+    list.list_add(argv, arg)
+    _pid, err = spawn_detached(prog, argv, null)
     list.list_free(argv)
-    if string.length(err) > 0 { return err }
-    if st != 0 { return "Terminal could not be told (${out})" }
-    return ""
+    return err
 }
 
 // One of the user's own actions, run: the argument's templates filled
@@ -2062,8 +2095,8 @@ run_in_terminal(cmdline: string) -> string {
 // Terminal with it; anything else — "program" — is a command line run
 // through the shell.
 //
-// It runs here, on the UI thread, and waits: short commands only until
-// the job queue (step 12) owns them, which is what GAPS.md says.
+// It is started and let go, so a long one does not hold the window; what
+// can be reported is that it started.
 run_user_action(c: *Config, at: int, shell: *session.Shell) {
     if at < 0 || at >= c.ncmds { return }
     cm = c.cmds[at]
@@ -2074,13 +2107,12 @@ run_user_action(c: *Config, at: int, shell: *session.Shell) {
     if string.equals(cm.kind, "terminal") == 1 {
         err = run_in_terminal(arg)
     } else {
-        _out, e2 = exec(arg)
-        err = e2
+        err = let_go("/bin/sh", "-c", arg)
     }
     if string.length(err) > 0 {
         session.set_message(a, "${cm.label} failed: ${err}")
     } else {
-        session.set_message(a, "${cm.label} ran")
+        session.set_message(a, "${cm.label} started")
     }
 }
 
@@ -2145,6 +2177,23 @@ actions_tick(c: *Config, shell: *session.Shell) {
     if a == null { return }
     if a.actions_dirty == 0 { return }
     actions_rebuild(c, shell)
+}
+
+// The operations panel, brought up to date. It only reads what the session
+// wrote down between slices: the plan itself is the worker's.
+ops_tick(s: *session.Shared) {
+    if s.ops_bar == ui.NO_WIDGET { return }
+    busy = session.job_busy(s)
+    if busy != s.ops_up {
+        ui.set_hidden(s.ops_bar, 1 - busy)
+        s.ops_up = busy
+    }
+    if busy == 0 { return }
+    ui.set_text(s.ops_line, session.job_text(s))
+    ui.set_progress(s.ops_part, session.job_fraction(s))
+    label = "Pause"
+    if session.job_paused(s) == 1 { label = "Resume" }
+    ui.set_button_label(s.ops_pause, label)
 }
 
 // ── The keymap ───────────────────────────────────────────────────────

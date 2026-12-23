@@ -125,6 +125,24 @@ search_specs() {
             spec.assert_true(fields[0] != 0 && fields[1] != 0 && fields[2] != 0,
                 "the bar has its three fields")
         }
+        spec.it("the kind and content buttons say what they are set to") callback {
+            click("Content: text")
+            sleep(200)
+            spec.assert_true(uidriver.widget_id_by_text("Content: regex") != 0, "it now says regex")
+            click("Content: regex")
+            sleep(200)
+            spec.assert_true(uidriver.widget_id_by_text("Content: text") != 0, "and text again")
+            click("Kind: everything")
+            sleep(200)
+            spec.assert_eq(uidriver.widget_id_by_text("Kind: everything"), 0, "the kind moved on too")
+            click("Kind: files & folders")
+            sleep(200)
+            click("Kind: files")
+            sleep(200)
+            click("Kind: folders")
+            sleep(200)
+            spec.assert_true(uidriver.widget_id_by_text("Kind: everything") != 0, "and came round")
+        }
         spec.it("a name pattern finds recursively, and only matches") callback {
             fields = search_fields()
             type_into(fields[0], "*.txt")

@@ -190,7 +190,7 @@ safety_specs() {
     }
 
     spec.describe(fw, "tags") {
-        spec.it("a tag is in the state file as soon as it is given") callback {
+        spec.it("a tag is on the file itself as soon as it is given") callback {
             pick("notes.txt")
             uidriver.menu_activate_item("Tag Selection…")
             sleep(400)
@@ -198,8 +198,9 @@ safety_specs() {
             spec.assert_true(f != 0, "the name row has a field")
             commit(f, "keepsake")
             sleep(500)
-            spec.assert_eq(string.contains(body_of(os_getenv("GROVE_STATE")), "keepsake"), 1,
-                "written down")
+            got, _k, err = fs.getxattr(at("notes.txt"), "dev.aether-lang.grove.tags")
+            spec.assert_str_eq(got, "keepsake", "written on it (${err})")
+            _n, _k2, _e2 = fs.removexattr(at("notes.txt"), "dev.aether-lang.grove.tags")
         }
     }
     return spec.run_summary(fw)

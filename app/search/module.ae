@@ -38,6 +38,7 @@ import std.string
 import std.fs
 import std.time
 import std.regex
+import std.encoding
 import std.map
 import model
 
@@ -262,11 +263,17 @@ content_allowed(path: string, s: ptr) -> int {
     fs.file_close_raw(h)
     if string.length(perr) != 0 { return 0 }
     if n == 0 { return 0 }
-    // The binary sniff.
-    sn = n
-    if sn > 8000 { sn = 8000 }
-    for (i = 0; i < sn; i++) {
-        if string.char_at(data, i) == 0 { return 0 }
+    // What it is written in, from its start. Bytes that are no text have
+    // no words to find; UTF-8 is searched as it is; the rest is turned
+    // into it, or "hello" in UTF-16 would never be found.
+    head = data
+    if n > 8000 { head = string.substring(data, 0, 8000) }
+    enc = encoding.text_detect(string.bytes(head))
+    if string.equals(enc, "binary") == 1 { return 0 }
+    if string.equals(enc, "utf-8") == 0 {
+        text, derr = encoding.text_decode(string.bytes(data), enc)
+        if string.length(derr) != 0 { return 0 }
+        data = text
     }
     if c.content_regex == 1 {
         if x.re == null {
