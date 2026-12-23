@@ -19,6 +19,7 @@ set -e
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 UI="$ROOT/ext/aether-ui"
+. "$ROOT/toolchain.sh"
 
 if [ ! -d "$UI/ui" ]; then
     echo "error: ext/aether-ui is missing. Run: git submodule update --init" >&2

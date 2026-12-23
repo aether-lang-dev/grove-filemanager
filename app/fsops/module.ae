@@ -11,8 +11,10 @@
 // CLASH_REPLACE writes over what is there; a clash with no answer, or a
 // file that arrived after the plan looked, stops the batch instead.
 //
-// There is no undo here yet: `done` says what a batch wrote, and the job
-// queue (PLAN.md step 12) is where that becomes a step back.
+// A plan runs in slices (`run_slice`), so a worker can do a long one a
+// piece at a time and be told to stop between files; `apply` is the same
+// run with no budget. What it did is in the plan when it ends, and
+// `inverse` turns that into the plan that takes it back.
 //
 // What is NOT here is the OS's trash: `std.fs` has no way to put a file in
 // the recycle bin, so `trash` moves it to ~/.Trash and hands the way back
@@ -21,11 +23,11 @@
 
 exports(
     CLASH_NONE, CLASH_REPLACE, CLASH_SKIP, CLASH_KEEP,
-    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK,
+    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_DELETE,
     Change, change_new,
     Clash, clash_new,
     Plan, plan_new, plan_add, plan_clashes, plan_resolve,
-    plan, apply, plan_target,
+    apply, run_slice, plan_finished, plan_rest, inverse, plan_target,
     do_rename, do_new_folder, do_new_file, do_copy, do_move, do_trash,
     do_duplicate, do_link, do_delete_permanent,
     unique_name, trash_dir, put_back,
@@ -36,6 +38,7 @@ import std.string
 import std.fs
 import std.list
 import std.map
+import std.time
 import std.os (os_getenv)
 import model
 
@@ -48,6 +51,7 @@ const OP_NEW_DIR = 3
 const OP_NEW_FILE = 4
 const OP_TRASH = 5
 const OP_LINK = 6
+const OP_DELETE = 7        // for good: there is no way back from this one
 
 const CLASH_NONE = 0       // nothing there: just write it
 const CLASH_REPLACE = 1    // overwrite
@@ -87,6 +91,17 @@ struct Plan {
     n: int
     clashes: Clash[]
     nclash: int
+
+    // how far a run has got. The worker writes these during a slice and
+    // the UI thread reads them between slices; `stop` goes the other way,
+    // and is looked at between one change and the next.
+    at: int                // the next change to look at
+    written: int           // how many were written
+    failed: int            // 1 when an error ended it
+    err: string            // the first error, or ""
+    bad: string            // what it was about
+    stop: int              // 1 to end after the change in hand
+    lost: int              // on an inverse: how many cannot be taken back
 }
 
 plan_new() -> *Plan {
@@ -95,6 +110,13 @@ plan_new() -> *Plan {
     p.n = 0
     p.clashes = make([]Clash, 0)
     p.nclash = 0
+    p.at = 0
+    p.written = 0
+    p.failed = 0
+    p.err = ""
+    p.bad = ""
+    p.stop = 0
+    p.lost = 0
     return p
 }
 
@@ -197,13 +219,15 @@ plan_target(p: *Plan, i: int) -> string {
 // looked before the prompt; this looks again, because the disk can have
 // changed while the prompt was up.
 refusal(c: Change, dst: string) -> string {
-    if c.op == OP_TRASH || c.op == OP_NEW_DIR { return "" }
+    if c.op == OP_TRASH || c.op == OP_DELETE || c.op == OP_NEW_DIR { return "" }
     if c.op == OP_COPY || c.op == OP_MOVE {
         if string.starts_with(dst, "${c.src}/") == 1 {
             return "${fs.path_basename(c.src)} cannot go inside itself"
         }
     }
     if c.clashed == 1 && c.clash == CLASH_REPLACE { return "" }
+    // Its own other spelling, on a disk that folds case.
+    if c.op == OP_RENAME && same_file(c.src, dst) == 1 { return "" }
     if fs.exists(dst) == 1 {
         return "${fs.path_basename(dst)} is already there, and was left alone"
     }
@@ -213,72 +237,146 @@ refusal(c: Change, dst: string) -> string {
 // Returns (written, error). A skipped change is not written and is not an
 // error. On an error the changes before it are done, and marked `done`.
 apply(p: *Plan, on_error: fn) -> (int, string) {
-    written = 0
+    run_slice(p, 0)
+    if string.length(p.err) != 0 && on_error != null { call(on_error, p.bad) }
+    return p.written, p.err
+}
+
+// Is there nothing left for this plan to do?
+plan_finished(p: *Plan) -> int {
+    if p.at >= p.n || p.stop == 1 || p.failed == 1 { return 1 }
+    return 0
+}
+
+// Run for about `budget_ms`, always at least one change; 0 is to the end.
+//
+// The first error ends the run, except for a delete: one file that will
+// not go is no reason to keep the others.
+run_slice(p: *Plan, budget_ms: int) {
+    start = time.now_ms()
+    while plan_finished(p) == 0 {
+        i = p.at
+        c = p.changes[i]
+        p.at = i + 1
+        if c.clashed == 1 && c.clash == CLASH_SKIP { continue }
+        err = apply_one(p, i)
+        if string.length(err) == 0 {
+            p.changes[i].done = 1
+            p.written = p.written + 1
+        } else {
+            if string.length(p.err) == 0 {
+                p.err = string.concat(err, "")
+                p.bad = c.src
+            }
+            if c.op != OP_DELETE { p.failed = 1 }
+        }
+        if budget_ms > 0 && time.now_ms() - start > budget_ms { return }
+    }
+}
+
+// Write one change. Returns "" or why not, and leaves in `dst` where the
+// file really went, which for "keep both" and the trash is not where the
+// plan said.
+apply_one(p: *Plan, i: int) -> string {
+    c = p.changes[i]
+    dst = plan_target(p, i)
+    err = refusal(c, dst)
+    if string.length(err) != 0 { return err }
+    if c.op == OP_TRASH {
+        landed, te = trash_one(c.src)
+        if string.length(te) == 0 { p.changes[i].dst = landed }
+        return te
+    }
+    if c.op == OP_DELETE { return delete_one(c.src) }
+    if c.op == OP_NEW_DIR { err = fs.mkdir_p(dst) }
+    else if c.op == OP_NEW_FILE { err = fs.write(dst, "") }
+    else if c.op == OP_COPY { err = copy_one(c.src, dst) }
+    else if c.op == OP_LINK {
+        // Symbolic first, and a hard link where the filesystem will not
+        // take one.
+        err = fs.symlink(c.src, dst)
+        if string.length(err) != 0 { err = fs.hard_link(c.src, dst) }
+    }
+    else { err = move_one(c.src, dst) }
+    if string.length(err) == 0 { p.changes[i].dst = dst }
+    return err
+}
+
+copy_one(src: string, dst: string) -> string {
+    k, size, _mt, _se = fs.file_stat(src)
+    if k == model.KIND_DIR { return fs.copy_tree(src, dst) }
+    _n, _kind, err = fs.copy(src, dst)
+    if string.length(err) != 0 { return err }
+    // A copy is not a copy until it is all there.
+    if k == model.KIND_FILE {
+        _dk, got, _dm, _de = fs.file_stat(dst)
+        if got != size {
+            return "${fs.path_basename(dst)} came out at ${got} bytes, not ${size}"
+        }
+    }
+    return ""
+}
+
+// A file moves to another volume by copy and delete, which fs.move does.
+// A folder does not: it is renamed or it is refused, and stays put.
+move_one(src: string, dst: string) -> string {
+    k, _sz, _mt, _se = fs.file_stat(src)
+    if k == model.KIND_FILE {
+        _n, _kind, err = fs.move(src, dst)
+        return err
+    }
+    return fs.rename(src, dst)
+}
+
+delete_one(path: string) -> string {
+    k, _s, _m, _e = fs.file_stat(path)
+    if k == model.KIND_DIR { return fs.remove_tree(path) }
+    _n, _kind, err = fs.unlink(path)
+    return err
+}
+
+// ── Taking it back ───────────────────────────────────────────────────
+
+// The plan that undoes what this one did: last change first, only the ones
+// that were written, each from where its file really is. It goes the same
+// road as any other plan, so it too will not write over what has since
+// taken the old place. `lost` counts what has no way back — a delete, and a
+// file that was replaced.
+//
+// What the plan made is trashed, not deleted: a folder made here may have
+// had something put in it since.
+inverse(p: *Plan) -> *Plan {
+    q = plan_new()
+    for (k = p.n - 1; k >= 0; k--) {
+        c = p.changes[k]
+        if c.done == 0 { continue }
+        replaced = 0
+        if c.clashed == 1 && c.clash == CLASH_REPLACE { replaced = 1 }
+        if c.op == OP_DELETE { q.lost = q.lost + 1; continue }
+        if replaced == 1 { q.lost = q.lost + 1 }
+        if c.op == OP_MOVE || c.op == OP_TRASH {
+            plan_add(q, OP_MOVE, c.dst, c.src, CLASH_NONE)
+        } else if c.op == OP_RENAME {
+            plan_add(q, OP_RENAME, c.dst, c.src, CLASH_NONE)
+        } else if replaced == 0 {
+            // A copy that replaced something stays: what is there now is
+            // the only one of the two there is.
+            plan_add(q, OP_TRASH, c.dst, "", CLASH_NONE)
+        }
+    }
+    return q
+}
+
+// What a plan that ended early did not do, as a plan of its own.
+plan_rest(p: *Plan) -> *Plan {
+    q = plan_new()
     for (i = 0; i < p.n; i++) {
         c = p.changes[i]
+        if c.done == 1 { continue }
         if c.clashed == 1 && c.clash == CLASH_SKIP { continue }
-        dst = plan_target(p, i)
-        ok = 0
-        err = refusal(c, dst)
-        if string.length(err) != 0 {
-            if on_error != null { call(on_error, c.src) }
-            return written, err
-        }
-        if c.op == OP_NEW_DIR {
-            err = fs.mkdir_p(dst)
-            if string.length(err) == 0 { ok = 1 }
-        } else {
-            if c.op == OP_COPY {
-                k, _sz, _mt, _se = fs.file_stat(c.src)
-                if k == model.KIND_DIR {
-                    err = fs.copy_tree(c.src, dst)
-                } else {
-                    _n, _kind, ce = fs.copy(c.src, dst)
-                    err = ce
-                }
-                if string.length(err) == 0 { ok = 1 }
-            } else {
-                if c.op == OP_MOVE || c.op == OP_RENAME {
-                    k, _sz, _mt, _se = fs.file_stat(c.src)
-                    if k == model.KIND_DIR {
-                        // A directory moves by rename where it can; across
-                        // devices that is a copy, and fs.move says so.
-                        _n, _kind, ce = fs.move(c.src, dst)
-                        err = ce
-                    } else {
-                        err = fs.rename(c.src, dst)
-                    }
-                    if string.length(err) == 0 { ok = 1 }
-                } else {
-                    if c.op == OP_TRASH {
-                        landed, te = trash_one(c.src)
-                        err = te
-                        if string.length(err) == 0 {
-                            ok = 1
-                            // Where it landed, which is the only way back.
-                            p.changes[i].dst = landed
-                        }
-                    } else {
-                        // A link: symbolic first, and a hard link where the
-                        // filesystem will not take one.
-                        err = fs.symlink(c.src, dst)
-                        if string.length(err) != 0 {
-                            err = fs.hard_link(c.src, dst)
-                        }
-                        if string.length(err) == 0 { ok = 1 }
-                    }
-                }
-            }
-        }
-        if ok == 1 {
-            p.changes[i].done = 1
-            written = written + 1
-            continue
-        }
-        if on_error != null { call(on_error, c.src) }
-        return written, err
+        plan_add(q, c.op, c.src, c.dst, c.clash)
     }
-    return written, ""
+    return q
 }
 
 // What a plan will do, in words, for the status line and the log.
@@ -298,6 +396,7 @@ op_word(op: int) -> string {
     if op == OP_NEW_DIR { return "New folder" }
     if op == OP_NEW_FILE { return "New file" }
     if op == OP_TRASH { return "Trash" }
+    if op == OP_DELETE { return "Delete" }
     return "Link"
 }
 
@@ -425,7 +524,7 @@ trash_one(path: string) -> (string, string) {
     }
     name = fs.path_basename(path)
     target = model.join(dir, unique_name(dir, name))
-    err = fs.rename(path, target)
+    err = move_one(path, target)
     if string.length(err) != 0 { return "", err }
     return target, ""
 }
@@ -473,24 +572,11 @@ do_trash(paths: ptr, trashed: ptr, landed: ptr) -> (int, string) {
 // Returns (how many went, the first error). One that will not go does not
 // keep the rest, and is not hidden by the ones that did.
 do_delete_permanent(paths: ptr) -> (int, string) {
+    p = plan_new()
     n = list.list_size(paths)
-    done = 0
-    firsterr = ""
     for (i = 0; i < n; i++) {
         src, _se = list.get_string(paths, i)
-        err = ""
-        k, _s, _m, _e = fs.file_stat(src)
-        if k == model.KIND_DIR {
-            err = fs.remove_tree(src)
-        } else {
-            _uk, _ukind, ue = fs.unlink(src)
-            err = ue
-        }
-        if string.length(err) == 0 {
-            done = done + 1
-        } else if string.length(firsterr) == 0 {
-            firsterr = string.concat(err, "")
-        }
+        plan_add(p, OP_DELETE, src, "", CLASH_NONE)
     }
-    return done, firsterr
+    return apply(p, null)
 }

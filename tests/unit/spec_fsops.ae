@@ -308,10 +308,119 @@ keeping() {
     return spec.run_summary(fw)
 }
 
+// ── Running a piece at a time, and taking it back ───────────────────
+
+undoing() {
+    fw = spec.init()
+    dir = fixture()
+    if string.length(dir) == 0 { return 1 }
+    dest, _derr = fs.make_temp_dir("", "grove-fsops-undo")
+    _se = setenv("GROVE_TRASH", model.join(dest, "bin"))
+    if string.starts_with(fsops.trash_dir(), dest) == 0 { return 1 }
+    a = model.join(dir, "alpha.txt")
+    b = model.join(dir, "beta.txt")
+
+    spec.describe(fw, "a run") {
+        spec.it("does its first change even when the budget is gone, and stops when told") callback {
+            p = fsops.plan_new()
+            for (i = 0; i < 3; i++) {
+                fsops.plan_add(p, fsops.OP_COPY, a, model.join(dest, "c${i}.txt"), fsops.CLASH_NONE)
+            }
+            fsops.run_slice(p, 1)
+            spec.assert_true(p.written >= 1, "it got somewhere")
+            p2 = fsops.plan_new()
+            fsops.plan_add(p2, fsops.OP_COPY, a, model.join(dest, "never.txt"), fsops.CLASH_NONE)
+            p2.stop = 1
+            fsops.run_slice(p2, 0)
+            spec.assert_eq(p2.written, 0, "a stopped plan writes nothing")
+            spec.assert_eq(fsops.plan_finished(p2), 1, "and is finished")
+            spec.assert_eq(fs.exists(model.join(dest, "never.txt")), 0, "on the disk too")
+        }
+        spec.it("what an error left undone is a plan of its own") callback {
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, a, model.join(dest, "r1.txt"), fsops.CLASH_NONE)
+            fsops.plan_add(p, fsops.OP_COPY, model.join(dir, "no-such"), model.join(dest, "r2.txt"), fsops.CLASH_NONE)
+            fsops.plan_add(p, fsops.OP_COPY, b, model.join(dest, "r3.txt"), fsops.CLASH_NONE)
+            w, err = fsops.apply(p, null)
+            spec.assert_eq(w, 1, "the one before it")
+            spec.assert_true(string.length(err) > 0, "and the error")
+            spec.assert_eq(fsops.plan_rest(p).n, 2, "two are left")
+        }
+    }
+
+    spec.describe(fw, "taking it back") {
+        spec.it("a move goes back, from the name it really landed under") callback {
+            fs.write(model.join(dest, "alpha.txt"), "resident")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_MOVE, a, model.join(dest, "alpha.txt"), fsops.CLASH_NONE)
+            fsops.plan_resolve(p, fsops.CLASH_KEEP)
+            _w, _e = fsops.apply(p, null)
+            spec.assert_eq(fs.exists(a), 0, "it went")
+            w, err = fsops.apply(fsops.inverse(p), null)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_eq(w, 1, "one back")
+            spec.assert_str_eq(body_of(a), "one", "itself")
+            spec.assert_str_eq(body_of(model.join(dest, "alpha.txt")), "resident", "the other untouched")
+        }
+        spec.it("a copy is taken away, the original is not") callback {
+            to = model.join(dest, "copy.txt")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, a, to, fsops.CLASH_NONE)
+            _w, _e = fsops.apply(p, null)
+            _w2, _e2 = fsops.apply(fsops.inverse(p), null)
+            spec.assert_eq(fs.exists(to), 0, "the copy went")
+            spec.assert_str_eq(body_of(a), "one", "the original stayed")
+        }
+        spec.it("a copy that replaced a file is left, and counted as lost") callback {
+            to = model.join(dest, "over.txt")
+            fs.write(to, "older")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_COPY, a, to, fsops.CLASH_NONE)
+            fsops.plan_resolve(p, fsops.CLASH_REPLACE)
+            _w, _e = fsops.apply(p, null)
+            q = fsops.inverse(p)
+            spec.assert_eq(q.n, 0, "nothing to do")
+            spec.assert_eq(q.lost, 1, "and it says one is lost")
+        }
+        spec.it("the trash gives it back") callback {
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_TRASH, b, "", fsops.CLASH_NONE)
+            _w, _e = fsops.apply(p, null)
+            spec.assert_eq(fs.exists(b), 0, "it went")
+            _w2, err = fsops.apply(fsops.inverse(p), null)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_str_eq(body_of(b), "two", "and came back")
+        }
+        spec.it("a change of case goes back too") callback {
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_RENAME, a, model.join(dir, "ALPHA.txt"), fsops.CLASH_NONE)
+            w, err = fsops.apply(p, null)
+            spec.assert_eq(w, 1, "renamed (${err})")
+            w2, err2 = fsops.apply(fsops.inverse(p), null)
+            spec.assert_eq(w2, 1, "and back (${err2})")
+        }
+        spec.it("never over what has since taken the old place") callback {
+            to = model.join(dest, "beta.txt")
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_MOVE, b, to, fsops.CLASH_NONE)
+            _w, _e = fsops.apply(p, null)
+            fs.write(b, "a newcomer")
+            _w2, err = fsops.apply(fsops.inverse(p), null)
+            spec.assert_true(string.length(err) > 0, "refused")
+            spec.assert_str_eq(body_of(b), "a newcomer", "the newcomer is untouched")
+            spec.assert_str_eq(body_of(to), "two", "and beta is where it was")
+        }
+    }
+    fs.remove_tree(dir)
+    fs.remove_tree(dest)
+    return spec.run_summary(fw)
+}
+
 main() {
     rc = 0
     rc = rc + plans()
     rc = rc + applying()
     rc = rc + keeping()
+    rc = rc + undoing()
     return rc
 }
