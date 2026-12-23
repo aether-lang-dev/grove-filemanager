@@ -1,0 +1,98 @@
+// spec_checksums — against the digests everybody knows, and shasum's files.
+
+import std.spec
+import std.string
+import std.fs
+import std.os (exec)
+import checksums
+
+const ABC = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+made(base: string, names: string[], algo: string) -> *checksums.Sums {
+    paths = make([]string, names.len)
+    for (i = 0; i < names.len; i++) { paths[i] = "${base}/${names[i]}" }
+    s = checksums.sums_of(base, paths, algo)
+    checksums.sums_step(s, 0)
+    return s
+}
+
+checked(file: string) -> *checksums.Sums {
+    s = checksums.sums_from(file)
+    checksums.sums_step(s, 0)
+    return s
+}
+
+main() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-sums")
+    fs.mkdir_p("${dir}/in")
+    fs.write("${dir}/abc", "abc")
+    fs.write("${dir}/none", "")
+    fs.write("${dir}/in/two words.txt", "2")
+    fs.write("${dir}/in/back\\slash", "b")
+    fs.write("${dir}/in/new\nline", "n")
+
+    spec.describe(fw, "making them") {
+        spec.it("the published ones") callback {
+            one = make([]string, 2)
+            one[0] = "abc"
+            one[1] = "none"
+            s = made(dir, one, "sha256")
+            spec.assert_str_eq(checksums.sums_digest(s, 0), ABC, "abc")
+            spec.assert_str_eq(checksums.sums_digest(s, 1),
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "nothing at all")
+            s5 = made(dir, one, "sha512")
+            spec.assert_true(string.starts_with(checksums.sums_digest(s5, 0), "ddaf35a193617abacc417349ae204131") == 1, "sha512")
+        }
+        spec.it("a list shasum itself agrees with, odd names and all") callback {
+            all = make([]string, 2)
+            all[0] = "abc"
+            all[1] = "in"
+            s = made(dir, all, "sha256")
+            spec.assert_eq(checksums.sums_count(s), 4, "the folder is gone into")
+            fs.write("${dir}/SHA256SUMS", checksums.sums_text(s))
+            out, _oe = exec("cd '${dir}' && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1 && echo agreed")
+            spec.assert_true(string.contains(out, "agreed") == 1, "shasum -c")
+            c = checked("${dir}/SHA256SUMS")
+            spec.assert_str_eq(c.err, "", "read back whole")
+            spec.assert_eq(checksums.sums_tally(c, checksums.MATCHES), 4, "and all four match")
+        }
+        spec.it("one that is not there is said to be missing, and not written down") callback {
+            two = make([]string, 2)
+            two[0] = "abc"
+            two[1] = "gone"
+            s = made(dir, two, "sha256")
+            spec.assert_eq(checksums.sums_verdict(s, 1), checksums.MISSING, "missing")
+            spec.assert_str_eq(checksums.sums_text(s), "${ABC}  abc\n", "one line")
+        }
+    }
+
+    spec.describe(fw, "checking them") {
+        spec.it("a file that has changed, and one that has gone") callback {
+            fs.write("${dir}/mixed", "${ABC}  abc\n${ABC} *none\n${ABC}  gone\n")
+            c = checked("${dir}/mixed")
+            spec.assert_eq(checksums.sums_verdict(c, 0), checksums.MATCHES, "abc")
+            spec.assert_eq(checksums.sums_verdict(c, 1), checksums.DIFFERS, "none is not abc")
+            spec.assert_eq(checksums.sums_verdict(c, 2), checksums.MISSING, "gone")
+        }
+        spec.it("BSD's way, capitals, Windows line ends, and a bare digest") callback {
+            fs.write("${dir}/bsd", "SHA256 (abc) = ${ABC}\r\n# a remark\r\n\r\n${string.to_upper(ABC)}  abc\r\n")
+            c = checked("${dir}/bsd")
+            spec.assert_str_eq(c.err, "", "every line read")
+            spec.assert_eq(checksums.sums_tally(c, checksums.MATCHES), 2, "both")
+            fs.write("${dir}/abc.sha256", "${ABC}\n")
+            c2 = checked("${dir}/abc.sha256")
+            spec.assert_eq(checksums.sums_tally(c2, checksums.MATCHES), 1, "about the file it is named for")
+        }
+        spec.it("MD5 is not taken for a match or a failure, and prose is not a checksum") callback {
+            fs.write("${dir}/md5", "900150983cd24fb0d6963f7d28e17f72  abc\n")
+            spec.assert_eq(checksums.sums_verdict(checked("${dir}/md5"), 0), checksums.UNKNOWN, "unknown")
+            fs.write("${dir}/prose", "nothing to see here\n")
+            spec.assert_true(string.length(checked("${dir}/prose").err) > 0, "it says so")
+            fs.write("${dir}/half", "${ABC}  abc\nand some prose\n")
+            spec.assert_true(string.length(checked("${dir}/half").err) > 0, "even for one line of it")
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

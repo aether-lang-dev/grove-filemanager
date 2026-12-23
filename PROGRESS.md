@@ -552,6 +552,20 @@ what would happen (`renaming`, `syncing`, `packing`), a sheet that shows it
 
 Copies now keep their tags, which `fs.copy` leaves behind.
 
+## Step 11, two more — duplicates and checksums
+
+Both rest on `hashing`, which reads a megabyte at a time and can be told to
+stop, and both run in steps on a worker.
+
+- `duplicates` narrows by size, then by the first 64 KB, and reads whole only
+  what is still alike. Two names of one file are not duplicates, and the
+  insides of packages are not looked in. Nothing is marked to begin with, the
+  last of a set cannot be, and before anything goes to the trash both it and
+  the one being kept are looked at again. On Aether's source tree (7,710
+  files) it found the same 45 sets as a plain Python script, in half a second.
+- `checksums` writes what `shasum -c` reads, odd names included, and reads
+  that, BSD's `--tag` form, and a file holding one bare digest.
+
 ## Tests
 
 ```

@@ -44,8 +44,12 @@ What is left, in the plan's order:
   find and replace with expressions, case, a live preview, presets),
   **Synchronise folders** (the two panes compared; every row can be turned
   round, dropped or left) and **archives** (compress to zip or tar.gz,
-  extract zip, tar and tar.gz). Left: browsing an archive as a folder,
-  comparing two files, finding duplicates, checksums, the stash, bookmarks.
+  extract zip, tar and tar.gz). Then **Find duplicates** (by size, then
+  contents, below the folder; one of every set is always kept) and
+  **Checksums** (SHA-256, 384 and 512 for a selection, compared with a
+  pasted one, saved as `shasum` saves them, and verified from such a file).
+  Left: browsing an archive as a folder, comparing two files, the stash,
+  bookmarks.
 - **Step 12 — the job queue and operations panel**. Its first slice landed
   on 2026-12-23, ahead of step 11 because the power tools want it: every
   batch runs off the UI thread, one at a time, with a panel to pause and
@@ -59,7 +63,7 @@ What is left, in the plan's order:
 - **Step 13 — look and polish**: dark/light, the theme editor, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **163 unit specs and 106 driver specs** (105 green, one
+Suite at wrap-up: **176 unit specs and 111 driver specs** (110 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.

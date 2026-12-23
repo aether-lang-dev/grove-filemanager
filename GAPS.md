@@ -402,3 +402,12 @@ When `session` exported an `undo` it had imported, `session.undo(a)` in
 `explorer` was compiled as `ui.undo`, and failed on the count of arguments.
 Two small modules do not show it, so this is an observation and not yet a
 report. `undo_last` and `put_back_picked` are called that to stay clear.
+
+### MD5 and SHA-1 checksum files cannot be verified
+
+`std.cryptography` leaves both out on purpose, as they can be forged, and
+points to the `aether-extra-cryptography` package. Plenty of older downloads
+come with nothing else. Grove says such a line is "not checked", which is
+neither a match nor a failure.
+
+Nothing is missing upstream: taking on that package is Grove's to decide.

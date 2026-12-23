@@ -1,0 +1,136 @@
+// spec_duplicates — what is the same, what only looks it, and never the last.
+
+import std.spec
+import std.string
+import std.fs
+import std.os (setenv)
+import duplicates
+import fsops
+
+found(root: string, hidden: int) -> *duplicates.Dups {
+    d = duplicates.dups_new(root, hidden)
+    // In steps of a millisecond, as the window has it.
+    while duplicates.dup_finished(d) == 0 { duplicates.dup_step(d, 1) }
+    return d
+}
+
+row_of(d: *duplicates.Dups, path: string) -> int {
+    for (i = 0; i < duplicates.dup_rows(d); i++) {
+        if string.equals(duplicates.dup_path(d, i), path) == 1 { return i }
+    }
+    return -1
+}
+
+// n bytes: `fill` over and over, and then `tail`.
+long_text(fill: string, n: int, tail: string) -> string {
+    s = fill
+    while string.length(s) < n { s = string.concat(s, s) }
+    return string.concat(string.substring(s, 0, n), tail)
+}
+
+main() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-dups")
+    _se = setenv("GROVE_TRASH", "${dir}/bin")
+    if string.equals(fsops.trash_dir(), "${dir}/bin") == 0 { return 1 }
+    r = "${dir}/r"
+    fs.mkdir_p("${r}/sub/deeper")
+    fs.mkdir_p("${r}/Thing.app")
+    fs.write("${r}/a.txt", "the same words")
+    sleep(1100)
+    fs.write("${r}/sub/b.txt", "the same words")
+    fs.write("${r}/sub/deeper/c.txt", "the same words")
+    fs.write("${r}/other.txt", "not the same w")
+    fs.write("${r}/empty1", "")
+    fs.write("${r}/empty2", "")
+    fs.write("${r}/Thing.app/a.txt", "the same words")
+    fs.write("${r}/.hid", "the same words")
+    // Alike for the first 64 KB and more, and not at the end.
+    fs.write("${r}/big1", long_text("0123456789", 200000, "x"))
+    fs.write("${r}/big2", long_text("0123456789", 200000, "x"))
+    fs.write("${r}/big3", long_text("0123456789", 200000, "y"))
+    _h = fs.hard_link("${r}/a.txt", "${r}/z second name")
+    _s = fs.symlink("a.txt", "${r}/link")
+
+    spec.describe(fw, "finding them") {
+        spec.it("by what is in them, wherever they are, the biggest waste first") callback {
+            d = found(r, 0)
+            spec.assert_eq(duplicates.dup_sets(d), 2, "two sets")
+            spec.assert_eq(duplicates.dup_rows(d), 5, "big1 big2, a b c")
+            spec.assert_str_eq(duplicates.dup_path(d, 0), "${r}/big1", "the big ones first")
+            spec.assert_eq(row_of(d, "${r}/big3"), -1, "one byte apart at the end is not the same")
+            spec.assert_eq(row_of(d, "${r}/other.txt"), -1, "nor is one size")
+        }
+        spec.it("not links, not a second name for one file, not empty ones, not in an app") callback {
+            d = found(r, 0)
+            spec.assert_eq(row_of(d, "${r}/link"), -1, "the link")
+            names = 0
+            if row_of(d, "${r}/a.txt") >= 0 { names = names + 1 }
+            if row_of(d, "${r}/z second name") >= 0 { names = names + 1 }
+            spec.assert_eq(names, 1, "one of its two names")
+            spec.assert_eq(row_of(d, "${r}/empty1"), -1, "the empty one")
+            spec.assert_eq(row_of(d, "${r}/Thing.app/a.txt"), -1, "the app's")
+            spec.assert_eq(d.packages, 1, "and it says it passed one over")
+            spec.assert_eq(row_of(d, "${r}/.hid"), -1, "hidden files only when asked")
+            spec.assert_true(row_of(found(r, 1), "${r}/.hid") >= 0, "and then it is there")
+        }
+        spec.it("stops when told") callback {
+            d = duplicates.dups_new(r, 0)
+            duplicates.dup_stop(d)
+            duplicates.dup_step(d, 0)
+            spec.assert_eq(duplicates.dup_finished(d), 1, "finished")
+            spec.assert_eq(duplicates.dup_rows(d), 0, "with nothing to choose from")
+        }
+    }
+
+    spec.describe(fw, "choosing") {
+        spec.it("nothing is marked to begin with, and the last of a set cannot be") callback {
+            d = found(r, 0)
+            spec.assert_eq(duplicates.dup_picked(d), 0, "none")
+            spec.assert_eq(duplicates.dup_flip(d, 0), 1, "the first can go")
+            spec.assert_eq(duplicates.dup_flip(d, 1), 0, "then the second cannot")
+            spec.assert_eq(duplicates.dup_picked(d), 1, "one")
+            spec.assert_eq(duplicates.dup_freed(d) as int, 200001, "its size is what is freed")
+        }
+        spec.it("keeps the oldest, or the newest") callback {
+            d = found(r, 0)
+            duplicates.dup_keep(d, duplicates.KEEP_OLDEST)
+            spec.assert_eq(duplicates.dup_picked(d), 3, "all but one of each")
+            i = row_of(d, "${r}/a.txt")
+            if i < 0 { i = row_of(d, "${r}/z second name") }
+            spec.assert_eq(duplicates.dup_marked(d, i), 0, "a.txt is the oldest")
+            duplicates.dup_keep(d, duplicates.KEEP_NEWEST)
+            spec.assert_eq(duplicates.dup_marked(d, i), 1, "and not the newest")
+            duplicates.dup_keep(d, duplicates.KEEP_ALL)
+            spec.assert_eq(duplicates.dup_picked(d), 0, "none again")
+        }
+    }
+
+    spec.describe(fw, "letting them go") {
+        spec.it("holds back when the one to keep has changed since") callback {
+            d = found(r, 0)
+            _f = duplicates.dup_flip(d, row_of(d, "${r}/big1"))
+            fs.write("${r}/big2", "something else by now")
+            p, held = duplicates.dup_plan(d)
+            spec.assert_eq(p.n, 0, "big1 is the only one left, so it stays")
+            spec.assert_eq(held, 1, "and it says it held one back")
+        }
+        spec.it("to the trash, and back") callback {
+            d = found(r, 0)
+            duplicates.dup_keep(d, duplicates.KEEP_OLDEST)
+            p, held = duplicates.dup_plan(d)
+            spec.assert_eq(held, 0, "none held")
+            w, err = fsops.apply(p, null)
+            spec.assert_str_eq(err, "", "no error")
+            spec.assert_eq(w, 2, "b and c")
+            spec.assert_eq(fs.exists("${r}/a.txt"), 1, "a is kept")
+            spec.assert_eq(fs.exists("${r}/sub/b.txt"), 0, "b went")
+            spec.assert_eq(duplicates.dup_sets(found(r, 0)), 0, "and none are left")
+            _w2, err2 = fsops.apply(fsops.inverse(p), null)
+            spec.assert_str_eq(err2, "", "undone")
+            spec.assert_eq(fs.exists("${r}/sub/deeper/c.txt"), 1, "c is back")
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

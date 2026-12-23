@@ -1853,6 +1853,12 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Compress to tar.gz", "", || { sheets.pack_selected(session.shell_active(shell), ".tar.gz") }))
     register(c, "tools.unpack", "Extract here", "", "Tools",
         ui.command("Extract here", "", || { sheets.unpack_selected(session.shell_active(shell)) }))
+    register(c, "tools.duplicates", "Find duplicates…", "", "Tools",
+        ui.command("Find duplicates…", "", || { sheets.dups_sheet(session.shell_active(shell)) }))
+    register(c, "tools.checksums", "Checksums…", "", "Tools",
+        ui.command("Checksums…", "", || { sheets.sums_sheet(session.shell_active(shell)) }))
+    register(c, "tools.verify", "Verify checksums…", "", "Tools",
+        ui.command("Verify checksums…", "", || { sheets.verify_sheet(session.shell_active(shell)) }))
     register(c, "edit.undo", "Undo", "Cmd+Z", "Edit",
         ui.command("Undo", "Cmd+Z", || { session.undo_last(session.shell_active(shell)) }))
     register(c, "file.job_pause", "Pause or resume the job", "", "File",

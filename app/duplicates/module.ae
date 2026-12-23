@@ -1,0 +1,386 @@
+// duplicates — files with the same contents, wherever they are below a
+// folder.
+//
+// By size first, since files of different sizes cannot be the same; then by
+// the hash of their first 64 KB; and only what is still alike is read whole.
+// It runs in steps, so a worker can do a big folder a piece at a time.
+//
+// Not duplicates: empty files, links, and two names of one file (hard
+// links), since dropping one of those frees nothing. The insides of packages
+// (an app, a photo library) are not looked in: a file missing from one of
+// those breaks it.
+//
+// One of every set is always kept: marking the last is refused, and
+// `dup_plan` looks again before it says what may go.
+
+exports(
+    Dups, dups_new, dup_step, dup_finished, dup_stop, dup_progress,
+    dup_rows, dup_group, dup_path, dup_size, dup_mtime, dup_marked,
+    dup_first, dup_sets, dup_flip, dup_keep, dup_freed, dup_picked, dup_plan,
+    KEEP_ALL, KEEP_OLDEST, KEEP_NEWEST
+)
+
+import std.fs
+import std.string
+import std.map
+import std.list
+import std.sort
+import std.time
+import model
+import hashing
+import fsops
+
+const HEAD = 65536
+
+const KEEP_ALL = 0
+const KEEP_OLDEST = 1
+const KEEP_NEWEST = 2
+
+const WALKING = 0
+const HEADS = 1            // hashing the first 64 KB of each that shares a size
+const WHOLE = 2            // and all of each that is still alike
+const DONE = 3
+
+struct File {
+    path: string
+    size: long
+    mtime: long
+    key: string            // what it is alike by, so far; "" when it is not
+    group: int             // its set, once they are known
+    marked: int            // 1 to put in the trash
+}
+
+struct Dups {
+    root: string
+    hidden: int
+    stage: int
+    dirs: ptr              // a list: folders still to look in
+    files: File[]
+    n: int
+    at: int                // the next file to hash
+    todo: int              // how many this stage hashes
+    did: int
+    sets: int
+    unread: int            // folders and files that could not be read
+    packages: int          // packages passed over
+    halt: *hashing.Halt
+}
+
+dups_new(root: string, hidden: int) -> *Dups {
+    d = heap.new(Dups)
+    d.root = root
+    d.hidden = hidden
+    d.stage = WALKING
+    d.dirs = list.list_new()
+    list.list_add(d.dirs, string.concat(root, ""))
+    d.files = make([]File, 256)
+    d.n = 0
+    d.at = 0
+    d.todo = 0
+    d.did = 0
+    d.sets = 0
+    d.unread = 0
+    d.packages = 0
+    d.halt = hashing.halt_new()
+    return d
+}
+
+dup_finished(d: *Dups) -> int {
+    if d.stage == DONE || d.halt.on == 1 { return 1 }
+    return 0
+}
+
+dup_stop(d: *Dups) { d.halt.on = 1 }
+
+// Where it has got to, in words. Read between steps.
+dup_progress(d: *Dups) -> string {
+    if d.stage == WALKING { return "Looking: ${d.n} files so far" }
+    if d.stage == DONE { return "" }
+    what = "Comparing"
+    if d.stage == HEADS { what = "Narrowing down" }
+    return "${what}: ${d.did} of ${d.todo}"
+}
+
+// Work for about `budget_ms`; 0 is to the end.
+dup_step(d: *Dups, budget_ms: int) {
+    start = time.now_ms()
+    while dup_finished(d) == 0 {
+        if d.stage == WALKING {
+            if list.list_size(d.dirs) == 0 {
+                size_keys(d)
+                narrow(d, HEADS)
+            } else { walk_one(d) }
+        } else if d.at >= d.n {
+            if d.stage == HEADS { narrow(d, WHOLE) } else { settle(d) }
+        } else {
+            hash_one(d)
+        }
+        if budget_ms > 0 && time.now_ms() - start > budget_ms { return }
+    }
+}
+
+// The last folder on the pile: its files into the list, its folders onto the
+// pile.
+walk_one(d: *Dups) {
+    last = list.list_size(d.dirs) - 1
+    got, _ge = list.get_string(d.dirs, last)
+    dir = string.concat(got, "")
+    list.list_remove(d.dirs, last)
+    lst, err = fs.list_dir(dir)
+    if string.length(err) != 0 { d.unread = d.unread + 1; return }
+    for (i = 0; i < fs.dir_list_count(lst); i++) {
+        name = string.concat(fs.dir_list_get(lst, i), "")
+        if d.hidden == 0 && string.starts_with(name, ".") == 1 { continue }
+        path = model.join(dir, name)
+        k, size, mtime, serr = fs.file_stat(path)
+        if string.length(serr) != 0 { d.unread = d.unread + 1; continue }
+        if k == model.KIND_DIR {
+            if package(name) == 1 { d.packages = d.packages + 1 }
+            else { list.list_add(d.dirs, path) }
+            continue
+        }
+        if k != model.KIND_FILE || size == 0 { continue }
+        if d.n >= d.files.len {
+            wider = make([]File, d.n * 2)
+            for (j = 0; j < d.n; j++) { wider[j] = d.files[j] }
+            d.files = wider
+        }
+        d.files[d.n] = File { path: path, size: size, mtime: mtime, key: "", group: -1, marked: 0 }
+        d.n = d.n + 1
+    }
+    fs.dir_list_free(lst)
+}
+
+package(name: string) -> int {
+    low = string.to_lower(name)
+    ends = [".app", ".framework", ".bundle", ".photoslibrary", ".plugin", ".kext",
+        ".xcodeproj", ".musiclibrary", ".tvlibrary", ".fcpbundle", ".logicx", ".rtfd"]
+    for (i = 0; i < ends.len; i++) {
+        if string.ends_with(low, ends[i]) == 1 { return 1 }
+    }
+    return 0
+}
+
+size_keys(d: *Dups) {
+    for (i = 0; i < d.n; i++) { d.files[i].key = "${d.files[i].size}" }
+}
+
+// Drop everything whose key nobody else has, and start the next stage on
+// what is left.
+narrow(d: *Dups, stage: int) {
+    alike(d)
+    if stage == HEADS { one_name_each(d); alike(d) }
+    d.stage = stage
+    d.at = 0
+    d.did = 0
+    d.todo = d.n
+    if d.n == 0 { d.stage = DONE }
+}
+
+alike(d: *Dups) {
+    once = map.map_new()
+    more = map.map_new()
+    for (i = 0; i < d.n; i++) {
+        k = d.files[i].key
+        if string.length(k) == 0 { continue }
+        if map.map_has(once, k) == 1 { map.map_put(more, k, "1") }
+        else { map.map_put(once, k, "1") }
+    }
+    kept = 0
+    for (i = 0; i < d.n; i++) {
+        k = d.files[i].key
+        if string.length(k) == 0 { continue }
+        if map.map_has(more, k) == 0 { continue }
+        d.files[kept] = d.files[i]
+        kept = kept + 1
+    }
+    d.n = kept
+    map.map_free(once)
+    map.map_free(more)
+}
+
+// Of the names one file has, keep the first met.
+one_name_each(d: *Dups) {
+    seen = map.map_new()
+    for (i = 0; i < d.n; i++) {
+        st, k, _e = fs.stat(d.files[i].path, 0)
+        if k != fs.KIND_OK { d.files[i].key = ""; continue }
+        id = "${st.dev}:${st.ino}"
+        if map.map_has(seen, id) == 1 { d.files[i].key = "" }
+        else { map.map_put(seen, id, "1") }
+    }
+    map.map_free(seen)
+}
+
+hash_one(d: *Dups) {
+    i = d.at
+    d.at = i + 1
+    f = d.files[i]
+    // The first 64 KB of a file no longer than that was all of it.
+    if d.stage == WHOLE && f.size <= HEAD { d.did = d.did + 1; return }
+    var most: long = 0
+    if d.stage == HEADS { most = HEAD }
+    sum, err = hashing.hash_file(f.path, "sha256", most, d.halt)
+    if d.halt.on == 1 { return }
+    if string.length(err) != 0 {
+        d.unread = d.unread + 1
+        d.files[i].key = ""
+    } else {
+        d.files[i].key = "${f.size}:${sum}"
+    }
+    d.did = d.did + 1
+}
+
+// The sets are known: number them, the one that wastes most first, and put
+// their files together, by path.
+settle(d: *Dups) {
+    alike(d)
+    at = map.map_new()
+    count = make([]int, d.n + 1)
+    size = make([]long, d.n + 1)
+    sets = 0
+    for (i = 0; i < d.n; i++) {
+        k = d.files[i].key
+        g = sets
+        if map.map_has(at, k) == 1 {
+            v, _ve = map.get_string(at, k)
+            num, _ne = string.to_int(v)
+            g = num
+        } else {
+            map.map_put(at, k, "${sets}")
+            size[sets] = d.files[i].size
+            sets = sets + 1
+        }
+        count[g] = count[g] + 1
+        d.files[i].group = g
+    }
+    map.map_free(at)
+    // Sorted by a key in words with the number on its end: std.sort takes a
+    // plain function, which could not see these arrays.
+    order = make([]string, sets)
+    for (i = 0; i < sets; i++) {
+        order[i] = "${wide(9000000000000000000 - size[i] * (count[i] - 1))}\t${i}"
+    }
+    sort.strings(order)
+    place = make([]int, sets)
+    for (i = 0; i < sets; i++) { place[tail_of(order[i])] = i }
+    rows = make([]string, d.n)
+    for (i = 0; i < d.n; i++) {
+        d.files[i].group = place[d.files[i].group]
+        rows[i] = "${wide(d.files[i].group)}${d.files[i].path}\t${i}"
+    }
+    sort.strings(rows)
+    out = make([]File, d.n + 1)
+    for (i = 0; i < d.n; i++) { out[i] = d.files[tail_of(rows[i])] }
+    d.files = out
+    d.sets = sets
+    d.stage = DONE
+}
+
+// A number wide enough that sorting it as text sorts it as a number.
+wide(n: long) -> string {
+    s = "${n}"
+    return "${string.substring("0000000000000000000", 0, 19 - string.length(s))}${s}"
+}
+
+// The number after the last tab.
+tail_of(key: string) -> int {
+    i = string.length(key) - 1
+    while i >= 0 && string.char_at(key, i) != 9 { i = i - 1 }
+    n, _e = string.to_int(string.substring(key, i + 1, string.length(key)))
+    return n
+}
+
+// ── Reading it, and choosing ─────────────────────────────────────────
+
+dup_rows(d: *Dups) -> int {
+    if d.stage != DONE { return 0 }
+    return d.n
+}
+dup_sets(d: *Dups) -> int { return d.sets }
+dup_group(d: *Dups, i: int) -> int { return d.files[i].group }
+dup_path(d: *Dups, i: int) -> string { return d.files[i].path }
+dup_size(d: *Dups, i: int) -> long { return d.files[i].size }
+dup_mtime(d: *Dups, i: int) -> long { return d.files[i].mtime }
+dup_marked(d: *Dups, i: int) -> int { return d.files[i].marked }
+dup_first(d: *Dups, i: int) -> int {
+    if i == 0 { return 1 }
+    if d.files[i].group != d.files[i - 1].group { return 1 }
+    return 0
+}
+
+dup_picked(d: *Dups) -> int {
+    n = 0
+    for (i = 0; i < d.n; i++) { n = n + d.files[i].marked }
+    return n
+}
+
+dup_freed(d: *Dups) -> long {
+    var n: long = 0
+    for (i = 0; i < d.n; i++) { if d.files[i].marked == 1 { n = n + d.files[i].size } }
+    return n
+}
+
+// Mark a file, or take the mark off. 0 when it is the last of its set not
+// marked, which stays.
+dup_flip(d: *Dups, i: int) -> int {
+    if d.files[i].marked == 1 { d.files[i].marked = 0; return 1 }
+    for (j = 0; j < d.n; j++) {
+        if j == i || d.files[j].group != d.files[i].group { continue }
+        if d.files[j].marked == 0 { d.files[i].marked = 1; return 1 }
+    }
+    return 0
+}
+
+// Mark all but one of every set, or none at all.
+dup_keep(d: *Dups, how: int) {
+    from = 0
+    while from < d.n {
+        to = from
+        best = from
+        while to < d.n {
+            if d.files[to].group != d.files[from].group { break }
+            if how == KEEP_OLDEST && d.files[to].mtime < d.files[best].mtime { best = to }
+            if how == KEEP_NEWEST && d.files[to].mtime > d.files[best].mtime { best = to }
+            to = to + 1
+        }
+        for (i = from; i < to; i++) {
+            d.files[i].marked = 1
+            if how == KEEP_ALL || i == best { d.files[i].marked = 0 }
+        }
+        from = to
+    }
+}
+
+// What is marked, as a plan for the trash, and how many were held back. It
+// may be a while since they were read, so a set goes only if one that is to
+// be kept is still there and as it was, and a file goes only if it is too.
+dup_plan(d: *Dups) -> (*fsops.Plan, int) {
+    p = fsops.plan_new()
+    held = 0
+    from = 0
+    while from < d.n {
+        to = from
+        safe = 0
+        while to < d.n {
+            if d.files[to].group != d.files[from].group { break }
+            if d.files[to].marked == 0 && as_it_was(d.files[to]) == 1 { safe = 1 }
+            to = to + 1
+        }
+        for (i = from; i < to; i++) {
+            if d.files[i].marked == 0 { continue }
+            if safe == 1 && as_it_was(d.files[i]) == 1 {
+                fsops.plan_add(p, fsops.OP_TRASH, d.files[i].path, "", fsops.CLASH_NONE)
+            } else { held = held + 1 }
+        }
+        from = to
+    }
+    return p, held
+}
+
+as_it_was(f: File) -> int {
+    k, size, mtime, err = fs.file_stat(f.path)
+    if string.length(err) != 0 || k != model.KIND_FILE { return 0 }
+    if size != f.size || mtime != f.mtime { return 0 }
+    return 1
+}

@@ -5,7 +5,8 @@
 // step to undo. The working-out is in a module of its own beside this one,
 // with no window in it, which is where its rules are tested.
 
-exports(rename_sheet, sync_sheet, pack_selected, unpack_selected)
+exports(rename_sheet, sync_sheet, pack_selected, unpack_selected,
+    dups_sheet, sums_sheet, verify_sheet)
 
 import std.string
 import std.list
@@ -17,6 +18,8 @@ import session
 import renaming
 import syncing
 import packing
+import duplicates
+import checksums
 import fsops
 import model
 
@@ -541,5 +544,395 @@ sync_style(s: *SyncSheet, r: int, c: int) -> string {
     st = syncing.sync_state(s.sync, i)
     if c == 1 && st == syncing.LEFT_NEWER { return "font-weight: bold" }
     if c == 3 && st == syncing.RIGHT_NEWER { return "font-weight: bold" }
+    return ""
+}
+
+// How long a worker goes on before the window hears how far it has got.
+const STEP_MS = 120
+
+// ── Find duplicates ──────────────────────────────────────────────────
+
+struct DupsSheet {
+    app: *session.App
+    root: string
+    dups: *duplicates.Dups // the worker's during a step, the window's between
+    grid: ptr
+    line: ui.Widget
+}
+
+dups_sheet(app: *session.App) {
+    s = heap.new(DupsSheet)
+    s.app = app
+    s.root = string.concat(app.path, "")
+    s.dups = duplicates.dups_new(s.root, app.show_hidden)
+    s.grid = null
+    s.line = ui.NO_WIDGET
+
+    sh = ui.sheet_create("Find duplicates", 900, 560)
+    body = vstack(8) {
+        text("In ${s.root} and everything below it")
+        hstack(8) {
+            height(30)
+            btn("Keep the oldest") callback { dups_choose(s, duplicates.KEEP_OLDEST) }
+            btn("Keep the newest") callback { dups_choose(s, duplicates.KEEP_NEWEST) }
+            btn("Keep them all") callback { dups_choose(s, duplicates.KEEP_ALL) }
+            spacer()
+        }
+        g = ui.datagrid(0, 5, 0, 0, 0) {
+            ui.cells() callback |r: int, c: int| { return dups_cell(s, r, c) }
+            ui.headers() callback |c: int| {
+                if c == 0 { return "Click to change" }
+                if c == 1 { return "Name" }
+                if c == 2 { return "Folder" }
+                if c == 3 { return "Size" }
+                return "Modified"
+            }
+            ui.cell_style() callback |r: int, c: int| { return dups_style(s, r) }
+            ui.on_cell_click() callback |r: int, c: int| {
+                if c == 0 && r >= 0 && r < duplicates.dup_rows(s.dups) {
+                    if duplicates.dup_flip(s.dups, r) == 0 {
+                        ui.set_text(s.line, "The last one of a set is kept")
+                        return
+                    }
+                    _g = ui.datagrid_refresh(s.grid)
+                    dups_say(s)
+                }
+            }
+        }
+        _w0 = ui.datagrid_set_col_width(g, 0, 120)
+        _w1 = ui.datagrid_set_col_width(g, 1, 240)
+        _w2 = ui.datagrid_set_col_width(g, 2, 290)
+        _w3 = ui.datagrid_set_col_width(g, 3, 80)
+        _w4 = ui.datagrid_set_col_width(g, 4, 120)
+        s.grid = g
+        hstack(8) {
+            height(34)
+            tl = text("")
+            s.line = tl
+            spacer()
+            btn("Cancel") callback {
+                duplicates.dup_stop(s.dups)
+                ui.sheet_dismiss(sh)
+            }
+            btn("Move to the trash") callback {
+                if duplicates.dup_rows(s.dups) == 0 { return }
+                if duplicates.dup_picked(s.dups) > 0 {
+                    plan, held = duplicates.dup_plan(s.dups)
+                    if plan.n == 0 {
+                        ui.set_text(s.line, "They have changed since they were compared: look again")
+                    } else {
+                        if held > 0 {
+                            plan.title = "Moved to the trash ${plan.n} items; ${held} had changed and stayed"
+                        }
+                        ui.sheet_dismiss(sh)
+                        session.queue_plan(app, plan, 0, 0)
+                    }
+                }
+            }
+        }
+    }
+    _in = ui.content_inset(body)
+    ui.sheet_set_body(sh, body)
+    ui.sheet_present(sh)
+    ui.set_text(s.line, "Looking…")
+    dups_post(s as ptr)
+}
+
+dups_post(sp: @keep ptr) {
+    job = ui.background(|| {
+        s = sp as *DupsSheet
+        duplicates.dup_step(s.dups, STEP_MS)
+        return null
+    }) callback |_r: ptr| { dups_landed(sp) }
+    if job == 0 {
+        s = sp as *DupsSheet
+        duplicates.dup_step(s.dups, 0)
+        dups_landed(sp)
+    }
+}
+
+dups_landed(sp: @keep ptr) {
+    s = sp as *DupsSheet
+    // Cancelled: the sheet has gone, and its widgets with it.
+    if s.dups.halt.on == 1 { return }
+    if duplicates.dup_finished(s.dups) == 0 {
+        ui.set_text(s.line, duplicates.dup_progress(s.dups))
+        dups_post(sp)
+        return
+    }
+    _g = ui.datagrid_set_rows(s.grid, duplicates.dup_rows(s.dups))
+    _g2 = ui.datagrid_refresh(s.grid)
+    dups_say(s)
+}
+
+dups_choose(s: *DupsSheet, how: int) {
+    if duplicates.dup_rows(s.dups) == 0 { return }
+    duplicates.dup_keep(s.dups, how)
+    _g = ui.datagrid_refresh(s.grid)
+    dups_say(s)
+}
+
+dups_say(s: *DupsSheet) {
+    d = s.dups
+    said = "No duplicates"
+    if duplicates.dup_rows(d) > 0 {
+        freed = model.format_size(duplicates.dup_freed(d), s.app.shared.size_units)
+        many = "s"
+        if duplicates.dup_sets(d) == 1 { many = "" }
+        said = "${duplicates.dup_sets(d)} set${many}, ${duplicates.dup_rows(d)} files · ${duplicates.dup_picked(d)} to the trash, ${freed}"
+    }
+    if d.unread > 0 { said = "${said} · ${d.unread} could not be read" }
+    if d.packages > 0 { said = "${said} · ${d.packages} packages not looked in" }
+    if d.hidden == 0 { said = "${said} · nor hidden files" }
+    ui.set_text(s.line, said)
+}
+
+dups_cell(s: *DupsSheet, r: int, c: int) -> string {
+    if r < 0 || r >= duplicates.dup_rows(s.dups) { return "" }
+    path = duplicates.dup_path(s.dups, r)
+    if c == 0 {
+        if duplicates.dup_marked(s.dups, r) == 1 { return "to the trash" }
+        return "keep"
+    }
+    if c == 1 { return fs.path_basename(path) }
+    if c == 2 {
+        dir = fs.path_dirname(path)
+        if string.equals(dir, s.root) == 1 { return "." }
+        n = string.length(s.root)
+        if string.ends_with(s.root, "/") == 0 { n = n + 1 }
+        return string.substring(dir, n, string.length(dir))
+    }
+    if c == 3 { return model.format_size(duplicates.dup_size(s.dups, r), s.app.shared.size_units) }
+    return model.format_date(duplicates.dup_mtime(s.dups, r), time.now_ms() / 1000)
+}
+
+// Every other set is shaded, so where one ends can be seen.
+dups_style(s: *DupsSheet, r: int) -> string {
+    if r < 0 || r >= duplicates.dup_rows(s.dups) { return "" }
+    if duplicates.dup_marked(s.dups, r) == 1 { return "color: #b00020; background-color: #fdecea" }
+    if duplicates.dup_group(s.dups, r) % 2 == 0 { return "background-color: #eef2f7" }
+    return ""
+}
+
+// ── Checksums ────────────────────────────────────────────────────────
+//
+// One window for both: making them for what is selected, and checking the
+// files a list of them names.
+
+struct SumsSheet {
+    app: *session.App
+    base: string
+    paths: string[]
+    file: string           // the list being checked, or ""
+    algo: string
+    sums: *checksums.Sums
+    pasted: string
+    rows: int              // how many the grid has: the worker may be adding more
+    grid: ptr
+    line: ui.Widget
+    kind: ui.Widget
+}
+
+sums_sheet(app: *session.App) {
+    paths = paths_array(session.selected_paths(app))
+    if paths.len == 0 {
+        session.set_message(app, "Select what to make checksums of first")
+        return
+    }
+    sums_open(app, paths, "")
+}
+
+verify_sheet(app: *session.App) {
+    paths = paths_array(session.selected_paths(app))
+    if paths.len != 1 {
+        session.set_message(app, "Select one file of checksums first")
+        return
+    }
+    sums_open(app, paths, paths[0])
+}
+
+sums_open(app: *session.App, paths: string[], file: string) {
+    s = heap.new(SumsSheet)
+    s.app = app
+    s.base = string.concat(app.path, "")
+    s.paths = paths
+    s.file = file
+    s.algo = "sha256"
+    s.sums = null
+    s.pasted = ""
+    s.rows = 0
+    s.grid = null
+    s.line = ui.NO_WIDGET
+    s.kind = ui.NO_WIDGET
+    checking = 0
+    title = "Checksums"
+    if string.length(file) > 0 { checking = 1; title = "Verify checksums" }
+
+    sh = ui.sheet_create(title, 900, 480)
+    body = vstack(8) {
+        if checking == 1 {
+            text("What ${fs.path_basename(file)} says, against the files")
+        } else {
+            hstack(8) {
+                height(30)
+                b = btn("SHA-256") callback {
+                    if string.equals(s.algo, "sha256") == 1 { s.algo = "sha512" }
+                    else if string.equals(s.algo, "sha512") == 1 { s.algo = "sha384" }
+                    else { s.algo = "sha256" }
+                    l = "SHA-256"
+                    if string.equals(s.algo, "sha512") == 1 { l = "SHA-512" }
+                    if string.equals(s.algo, "sha384") == 1 { l = "SHA-384" }
+                    ui.set_button_label(s.kind, l)
+                    sums_run(s)
+                }
+                s.kind = b
+                f = textfield("paste a checksum to compare") callback |v: string| {
+                    s.pasted = string.concat(v, "")
+                    sums_say(s)
+                }
+                ui.weight(f as int, 1)
+            }
+        }
+        g = ui.datagrid(0, 3, 0, 0, 0) {
+            ui.cells() callback |r: int, c: int| { return sums_cell(s, r, c) }
+            ui.headers() callback |c: int| {
+                if c == 0 { return "Name" }
+                if c == 1 { return "" }
+                return "Checksum"
+            }
+            ui.cell_style() callback |r: int, c: int| { return sums_style(s, r, c) }
+        }
+        _w0 = ui.datagrid_set_col_width(g, 0, 260)
+        _w1 = ui.datagrid_set_col_width(g, 1, 110)
+        _w2 = ui.datagrid_set_col_width(g, 2, 490)
+        s.grid = g
+        hstack(8) {
+            height(34)
+            tl = text("")
+            s.line = tl
+            spacer()
+            if checking == 0 {
+                btn("Copy") callback {
+                    if checksums.sums_finished(s.sums) == 1 {
+                        ui.clipboard_write(checksums.sums_text(s.sums))
+                        ui.set_text(s.line, "Copied")
+                    }
+                }
+                btn("Save") callback {
+                    // Not while some are still to come: half a list looks
+                    // like a whole one.
+                    if checksums.sums_finished(s.sums) == 1 {
+                        name = session.save_text(app, s.base,
+                            checksums.sums_file_name(s.sums, s.algo), checksums.sums_text(s.sums))
+                        if string.length(name) > 0 { ui.set_text(s.line, "Saved as ${name}") }
+                        else { ui.set_text(s.line, "It could not be saved here") }
+                    }
+                }
+            }
+            btn("Close") callback {
+                checksums.sums_stop(s.sums)
+                ui.sheet_dismiss(sh)
+            }
+        }
+    }
+    _in = ui.content_inset(body)
+    ui.sheet_set_body(sh, body)
+    ui.sheet_present(sh)
+    sums_run(s)
+}
+
+// From the beginning, by whatever kind is chosen now.
+sums_run(s: *SumsSheet) {
+    if s.sums != null { checksums.sums_stop(s.sums) }
+    s.sums = null
+    ui.set_text(s.line, "Looking…")
+    s.rows = 0
+    _g = ui.datagrid_set_rows(s.grid, 0)
+    if string.length(s.file) > 0 { s.sums = checksums.sums_from(s.file) }
+    else { s.sums = checksums.sums_of(s.base, s.paths, s.algo) }
+    sums_post(s as ptr, s.sums as ptr)
+}
+
+sums_post(sp: @keep ptr, xp: @keep ptr) {
+    job = ui.background(|| {
+        checksums.sums_step(xp as *checksums.Sums, STEP_MS)
+        return null
+    }) callback |_r: ptr| { sums_landed(sp, xp) }
+    if job == 0 {
+        checksums.sums_step(xp as *checksums.Sums, 0)
+        sums_landed(sp, xp)
+    }
+}
+
+sums_landed(sp: @keep ptr, xp: @keep ptr) {
+    x = xp as *checksums.Sums
+    // Closed, or begun again by another kind.
+    if x.halt.on == 1 { return }
+    s = sp as *SumsSheet
+    s.rows = checksums.sums_count(x)
+    _g = ui.datagrid_set_rows(s.grid, s.rows)
+    _g2 = ui.datagrid_refresh(s.grid)
+    sums_say(s)
+    if checksums.sums_finished(x) == 0 { sums_post(sp, xp) }
+}
+
+sums_say(s: *SumsSheet) {
+    x = s.sums
+    n = checksums.sums_count(x)
+    if checksums.sums_finished(x) == 0 {
+        ui.set_text(s.line, "${checksums.sums_done(x)} of ${n}")
+        return
+    }
+    missing = checksums.sums_tally(x, checksums.MISSING)
+    if x.checking == 1 {
+        good = checksums.sums_tally(x, checksums.MATCHES)
+        bad = checksums.sums_tally(x, checksums.DIFFERS)
+        odd = checksums.sums_tally(x, checksums.UNKNOWN)
+        said = "${good} of ${n} match"
+        if n > 0 && good == n && string.length(x.err) == 0 {
+            said = "All ${n} match"
+            if n == 1 { said = "It matches" }
+        }
+        if bad > 0 { said = "${said} · ${bad} DO NOT MATCH" }
+        if missing > 0 { said = "${said} · ${missing} missing or unreadable" }
+        if odd > 0 { said = "${said} · ${odd} MD5 or SHA-1, which Grove does not check" }
+        if string.length(x.err) > 0 { said = "${said} · ${x.err}" }
+        ui.set_text(s.line, said)
+        return
+    }
+    said = "${n - missing} made"
+    if missing > 0 { said = "${said} · ${missing} missing or unreadable" }
+    if string.length(string.trim(s.pasted)) > 0 {
+        want = checksums.clean_digest(s.pasted)
+        if string.length(want) == 0 { said = "What is pasted is not a checksum" }
+        else {
+            at = checksums.sums_matching(x, want)
+            if at >= 0 { said = "It is ${checksums.sums_name(x, at)}'s: they match" }
+            else { said = "It matches none of these" }
+        }
+    }
+    ui.set_text(s.line, said)
+}
+
+sums_cell(s: *SumsSheet, r: int, c: int) -> string {
+    if s.sums == null { return "" }
+    if r < 0 || r >= s.rows { return "" }
+    if c == 0 { return checksums.sums_name(s.sums, r) }
+    if c == 2 { return checksums.sums_digest(s.sums, r) }
+    v = checksums.sums_verdict(s.sums, r)
+    if v == checksums.MATCHES { return "matches" }
+    if v == checksums.DIFFERS { return "DIFFERENT" }
+    if v == checksums.MISSING { return "missing" }
+    if v == checksums.UNKNOWN { return "not checked" }
+    if v == checksums.WAITING { return "…" }
+    return ""
+}
+
+sums_style(s: *SumsSheet, r: int, c: int) -> string {
+    if s.sums == null { return "" }
+    if r < 0 || r >= s.rows { return "" }
+    v = checksums.sums_verdict(s.sums, r)
+    if v == checksums.DIFFERS || v == checksums.MISSING { return "color: #b00020; background-color: #fdecea" }
+    if v == checksums.MATCHES && c == 1 { return "color: #1b6e2e; font-weight: bold" }
     return ""
 }

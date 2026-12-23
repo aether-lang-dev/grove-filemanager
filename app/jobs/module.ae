@@ -9,7 +9,7 @@ exports(
     rename_at, new_folder, new_file, duplicate_selected, trash_selected,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, job_stop, undo_last,
-    queue_plan
+    queue_plan, save_text
 )
 
 import std.string
@@ -550,6 +550,19 @@ note_undo(a: *App, op: int, src: string, dst: string) {
     q = fsops.plan_new()
     fsops.plan_add(q, op, string.concat(src, ""), string.concat(dst, ""), fsops.CLASH_NONE)
     push_undo(a, q, 0)
+}
+
+// A text of the app's own making, as a new file in `dir`, under `name` or
+// the next free one like it. Returns what it was called, or "".
+save_text(a: *App, dir: string, name: string, text: string) -> string {
+    free = fsops.unique_name(dir, name)
+    dst = model.join(dir, free)
+    err = fs.write(dst, text)
+    if string.length(err) != 0 { set_message(a, err); return "" }
+    note_undo(a, fsops.OP_TRASH, dst, "")
+    set_message(a, "Saved ${free}")
+    if string.equals(dir, a.path) == 1 { reload(a) }
+    return free
 }
 
 // Take back the last thing done to the disk, whichever pane did it.

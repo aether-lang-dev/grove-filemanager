@@ -1,0 +1,231 @@
+// spec_hashes — duplicates and checksums, through the real window. Their
+// rules are in the unit specs.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
+            par = uidriver.field_int(w, "parent")
+            pw = 0
+            if par != 0 { pw = uidriver.widget_int_field_by_id(par, "w") }
+            if pw >= 100 { g = uidriver.field_int(w, "id") }
+        }
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gy = uidriver.widget_int_field_by_id(g, "y")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    gh = uidriver.widget_int_field_by_id(g, "h")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        y = uidriver.field_int(w, "y")
+        if x < gx || x > gx + gw { continue }
+        if y < gy || y > gy + gh { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+grid_up(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        id = grid_cell(t)
+        if id != 0 { return id }
+        sleep(100)
+    }
+    return 0
+}
+
+by_id_raw(v: ptr, id: int) -> ptr {
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { return w }
+    }
+    return null
+}
+
+name_row_field(label: string) -> int {
+    lab = uidriver.widget_id_by_text(label)
+    if lab == 0 { return 0 }
+    v = all_widgets()
+    if v == null { return 0 }
+    row = uidriver.field_int(by_id_raw(v, lab), "parent")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "parent") != row { continue }
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+commit(field: int, text: string) {
+    uidriver.post_ok("/widget/${field}/set_text?v=${text}", "type ${text}")
+    uidriver.post_ok("/widget/${field}/submit", "commit with Return")
+}
+
+at(name: string) -> string {
+    dir = os_getenv("EXPLORER_START")
+    return "${dir}/${name}"
+}
+
+body_of(path: string) -> string {
+    b, _e = fs.read(path)
+    return b
+}
+
+pick(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(300)
+}
+
+press(label: string) {
+    // The last of the name: the bars that are hidden have a Cancel too, and
+    // the sheet was built after them.
+    id = uidriver.widget_id_last_of("button", label)
+    spec.assert_true(id != 0, "there is a ${label} button")
+    if id != 0 { uidriver.click_widget(id) }
+    sleep(500)
+}
+
+// Is something with this text in the window? A dismissed sheet's body is
+// gone from the registry, so this answers "is the sheet up".
+up(t: string) -> int {
+    if uidriver.widget_id_by_text(t) != 0 { return 1 }
+    return 0
+}
+
+
+// Wait for a file to be there (1) or not (0).
+settled(path: string, want: int) -> int {
+    for (i = 0; i < 60; i++) {
+        if fs.exists(path) == want { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+go_into(name: string) {
+    id = grid_up(name)
+    spec.assert_true(id != 0, "${name} is showing")
+    uidriver.post_ok("/widget/${id}/click", "pick ${name}")
+    uidriver.window_key("Return")
+    sleep(500)
+}
+
+// The field with this placeholder.
+hinted(hint: string) -> int {
+    v = all_widgets()
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        if string.equals(uidriver.field_str(w, "placeholder"), hint) == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+type_in(field: int, encoded: string) {
+    uidriver.post_ok("/widget/${field}/set_text?v=${encoded}", "type ${encoded}")
+    sleep(200)
+}
+
+shown(t: string) -> int { return uidriver.wait_body_contains("/widgets", t, 20) }
+
+dups_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+    sleep(500)
+    fs.write(at("with spaces/twin one.txt"), "twins")
+    fs.write(at("Documents/twin two.txt"), "twins")
+    fs.write(at("Documents/not a twin.txt"), "twigs")
+    spec.describe(fw, "find duplicates") {
+        spec.it("finds them below the folder, and marks nothing by itself") callback {
+            uidriver.menu_activate_item("Find duplicates…")
+            spec.assert_eq(shown("1 set, 2 files · 0 to the trash"), 1, "one set of two")
+            spec.assert_eq(shown("twin two.txt"), 1, "by name")
+            press("Move to the trash")
+            spec.assert_eq(fs.exists(at("Documents/twin two.txt")), 1, "nothing marked, nothing gone")
+        }
+        spec.it("keeps one, trashes the other, and undo brings it back") callback {
+            press("Keep the oldest")
+            spec.assert_eq(shown("1 to the trash"), 1, "one is marked")
+            press("Move to the trash")
+            sleep(500)
+            left = fs.exists(at("Documents/twin two.txt")) + fs.exists(at("with spaces/twin one.txt"))
+            spec.assert_eq(left, 1, "one of the two is left")
+            uidriver.menu_activate_item("Undo  Cmd+Z")
+            spec.assert_eq(settled(at("Documents/twin two.txt"), 1), 1, "two")
+            spec.assert_eq(settled(at("with spaces/twin one.txt"), 1), 1, "and one")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+sums_specs() {
+    fw = spec.init()
+    // "hello", which is what notes.txt holds.
+    hello = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    spec.describe(fw, "checksums") {
+        spec.it("says what a file's is, and whether a pasted one is the same") callback {
+            sleep(400)
+            pick("notes.txt")
+            uidriver.menu_activate_item("Checksums…")
+            spec.assert_eq(shown(hello), 1, "the digest")
+            f = hinted("paste a checksum to compare")
+            type_in(f, hello)
+            spec.assert_eq(shown("they match"), 1, "the same one")
+            type_in(f, "0${string.substring(hello, 1, 64)}")
+            spec.assert_eq(shown("It matches none of these"), 1, "another")
+        }
+        spec.it("saves it, and the saved one verifies") callback {
+            press("Save")
+            spec.assert_eq(settled(at("notes.txt.sha256"), 1), 1, "saved")
+            spec.assert_str_eq(body_of(at("notes.txt.sha256")), "${hello}  notes.txt\n", "as shasum has it")
+            press("Close")
+            sleep(400)
+            pick("notes.txt.sha256")
+            uidriver.menu_activate_item("Verify checksums…")
+            spec.assert_eq(shown("It matches"), 1, "it matches")
+            press("Close")
+        }
+        spec.it("and does not once the file has changed") callback {
+            fs.write(at("notes.txt"), "hullo")
+            uidriver.menu_activate_item("Verify checksums…")
+            spec.assert_eq(shown("1 DO NOT MATCH"), 1, "it says so")
+            press("Close")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    rc = 0
+    rc = rc + dups_specs()
+    rc = rc + sums_specs()
+    return rc
+}

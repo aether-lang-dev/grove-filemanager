@@ -1,0 +1,58 @@
+// hashing — what is in a file, as a number that stands for it.
+//
+// Read a piece at a time, so the size of a file is no matter, and it can be
+// told to stop between one piece and the next.
+
+exports(Halt, halt_new, hash_file)
+
+import std.fs
+import std.string
+import std.cryptography
+import model
+
+const BLOCK = 1048576
+
+// Raised by the window, looked at by the worker.
+struct Halt {
+    on: int
+}
+
+halt_new() -> *Halt {
+    h = heap.new(Halt)
+    h.on = 0
+    return h
+}
+
+// (the digest in lower-case hex, why there is none). `algo` is "sha256",
+// "sha384" or "sha512". `most` is how much of the start to read, 0 for all.
+hash_file(path: string, algo: string, most: long, halt: *Halt) -> (string, string) {
+    // A pipe would be opened and waited on for ever.
+    k, _s, _m, serr = fs.file_stat(path)
+    if string.length(serr) != 0 { return "", "is not there" }
+    if k != model.KIND_FILE { return "", "is not a file" }
+    ctx, cerr = cryptography.digest_new(algo)
+    if string.length(cerr) != 0 { return "", string.concat(cerr, "") }
+    f = fs.file_open_raw(path, "rb")
+    if f == null { cryptography.digest_free(ctx); return "", "cannot be read" }
+    var at: long = 0
+    why = ""
+    while true {
+        if halt.on == 1 { why = "stopped"; break }
+        want = BLOCK
+        if most > 0 {
+            if at >= most { break }
+            if most - at < want { want = (most - at) as int }
+        }
+        data, n, perr = fs.pread(f, want, at)
+        if string.length(perr) != 0 { why = "cannot be read"; break }
+        if n == 0 { break }
+        _ok, uerr = cryptography.digest_update(ctx, string.bytes(data)[0..n])
+        if string.length(uerr) != 0 { why = string.concat(uerr, ""); break }
+        at = at + n
+    }
+    fs.file_close_raw(f)
+    if string.length(why) != 0 { cryptography.digest_free(ctx); return "", why }
+    sum, ferr = cryptography.digest_final_hex(ctx)
+    if string.length(ferr) != 0 { return "", string.concat(ferr, "") }
+    return sum, ""
+}
