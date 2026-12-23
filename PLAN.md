@@ -10,7 +10,7 @@ Set up on 2026-12-19; steps 6 through 10 landed 2026-12-20 and 21. Aether
 is built from a pinned commit by `./toolchain.sh`, into `build/toolchain`:
 run it once before `./build.sh`. The script says why.
 aether-ui is the submodule `ext/aether-ui`
-(https://github.com/aether-lang-dev/aether-ui, pinned at 25d4a678 — moved
+(https://github.com/aether-lang-dev/aether-ui, pinned at 4ff61698 — moved
 from c1537a4c to take aether-ui's reply to GAPS.md; see §11).
 
 ## 1. The folder
