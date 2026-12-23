@@ -1,0 +1,556 @@
+// comparing — two files, side by side.
+//
+// Text is compared line by line, whatever encoding each is in; anything else
+// sixteen bytes at a time, as hex. Either way the bytes are looked at first,
+// so "identical" means identical, and two files that read the same but are
+// not are said to differ in what they differ in: line ends, encoding, spaces.
+//
+// The lines are matched by Myers' algorithm in its linear-space form: the
+// fewest lines changed, in memory that grows with the files and not with how
+// different they are. Two that have almost nothing in common would take for
+// ever to be told apart so exactly, so past a point a stretch is given up as
+// all changed, and `rough` says that it was.
+
+exports(
+    Compare, compare_new, compare_run, compare_stop,
+    compare_rows, compare_kind, compare_text, compare_number,
+    compare_spots, compare_spot, compare_said,
+    ROW_SAME, ROW_CHANGED, ROW_LEFT, ROW_RIGHT
+)
+
+import std.fs
+import std.string
+import std.map
+import std.encoding
+import model
+import hashing
+
+const ROW_SAME = 0
+const ROW_CHANGED = 1      // there on both sides, and not the same
+const ROW_LEFT = 2         // only on the left
+const ROW_RIGHT = 3
+
+const TEXT_MOST = 33554432 // text past this size is compared as bytes
+const HEX_MOST = 33554432  // and bytes past this are shown in part
+const HEX_PART = 1048576
+const BLOCK = 1048576
+const GIVE_UP = 3000       // how many changes deep one stretch is followed
+
+struct Side {
+    path: string
+    size: long
+    data: string           // the text as UTF-8, or the bytes
+    enc: string
+    from: int[]            // where each line starts; one more for the end
+    n: int                 // lines, or bytes held
+    crlf: int              // how many lines end the Windows way
+    open: int              // 1 when the last line has no end
+    hit: int[]             // 1 for a line the other side has not got
+}
+
+struct Compare {
+    left: *Side
+    right: *Side
+    spaces: int            // 1 to take runs of blanks as one and the ends as none
+    hex: int
+    base: long             // hex: where what is held starts in the files
+    part: int              // hex: 1 when that is not all of them
+    first: long            // the first byte that differs, or -1
+    same: int              // 1 when every byte is the same
+    rough: int
+    l: int[]               // for each row, its line on the left, or -1
+    r: int[]
+    kind: int[]
+    n: int
+    spots: int[]           // the row each difference starts at
+    nspots: int
+    err: string
+    done: int
+    halt: *hashing.Halt
+    // Myers' two frontiers, and the lines as numbers
+    vf: int[]
+    vb: int[]
+    mid: int
+    ia: int[]
+    ib: int[]
+}
+
+side_new(path: string) -> *Side {
+    s = heap.new(Side)
+    s.path = path
+    s.size = 0
+    s.data = ""
+    s.enc = ""
+    s.from = make([]int, 0)
+    s.n = 0
+    s.crlf = 0
+    s.open = 0
+    s.hit = make([]int, 0)
+    return s
+}
+
+compare_new(left: string, right: string, spaces: int) -> *Compare {
+    c = heap.new(Compare)
+    c.left = side_new(left)
+    c.right = side_new(right)
+    c.spaces = spaces
+    c.hex = 0
+    c.base = 0
+    c.part = 0
+    c.first = -1
+    c.same = 0
+    c.rough = 0
+    c.l = make([]int, 0)
+    c.r = make([]int, 0)
+    c.kind = make([]int, 0)
+    c.n = 0
+    c.spots = make([]int, 0)
+    c.nspots = 0
+    c.err = ""
+    c.done = 0
+    c.halt = hashing.halt_new()
+    c.vf = make([]int, 0)
+    c.vb = make([]int, 0)
+    c.mid = 0
+    c.ia = make([]int, 0)
+    c.ib = make([]int, 0)
+    return c
+}
+
+compare_stop(c: *Compare) { c.halt.on = 1 }
+
+// All of it. Slow, and touches nothing on the screen: for a worker.
+compare_run(c: *Compare) {
+    if usable(c, c.left) == 1 && usable(c, c.right) == 1 {
+        c.first = first_difference(c)
+        if string.length(c.err) == 0 && c.halt.on == 0 {
+            if c.first < 0 { c.same = 1 }
+            if read_text(c.left) == 1 && read_text(c.right) == 1 { by_lines(c) }
+            else { c.hex = 1; by_bytes(c) }
+        }
+    }
+    c.done = 1
+}
+
+usable(c: *Compare, s: *Side) -> int {
+    k, size, _m, err = fs.file_stat(s.path)
+    if string.length(err) != 0 { c.err = "${fs.path_basename(s.path)} is not there"; return 0 }
+    // A link is what it leads to, here: it is only being read.
+    if k == model.KIND_SYMLINK {
+        real, _rk, rerr = fs.realpath(s.path)
+        if string.length(rerr) != 0 { c.err = "${fs.path_basename(s.path)} leads nowhere"; return 0 }
+        s.path = string.concat(real, "")
+        k2, size2, _m2, _e2 = fs.file_stat(s.path)
+        k = k2
+        size = size2
+    }
+    if k != model.KIND_FILE { c.err = "${fs.path_basename(s.path)} is not a file"; return 0 }
+    s.size = size
+    return 1
+}
+
+// Where the bytes first differ, or -1. Where one ends and the other goes on
+// is a difference.
+first_difference(c: *Compare) -> long {
+    fa = fs.file_open_raw(c.left.path, "rb")
+    if fa == null { c.err = "${fs.path_basename(c.left.path)} cannot be read"; return -1 }
+    fb = fs.file_open_raw(c.right.path, "rb")
+    if fb == null {
+        fs.file_close_raw(fa)
+        c.err = "${fs.path_basename(c.right.path)} cannot be read"
+        return -1
+    }
+    var at: long = 0
+    var out: long = -1
+    while c.halt.on == 0 {
+        da, na, ea = fs.pread(fa, BLOCK, at)
+        db, nb, eb = fs.pread(fb, BLOCK, at)
+        if string.length(ea) != 0 || string.length(eb) != 0 { c.err = "one of them cannot be read"; break }
+        n = na
+        if nb < n { n = nb }
+        if na != nb || string.equals(da, db) == 0 {
+            i = 0
+            while i < n && string.char_at(da, i) == string.char_at(db, i) { i = i + 1 }
+            out = at + i
+            break
+        }
+        if na == 0 { break }
+        at = at + na
+    }
+    fs.file_close_raw(fa)
+    fs.file_close_raw(fb)
+    return out
+}
+
+// ── As text ──────────────────────────────────────────────────────────
+
+read_text(s: *Side) -> int {
+    if s.size > TEXT_MOST { return 0 }
+    data, err = model.read_prefix(s.path, TEXT_MOST)
+    if string.length(err) != 0 { return 0 }
+    text, enc = encoding.text_to_utf8(string.bytes(data))
+    if string.equals(enc, "binary") == 1 { return 0 }
+    s.data = text
+    s.enc = string.concat(enc, "")
+    n = string.length(text)
+    lines = 0
+    for (i = 0; i < n; i++) { if string.char_at(text, i) == 10 { lines = lines + 1 } }
+    if n > 0 { if string.char_at(text, n - 1) != 10 { lines = lines + 1; s.open = 1 } }
+    s.n = lines
+    s.from = make([]int, lines + 1)
+    k = 1
+    for (i = 0; i < n; i++) {
+        if string.char_at(text, i) != 10 { continue }
+        if i > 0 { if string.char_at(text, i - 1) == 13 { s.crlf = s.crlf + 1 } }
+        if k <= lines { s.from[k] = i + 1 }
+        k = k + 1
+    }
+    if s.open == 1 { s.from[lines] = n + 1 }
+    s.hit = make([]int, lines + 1)
+    return 1
+}
+
+// A line without its end, whichever kind that is.
+line_of(s: *Side, i: int) -> string {
+    to = s.from[i + 1] - 1
+    if to > s.from[i] { if string.char_at(s.data, to - 1) == 13 { to = to - 1 } }
+    return string.substring(s.data, s.from[i], to)
+}
+
+squeezed(s: string) -> string {
+    out = ""
+    from = -1
+    n = string.length(s)
+    for (i = 0; i <= n; i++) {
+        blank = 1
+        if i < n {
+            c = string.char_at(s, i)
+            if c != 32 && c != 9 { blank = 0 }
+        }
+        if blank == 0 && from < 0 { from = i }
+        if blank == 1 && from >= 0 {
+            word = string.substring(s, from, i)
+            if string.length(out) > 0 { out = "${out} ${word}" } else { out = word }
+            from = -1
+        }
+    }
+    return out
+}
+
+// Every different line gets a number, so comparing two is comparing ints.
+numbered(c: *Compare, s: *Side, known: ptr) -> int[] {
+    out = make([]int, s.n + 1)
+    for (i = 0; i < s.n; i++) {
+        t = line_of(s, i)
+        if c.spaces == 1 { t = squeezed(t) }
+        if map.map_has(known, t) == 1 {
+            v, _ve = map.get_string(known, t)
+            id, _ie = string.to_int(v)
+            out[i] = id
+        } else {
+            id = map.map_size(known)
+            map.map_put(known, t, "${id}")
+            out[i] = id
+        }
+    }
+    return out
+}
+
+by_lines(c: *Compare) {
+    known = map.map_new()
+    c.ia = numbered(c, c.left, known)
+    c.ib = numbered(c, c.right, known)
+    map.map_free(known)
+    c.mid = c.left.n + c.right.n + 2
+    c.vf = make([]int, 2 * c.mid + 3)
+    c.vb = make([]int, 2 * c.mid + 3)
+    if c.same == 0 { stretch(c, 0, c.left.n, 0, c.right.n) }
+    if c.halt.on == 1 { return }
+    lay_out(c)
+}
+
+// Mark what differs between a[a0..a1) and b[b0..b1).
+stretch(c: *Compare, a0: int, a1: int, b0: int, b1: int) {
+    while a0 < a1 && b0 < b1 && c.ia[a0] == c.ib[b0] { a0 = a0 + 1; b0 = b0 + 1 }
+    while a1 > a0 && b1 > b0 && c.ia[a1 - 1] == c.ib[b1 - 1] { a1 = a1 - 1; b1 = b1 - 1 }
+    if a0 < a1 && b0 < b1 {
+        x, y, u, v = middle(c, a0, a1, b0, b1)
+        if x >= 0 {
+            stretch(c, a0, a0 + x, b0, b0 + y)
+            stretch(c, a0 + u, a1, b0 + v, b1)
+            return
+        }
+        c.rough = 1
+    }
+    for (i = a0; i < a1; i++) { c.left.hit[i] = 1 }
+    for (i = b0; i < b1; i++) { c.right.hit[i] = 1 }
+}
+
+// The middle snake of a shortest edit between the two stretches: where it
+// starts and where it ends, counted from their starts. x is -1 when it was
+// given up. The two are known to differ at both their ends.
+middle(c: *Compare, a0: int, a1: int, b0: int, b1: int) -> (int, int, int, int) {
+    n = a1 - a0
+    m = b1 - b0
+    delta = n - m
+    odd = 0
+    if delta % 2 != 0 { odd = 1 }
+    o = c.mid
+    a = c.ia
+    b = c.ib
+    vf = c.vf
+    vb = c.vb
+    // What another stretch left here must not be taken for this one's.
+    for (i = 0 - n - m - 1; i <= n + m + 1; i++) { vf[o + i] = 0; vb[o + i] = 0 }
+    half = (n + m + 1) / 2
+    for (d = 0; d <= half; d++) {
+        if d > GIVE_UP || c.halt.on == 1 { return -1, 0, 0, 0 }
+        lo = 0 - (d - 2 * over(d, m))
+        hi = d - 2 * over(d, n)
+        for (k = lo; k <= hi; k += 2) {
+            x = 0
+            if k == 0 - d { x = vf[o + k + 1] }
+            else if k != d && vf[o + k - 1] < vf[o + k + 1] { x = vf[o + k + 1] }
+            else { x = vf[o + k - 1] + 1 }
+            y = x - k
+            x0 = x
+            y0 = y
+            while x < n && y < m && a[a0 + x] == b[b0 + y] { x = x + 1; y = y + 1 }
+            vf[o + k] = x
+            if odd == 1 {
+                z = delta - k
+                if z >= 0 - (d - 1) && z <= d - 1 && x + vb[o + z] >= n { return x0, y0, x, y }
+            }
+        }
+        for (k = lo; k <= hi; k += 2) {
+            x = 0
+            if k == 0 - d { x = vb[o + k + 1] }
+            else if k != d && vb[o + k - 1] < vb[o + k + 1] { x = vb[o + k + 1] }
+            else { x = vb[o + k - 1] + 1 }
+            y = x - k
+            x0 = x
+            y0 = y
+            while x < n && y < m && a[a1 - 1 - x] == b[b1 - 1 - y] { x = x + 1; y = y + 1 }
+            vb[o + k] = x
+            if odd == 0 {
+                z = delta - k
+                if z >= 0 - d && z <= d && x + vf[o + z] >= n { return n - x, m - y, n - x0, m - y0 }
+            }
+        }
+    }
+    return -1, 0, 0, 0
+}
+
+over(d: int, most: int) -> int {
+    if d > most { return d - most }
+    return 0
+}
+
+// The marks into rows: what matches faces what it matches, and where lines
+// went and others came they face one another as far as they go.
+lay_out(c: *Compare) {
+    most = c.left.n + c.right.n
+    c.l = make([]int, most + 1)
+    c.r = make([]int, most + 1)
+    c.kind = make([]int, most + 1)
+    c.spots = make([]int, most + 1)
+    i = 0
+    j = 0
+    while i < c.left.n || j < c.right.n {
+        i2 = i
+        j2 = j
+        while i2 < c.left.n && c.left.hit[i2] == 1 { i2 = i2 + 1 }
+        while j2 < c.right.n && c.right.hit[j2] == 1 { j2 = j2 + 1 }
+        if i2 > i || j2 > j { c.spots[c.nspots] = c.n; c.nspots = c.nspots + 1 }
+        while i < i2 || j < j2 {
+            if i < i2 && j < j2 { row(c, i, j, ROW_CHANGED); i = i + 1; j = j + 1 }
+            else if i < i2 { row(c, i, -1, ROW_LEFT); i = i + 1 }
+            else { row(c, -1, j, ROW_RIGHT); j = j + 1 }
+        }
+        if i < c.left.n && j < c.right.n { row(c, i, j, ROW_SAME); i = i + 1; j = j + 1 }
+        else if i < c.left.n || j < c.right.n { c.err = "the lines did not line up"; return }
+    }
+}
+
+row(c: *Compare, l: int, r: int, kind: int) {
+    c.l[c.n] = l
+    c.r[c.n] = r
+    c.kind[c.n] = kind
+    c.n = c.n + 1
+}
+
+// ── As bytes ─────────────────────────────────────────────────────────
+
+by_bytes(c: *Compare) {
+    var most: long = c.left.size
+    if c.right.size > most { most = c.right.size }
+    want = HEX_MOST
+    if most > HEX_MOST {
+        c.part = 1
+        want = HEX_PART
+        if c.first > 4096 { c.base = (c.first - 4096) / 16 * 16 }
+    }
+    if held(c, c.left, want) == 0 || held(c, c.right, want) == 0 { return }
+    n = c.left.n
+    if c.right.n > n { n = c.right.n }
+    c.n = (n + 15) / 16
+    c.kind = make([]int, c.n + 1)
+    c.spots = make([]int, c.n + 1)
+    was = 0
+    for (i = 0; i < c.n; i++) {
+        k = ROW_SAME
+        if i * 16 >= c.right.n { k = ROW_LEFT }
+        else if i * 16 >= c.left.n { k = ROW_RIGHT }
+        else {
+            for (j = i * 16; j < i * 16 + 16; j++) {
+                if byte_at(c.left, j) != byte_at(c.right, j) { k = ROW_CHANGED; break }
+            }
+        }
+        c.kind[i] = k
+        if k != ROW_SAME && was == 0 { c.spots[c.nspots] = i; c.nspots = c.nspots + 1 }
+        was = 0
+        if k != ROW_SAME { was = 1 }
+    }
+}
+
+held(c: *Compare, s: *Side, want: int) -> int {
+    f = fs.file_open_raw(s.path, "rb")
+    if f == null { c.err = "${fs.path_basename(s.path)} cannot be read"; return 0 }
+    data, n, err = fs.pread(f, want, c.base)
+    fs.file_close_raw(f)
+    if string.length(err) != 0 { c.err = "${fs.path_basename(s.path)} cannot be read"; return 0 }
+    s.data = data
+    s.n = n
+    return 1
+}
+
+byte_at(s: *Side, i: int) -> int {
+    if i >= s.n { return -1 }
+    return string.char_at(s.data, i) & 255
+}
+
+const DIGITS = "0123456789abcdef"
+
+hex_of(v: long, digits: int) -> string {
+    out = ""
+    var rest: long = v
+    for (i = 0; i < digits || rest > 0; i++) {
+        at = (rest % 16) as int
+        out = "${string.substring(DIGITS, at, at + 1)}${out}"
+        rest = rest / 16
+    }
+    return out
+}
+
+hex_row(s: *Side, r: int) -> string {
+    if r * 16 >= s.n { return "" }
+    out = ""
+    plain = ""
+    for (i = r * 16; i < r * 16 + 16; i++) {
+        b = byte_at(s, i)
+        if b < 0 { out = "${out}   "; continue }
+        out = "${out}${hex_of(b, 2)} "
+        if b >= 32 && b < 127 { plain = "${plain}${string.string_from_char(b)}" }
+        else { plain = "${plain}." }
+    }
+    return "${out} ${plain}"
+}
+
+// ── Reading it ───────────────────────────────────────────────────────
+
+compare_rows(c: *Compare) -> int {
+    if c.done == 0 || c.halt.on == 1 { return 0 }
+    return c.n
+}
+compare_kind(c: *Compare, i: int) -> int { return c.kind[i] }
+compare_spots(c: *Compare) -> int { return c.nspots }
+compare_spot(c: *Compare, i: int) -> int { return c.spots[i] }
+
+// The line's number as a person counts, or where the bytes are; "" when the
+// side has nothing here.
+compare_number(c: *Compare, i: int, right: int) -> string {
+    if c.hex == 1 {
+        s = c.left
+        if right == 1 { s = c.right }
+        if i * 16 >= s.n { return "" }
+        return hex_of(c.base + i * 16, 8)
+    }
+    at = c.l[i]
+    if right == 1 { at = c.r[i] }
+    if at < 0 { return "" }
+    return "${at + 1}"
+}
+
+// What to show of a side. Two long lines that differ far along are both
+// shown from a little before where they do.
+compare_text(c: *Compare, i: int, right: int) -> string {
+    if c.hex == 1 {
+        if right == 1 { return hex_row(c.right, i) }
+        return hex_row(c.left, i)
+    }
+    mine = ""
+    other = ""
+    if c.l[i] >= 0 { mine = line_of(c.left, c.l[i]) }
+    if c.r[i] >= 0 { other = line_of(c.right, c.r[i]) }
+    if right == 1 { t = mine; mine = other; other = t }
+    from = 0
+    if c.kind[i] == ROW_CHANGED {
+        most = string.length(mine)
+        if string.length(other) < most { most = string.length(other) }
+        k = 0
+        while k < most && string.char_at(mine, k) == string.char_at(other, k) { k = k + 1 }
+        if k > 45 { from = whole(mine, k - 20) }
+    }
+    to = string.length(mine)
+    if to - from > 1000 { to = whole(mine, from + 1000) }
+    shown = string.substring(mine, from, to)
+    if from > 0 { shown = "…${shown}" }
+    if to < string.length(mine) { shown = "${shown}…" }
+    return string.string_replace_all(shown, "\t", "    ")
+}
+
+// Back to where a character starts, so none is cut in two.
+whole(s: string, at: int) -> int {
+    i = at
+    while i > 0 && i < string.length(s) && (string.char_at(s, i) & 192) == 128 { i = i - 1 }
+    return i
+}
+
+// How they stand, in a sentence.
+compare_said(c: *Compare) -> string {
+    if string.length(c.err) != 0 { return "Cannot compare: ${c.err}" }
+    if c.same == 1 { return "Identical, to the last byte" }
+    if c.hex == 1 {
+        said = "${c.nspots} differences, the first at byte ${c.first}"
+        if c.nspots == 1 { said = "1 difference, at byte ${c.first}" }
+        if c.part == 1 { said = "They differ first at byte ${c.first}; only what is around it is shown" }
+        if c.left.size != c.right.size { said = "${said} · ${c.left.size} and ${c.right.size} bytes" }
+        return said
+    }
+    said = "${c.nspots} differences"
+    if c.nspots == 1 { said = "1 difference" }
+    if c.nspots == 0 {
+        said = "The same lines, but not the same file"
+        if c.spaces == 1 { said = "The same but for spaces" }
+    }
+    if string.equals(c.left.enc, c.right.enc) == 0 { said = "${said} · ${c.left.enc} and ${c.right.enc}" }
+    if ends_of(c.left) != ends_of(c.right) { said = "${said} · line ends: ${ends_word(c.left)} and ${ends_word(c.right)}" }
+    if c.left.open != c.right.open { said = "${said} · one has no line end at its end" }
+    if c.rough == 1 { said = "${said} · too different to match line by line throughout" }
+    return said
+}
+
+// 0 all Unix, 1 all Windows, 2 some of each.
+ends_of(s: *Side) -> int {
+    ends = s.n - s.open
+    if s.crlf == 0 { return 0 }
+    if s.crlf == ends { return 1 }
+    return 2
+}
+
+ends_word(s: *Side) -> string {
+    e = ends_of(s)
+    if e == 0 { return "Unix" }
+    if e == 1 { return "Windows" }
+    return "mixed"
+}

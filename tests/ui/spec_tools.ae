@@ -194,9 +194,11 @@ rename_specs() {
             spec.assert_eq(shown("Renamed 3 items"), 1, "and it says so")
             sleep(300)
             uidriver.menu_activate_item("Undo  Cmd+Z")
-            spec.assert_eq(settled("${dir}/c.txt", 1), 1, "back")
+            // The last to go back is the first that was renamed.
+            spec.assert_eq(settled("${dir}/a.txt", 1), 1, "back")
             spec.assert_str_eq(body_of("${dir}/a.txt"), "A", "a is a")
-            spec.assert_eq(fs.exists("${dir}/trip-1.txt"), 0, "all of them")
+            spec.assert_eq(settled("${dir}/trip-1.txt", 0), 1, "all of them")
+            spec.assert_eq(fs.exists("${dir}/c.txt"), 1, "c too")
         }
         spec.it("offers the preset the next time, and it fills the fields") callback {
             sleep(400)

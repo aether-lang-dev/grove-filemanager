@@ -566,6 +566,21 @@ stop, and both run in steps on a worker.
 - `checksums` writes what `shasum -c` reads, odd names included, and reads
   that, BSD's `--tag` form, and a file holding one bare digest.
 
+## Step 11, another — comparing two files, and whose a key is
+
+`comparing` looks at the bytes first, so "identical" means identical, then
+matches lines by Myers' algorithm in linear space; what is not text is shown
+as hex. Two files with the same lines but other line ends, encoding or
+spacing are said to differ in that. On 400 random pairs it changes as few
+lines as an exhaustive search, and on 22 pairs of Grove's own files as few as
+`diff -d`. Files with almost nothing in common are given up on as changed
+throughout, and it says so.
+
+Building it turned up a fault in every sheet: keys are heard by the whole
+app, so Cmd+Backspace in a sheet's field, or in the filter, trashed what was
+selected in the pane, and Cmd+V pasted files. A key now belongs to the sheet
+while one is up, and to a field when it edits text.
+
 ## Tests
 
 ```

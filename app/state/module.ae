@@ -9,7 +9,7 @@
 exports(
     NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
-    Shell, row_at, entry_at, is_selected, set_selected, clear_selection,
+    Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
     selected_count, selection_size, cursor_row, selected_paths,
     set_message, plural, set_status, status_text, count_visible, plural_l,
     active_tab, tab_count, tab_active, tab_path_at, tab_name_at,
@@ -97,6 +97,8 @@ struct Shared {
     ops_part: ui.Widget
     ops_pause: ui.Widget
     ops_up: int            // 1 while it is shown
+    sheet: int             // the sheet that is up, or 0: see sheet_show
+    compare: ptr           // the comparison on the screen, or null
     undos: ptr             // a list of *Job, the last thing done last
     shell: ptr             // the *Shell, so a job can reload both panes
     on_clash: fn           // the chrome's hook: ask, once, for the batch
@@ -233,6 +235,7 @@ struct App {
     pane: ui.Widget        // the region the grid fills
     rename_bar: ui.Widget  // the in-place rename row, shown for one name
     rename_field: ui.Widget
+    filter_field: ui.Widget
     rename_state: int      // a ui_state_s handle, this pane's rename row
     on_pane_click: fn      // the shell's hook: this pane is being looked at
     preview: ui.Widget     // the pane that draws what is picked
@@ -306,6 +309,8 @@ shared_new() -> *Shared {
     s.ops_part = ui.NO_WIDGET
     s.ops_pause = ui.NO_WIDGET
     s.ops_up = 0
+    s.sheet = 0
+    s.compare = null
     s.undos = list.list_new()
     s.shell = null
     s.on_clash = null
@@ -390,6 +395,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.pane = ui.NO_WIDGET
     a.rename_bar = ui.NO_WIDGET
     a.rename_field = ui.NO_WIDGET
+    a.filter_field = ui.NO_WIDGET
     a.rename_state = 0
     a.on_pane_click = null
     a.preview = ui.NO_WIDGET
@@ -446,6 +452,20 @@ struct Shell {
     active: int        // 0 or 1: which pane the commands act on
     shared: *Shared
     right_box: ui.Widget   // the second pane's box, shown when there are two
+}
+
+// Every sheet goes up and comes down through these two, so the keymap knows
+// there is one: keys are heard by the whole app, and Cmd+Backspace in a
+// sheet's field must not trash what is selected behind it.
+sheet_show(s: *Shared, sh: int) {
+    s.sheet = sh
+    ui.sheet_present(sh)
+}
+
+sheet_close(s: *Shared, sh: int) {
+    // Another may have gone up from this one's button.
+    if s.sheet == sh { s.sheet = 0 }
+    ui.sheet_dismiss(sh)
 }
 
 row_at(a: *App, r: int) -> model.Row {

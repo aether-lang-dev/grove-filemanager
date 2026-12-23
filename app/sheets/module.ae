@@ -6,7 +6,7 @@
 // with no window in it, which is where its rules are tested.
 
 exports(rename_sheet, sync_sheet, pack_selected, unpack_selected,
-    dups_sheet, sums_sheet, verify_sheet)
+    dups_sheet, sums_sheet, verify_sheet, compare_sheet, compare_step)
 
 import std.string
 import std.list
@@ -20,6 +20,7 @@ import syncing
 import packing
 import duplicates
 import checksums
+import comparing
 import fsops
 import model
 
@@ -178,11 +179,11 @@ rename_sheet(app: *session.App) {
                 session.tab_save(app)
                 ui.set_text(s.line, "Saved: it is offered the next time")
             }
-            btn("Cancel") callback { ui.sheet_dismiss(sh) }
+            btn("Cancel") callback { session.sheet_close(app.shared, sh) }
             btn("Rename") callback {
                 plan = renaming.rename_plan(s.preview)
                 if plan != null {
-                    ui.sheet_dismiss(sh)
+                    session.sheet_close(app.shared, sh)
                     session.queue_plan(app, plan, 0, 0)
                 }
             }
@@ -191,7 +192,7 @@ rename_sheet(app: *session.App) {
     rename_fill(s)
     _in = ui.content_inset(body)
     ui.sheet_set_body(sh, body)
-    ui.sheet_present(sh)
+    session.sheet_show(app.shared, sh)
 }
 
 preset_button(s: *RenameSheet, line: string) {
@@ -407,14 +408,14 @@ sync_sheet(shell: *session.Shell) {
             spacer()
             btn("Cancel") callback {
                 sync_close(s)
-                ui.sheet_dismiss(sh)
+                session.sheet_close(app.shared, sh)
             }
             btn("Synchronise") callback {
                 if s.busy == null {
                     plan = syncing.sync_plan(s.sync)
                     if plan != null {
                         sync_close(s)
-                        ui.sheet_dismiss(sh)
+                        session.sheet_close(app.shared, sh)
                         session.queue_plan(app, plan, 0, 0)
                     }
                 }
@@ -423,7 +424,7 @@ sync_sheet(shell: *session.Shell) {
     }
     _in = ui.content_inset(body)
     ui.sheet_set_body(sh, body)
-    ui.sheet_present(sh)
+    session.sheet_show(app.shared, sh)
     sync_run(s)
 }
 
@@ -612,7 +613,7 @@ dups_sheet(app: *session.App) {
             spacer()
             btn("Cancel") callback {
                 duplicates.dup_stop(s.dups)
-                ui.sheet_dismiss(sh)
+                session.sheet_close(app.shared, sh)
             }
             btn("Move to the trash") callback {
                 if duplicates.dup_rows(s.dups) == 0 { return }
@@ -624,7 +625,7 @@ dups_sheet(app: *session.App) {
                         if held > 0 {
                             plan.title = "Moved to the trash ${plan.n} items; ${held} had changed and stayed"
                         }
-                        ui.sheet_dismiss(sh)
+                        session.sheet_close(app.shared, sh)
                         session.queue_plan(app, plan, 0, 0)
                     }
                 }
@@ -633,7 +634,7 @@ dups_sheet(app: *session.App) {
     }
     _in = ui.content_inset(body)
     ui.sheet_set_body(sh, body)
-    ui.sheet_present(sh)
+    session.sheet_show(app.shared, sh)
     ui.set_text(s.line, "Looking…")
     dups_post(s as ptr)
 }
@@ -831,13 +832,13 @@ sums_open(app: *session.App, paths: string[], file: string) {
             }
             btn("Close") callback {
                 checksums.sums_stop(s.sums)
-                ui.sheet_dismiss(sh)
+                session.sheet_close(app.shared, sh)
             }
         }
     }
     _in = ui.content_inset(body)
     ui.sheet_set_body(sh, body)
-    ui.sheet_present(sh)
+    session.sheet_show(app.shared, sh)
     sums_run(s)
 }
 
@@ -935,4 +936,190 @@ sums_style(s: *SumsSheet, r: int, c: int) -> string {
     if v == checksums.DIFFERS || v == checksums.MISSING { return "color: #b00020; background-color: #fdecea" }
     if v == checksums.MATCHES && c == 1 { return "color: #1b6e2e; font-weight: bold" }
     return ""
+}
+
+// ── Compare two files ────────────────────────────────────────────────
+
+struct CompareSheet {
+    app: *session.App
+    left: string
+    right: string
+    spaces: int
+    going: *comparing.Compare  // the one being worked out
+    cmp: *comparing.Compare    // the one on the screen, or null
+    at: int                    // which difference, or -1
+    grid: ptr
+    line: ui.Widget
+    over: ui.Widget
+}
+
+// The two that are selected; or one in each pane.
+compare_sheet(shell: *session.Shell) {
+    app = session.shell_active(shell)
+    paths = paths_array(session.selected_paths(app))
+    left = ""
+    right = ""
+    if paths.len == 2 { left = paths[0]; right = paths[1] }
+    else if paths.len == 1 && shell.n == 2 {
+        l = paths_array(session.selected_paths(shell.left))
+        r = paths_array(session.selected_paths(shell.right))
+        if l.len == 1 && r.len == 1 { left = l[0]; right = r[0] }
+    }
+    if string.length(left) == 0 {
+        session.set_message(app, "Select two files to compare, or one in each pane")
+        return
+    }
+    if string.equals(left, right) == 1 {
+        session.set_message(app, "That is the same file in both panes")
+        return
+    }
+    s = heap.new(CompareSheet)
+    s.app = app
+    s.left = left
+    s.right = right
+    s.spaces = 0
+    s.going = null
+    s.cmp = null
+    s.at = -1
+    s.grid = null
+    s.line = ui.NO_WIDGET
+    s.over = ui.NO_WIDGET
+
+    sh = ui.sheet_create("Compare two files", 1200, 680)
+    body = vstack(8) {
+        hstack(8) {
+            height(30)
+            btn("Previous  ⌥↑") callback { step(s, -1) }
+            btn("Next  ⌥↓") callback { step(s, 1) }
+            b = btn("Spaces count") callback {
+                s.spaces = 1 - s.spaces
+                label = "Spaces count"
+                if s.spaces == 1 { label = "Spaces do not count" }
+                ui.set_button_label(s.over, label)
+                compare_begin(s)
+            }
+            s.over = b
+            spacer()
+        }
+        g = ui.datagrid(0, 4, 0, 0, 0) {
+            ui.cells() callback |r: int, c: int| { return compare_cell(s, r, c) }
+            ui.headers() callback |c: int| {
+                if c == 1 { return compare_name(s, s.left, s.right) }
+                if c == 3 { return compare_name(s, s.right, s.left) }
+                return ""
+            }
+            ui.cell_style() callback |r: int, c: int| { return compare_style(s, r, c) }
+        }
+        _w0 = ui.datagrid_set_col_width(g, 0, 68)
+        _w1 = ui.datagrid_set_col_width(g, 1, 506)
+        _w2 = ui.datagrid_set_col_width(g, 2, 68)
+        _w3 = ui.datagrid_set_col_width(g, 3, 506)
+        s.grid = g
+        hstack(8) {
+            height(34)
+            tl = text("")
+            s.line = tl
+            spacer()
+            btn("Close") callback {
+                comparing.compare_stop(s.going)
+                app.shared.compare = null
+                session.sheet_close(app.shared, sh)
+            }
+        }
+    }
+    _in = ui.content_inset(body)
+    ui.sheet_set_body(sh, body)
+    app.shared.compare = s as ptr
+    session.sheet_show(app.shared, sh)
+    compare_begin(s)
+}
+
+// The file's name, or as much of its path as tells it from the other.
+compare_name(s: *CompareSheet, mine: string, other: string) -> string {
+    if string.equals(fs.path_basename(mine), fs.path_basename(other)) == 0 { return fs.path_basename(mine) }
+    return mine
+}
+
+compare_begin(s: *CompareSheet) {
+    if s.going != null { comparing.compare_stop(s.going) }
+    s.cmp = null
+    s.at = -1
+    _g = ui.datagrid_set_rows(s.grid, 0)
+    ui.set_text(s.line, "Comparing…")
+    s.going = comparing.compare_new(s.left, s.right, s.spaces)
+    compare_post(s as ptr, s.going as ptr)
+}
+
+compare_post(sp: @keep ptr, xp: @keep ptr) {
+    job = ui.background(|| {
+        comparing.compare_run(xp as *comparing.Compare)
+        return null
+    }) callback |_r: ptr| { compare_landed(sp, xp) }
+    if job == 0 {
+        comparing.compare_run(xp as *comparing.Compare)
+        compare_landed(sp, xp)
+    }
+}
+
+compare_landed(sp: @keep ptr, xp: @keep ptr) {
+    x = xp as *comparing.Compare
+    // Closed, or begun again.
+    if x.halt.on == 1 { return }
+    s = sp as *CompareSheet
+    s.cmp = x
+    _g = ui.datagrid_set_rows(s.grid, comparing.compare_rows(x))
+    _g2 = ui.datagrid_refresh(s.grid)
+    ui.set_text(s.line, comparing.compare_said(x))
+    if comparing.compare_spots(x) > 0 { step(s, 1) }
+}
+
+compare_step(shell: *session.Shell, by: int) {
+    if shell.shared.compare == null {
+        session.set_message(session.shell_active(shell), "No files are being compared")
+        return
+    }
+    step(shell.shared.compare as *CompareSheet, by)
+}
+
+// To the next difference or the one before, stopping at the ends, with a
+// few of the lines above it in sight.
+step(s: *CompareSheet, by: int) {
+    if s.cmp == null { return }
+    n = comparing.compare_spots(s.cmp)
+    if n == 0 { return }
+    to = s.at + by
+    if to < 0 { to = 0 }
+    if to >= n { to = n - 1 }
+    s.at = to
+    r = comparing.compare_spot(s.cmp, to)
+    _g = ui.datagrid_select(s.grid, r, 1)
+    top = r - 5
+    if top < 0 { top = 0 }
+    _g2 = ui.datagrid_scroll_to(s.grid, top, 0)
+    ui.set_text(s.line, "Difference ${to + 1} of ${n} · ${comparing.compare_said(s.cmp)}")
+}
+
+compare_cell(s: *CompareSheet, r: int, c: int) -> string {
+    if s.cmp == null { return "" }
+    if r < 0 || r >= comparing.compare_rows(s.cmp) { return "" }
+    right = 0
+    if c >= 2 { right = 1 }
+    if c == 0 || c == 2 { return comparing.compare_number(s.cmp, r, right) }
+    return comparing.compare_text(s.cmp, r, right)
+}
+
+compare_style(s: *CompareSheet, r: int, c: int) -> string {
+    if s.cmp == null { return "" }
+    if r < 0 || r >= comparing.compare_rows(s.cmp) { return "" }
+    style = "font-family: monospace; font-size: 12px"
+    if c == 0 || c == 2 { style = "${style}; text-align: right; color: #80868b" }
+    k = comparing.compare_kind(s.cmp, r)
+    if k == comparing.ROW_SAME { return style }
+    if k == comparing.ROW_CHANGED { return "${style}; background-color: #fff3c4" }
+    if k == comparing.ROW_LEFT {
+        if c < 2 { return "${style}; background-color: #fbd9d7" }
+        return "${style}; background-color: #eceff1"
+    }
+    if c >= 2 { return "${style}; background-color: #d5f0d9" }
+    return "${style}; background-color: #eceff1"
 }

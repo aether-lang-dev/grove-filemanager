@@ -62,6 +62,8 @@ import ui (Widget, progressbar, window, vstack, hstack, text, text_wrapped, btn,
     sheet_set_body, sheet_present, sheet_dismiss,
     menu_bar, menu, menu_item_command, menu_separator, menu_bar_add,
     attach_menu_bar, keymap, keymap_register, keymap_bind, keymap_attach,
+    keymap_count, keymap_key_at, keymap_lookup, keymap_command, keymap_fire,
+    shortcut_when, focused_widget,
     command, enable_test_server, is_dark_mode,
     // The tab strip is built from `each`: a row of children re-rendered
     // from the collection whenever it changes, which is the only way a
@@ -756,7 +758,7 @@ run_explorer(c: *Config) {
         _otick = ui.timer(150, || { ops_tick(shell.shared) })
 
         build_menu_bar(c, shell)
-        build_keymap(c)
+        build_keymap(c, shell)
 
         port = os_getenv("AETHER_UI_TEST_PORT")
         if string.length(port) > 0 { enable_test_server(9222) }
@@ -841,9 +843,10 @@ build_pane(app: *session.App, shell: *session.Shell) -> Widget {
             app.crumb = hstack(3) { }
             spacer()
             btn("Search") callback { open_search_bar(session.shell_active(shell)) }
-            textfield("Filter…") callback |val: string| {
+            ff = textfield("Filter…") callback |val: string| {
                 session.set_filter(app, val)
             }
+            app.filter_field = ff
         }
 
         // The results banner: what the search was, how it is going, and
@@ -1284,23 +1287,23 @@ clash_sheet(app: *session.App) {
         text("Replace overwrites them. Skip leaves these alone. Keep both writes them beside, as \"name (1)\".")
         btn("Replace") callback {
             session.resolve_and_apply(app, fsops.CLASH_REPLACE)
-            ui.sheet_dismiss(sh)
+            session.sheet_close(app.shared, sh)
         }
         btn("Skip") callback {
             session.resolve_and_apply(app, fsops.CLASH_SKIP)
-            ui.sheet_dismiss(sh)
+            session.sheet_close(app.shared, sh)
         }
         btn("Keep both") callback {
             session.resolve_and_apply(app, fsops.CLASH_KEEP)
-            ui.sheet_dismiss(sh)
+            session.sheet_close(app.shared, sh)
         }
         btn("Keep both for the rest") callback {
             session.resolve_and_apply(app, fsops.CLASH_KEEP)
-            ui.sheet_dismiss(sh)
+            session.sheet_close(app.shared, sh)
         }
     }
     ui.sheet_set_body(sh, body)
-    ui.sheet_present(sh)
+    session.sheet_show(app.shared, sh)
 }
 
 // Deleting for good is the one change with no way back, so it asks, and
@@ -1321,14 +1324,14 @@ ask_delete(app: *session.App) {
     body = vstack(10) {
         text("Delete ${what} permanently?")
         text("This does not go to the trash and cannot be undone.")
-        btn("Cancel") callback { ui.sheet_dismiss(sh) }
+        btn("Cancel") callback { session.sheet_close(app.shared, sh) }
         btn("Delete for good") callback {
             session.delete_paths(app, paths)
-            ui.sheet_dismiss(sh)
+            session.sheet_close(app.shared, sh)
         }
     }
     ui.sheet_set_body(sh, body)
-    ui.sheet_present(sh)
+    session.sheet_show(app.shared, sh)
 }
 
 plural_of(n: int) -> string {
@@ -1624,13 +1627,15 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "file.put_back")
     add_item(filem, c, "file.delete")
     ui.menu_separator(filem)
+    add_item(filem, c, "edit.undo")
     add_item(filem, c, "file.job_pause")
     add_item(filem, c, "file.job_stop")
     ui.menu_bar_add(bar, filem)
 
-    editm = ui.menu("Edit")
-    add_item(editm, c, "edit.undo")
-    ui.menu_separator(editm)
+    // Not "Edit": a bar without one is given the system's, whose Copy, Paste
+    // and Select All are what a text field needs. Grove's own keys of the
+    // same names come first while a pane has them: see key_is_ours.
+    editm = ui.menu("Selection")
     add_item(editm, c, "edit.select_all")
     add_item(editm, c, "edit.invert")
     add_item(editm, c, "edit.clear_selection")
@@ -1859,6 +1864,14 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Checksums…", "", || { sheets.sums_sheet(session.shell_active(shell)) }))
     register(c, "tools.verify", "Verify checksums…", "", "Tools",
         ui.command("Verify checksums…", "", || { sheets.verify_sheet(session.shell_active(shell)) }))
+    register(c, "tools.compare", "Compare two files…", "", "Tools",
+        ui.command("Compare two files…", "", || { sheets.compare_sheet(shell) }))
+    // Neither is in a menu: they mean something only in that window, whose
+    // buttons say them.
+    register(c, "compare.next", "Next Difference", "Alt+Down", "Compare",
+        ui.command("Next Difference", "Alt+Down", || { sheets.compare_step(shell, 1) }))
+    register(c, "compare.previous", "Previous Difference", "Alt+Up", "Compare",
+        ui.command("Previous Difference", "Alt+Up", || { sheets.compare_step(shell, -1) }))
     register(c, "edit.undo", "Undo", "Cmd+Z", "Edit",
         ui.command("Undo", "Cmd+Z", || { session.undo_last(session.shell_active(shell)) }))
     register(c, "file.job_pause", "Pause or resume the job", "", "File",
@@ -2215,15 +2228,22 @@ ops_tick(s: *session.Shared) {
 
 // ── The keymap ───────────────────────────────────────────────────────
 
-build_keymap(c: *Config) {
-    km = ui.keymap(null)
+//
+// Two keymaps, one under the other: the lower has the keys and the upper the
+// commands. The toolkit listens for the lower one's keys, finds they name
+// nothing it knows, and leaves them; the menus still find them to show. So
+// it is Grove that listens, below, and it can leave a key alone when it is
+// not the pane's to have.
+build_keymap(c: *Config, shell: *session.Shell) {
+    keys = ui.keymap(null)
+    km = ui.keymap(keys)
     for (i = 0; i < c.ncmds; i++) {
         cm = c.cmds[i]
         h = cmd_handle(c, i)
         if h == null { continue }
         if string.length(cm.accel) == 0 { continue }
         ui.keymap_register(km, cm.id, h)
-        ui.keymap_bind(km, cm.accel, cm.id)
+        ui.keymap_bind(keys, cm.accel, cm.id)
     }
     // A key the config binds to one of those ids.
     for (i = 0; i < c.nkeys; i++) {
@@ -2231,7 +2251,49 @@ build_keymap(c: *Config) {
         tab = model.index_of_last(binding, "\t")
         combo = string.substring(binding, 0, tab)
         id = string.substring(binding, tab + 1, string.length(binding))
-        ui.keymap_bind(km, combo, id)
+        ui.keymap_bind(keys, combo, id)
     }
+    ui.keymap_attach(keys)
     ui.keymap_attach(km)
+    for (i = 0; i < ui.keymap_count(keys); i++) {
+        key = string.concat(ui.keymap_key_at(keys, i), "")
+        ui.shortcut_when(key, || {
+            if ui.keymap_command(km, key) == null { return 0 }
+            return key_is_ours(shell, key, ui.keymap_lookup(km, key))
+        }, || { _f = ui.keymap_fire(km, key) })
+    }
+}
+
+// Keys are heard by the whole app, wherever the cursor is. While a sheet is
+// up they are the sheet's, but for the ones that step through a comparison;
+// and in a text field the keys that edit text are the field's. A key left
+// alone goes on to do what the system has it do.
+key_is_ours(shell: *session.Shell, key: string, id: string) -> int {
+    s = shell.shared
+    if s.sheet != 0 {
+        if s.compare != null && string.starts_with(id, "compare.") == 1 { return 1 }
+        return 0
+    }
+    if edits_text(key) == 0 { return 1 }
+    f = ui.focused_widget()
+    if f == ui.NO_WIDGET { return 1 }
+    if f == s.name_field || f == s.s_name_field || f == s.palette_field { return 0 }
+    if f == shell.left.rename_field || f == shell.right.rename_field { return 0 }
+    if f == shell.left.filter_field || f == shell.right.filter_field { return 0 }
+    return 1
+}
+
+// Whether a text field has a use for this key.
+edits_text(key: string) -> int {
+    low = string.to_lower(key)
+    if string.equals(low, "backspace") == 1 || string.equals(low, "delete") == 1 { return 1 }
+    if string.equals(low, "space") == 1 || string.length(low) == 1 { return 1 }
+    mods = string.contains(low, "cmd+") + string.contains(low, "alt+") + string.contains(low, "option+")
+    if mods == 0 { return 0 }
+    ends = ["+a", "+c", "+v", "+x", "+z", "+backspace", "+delete",
+        "+left", "+right", "+up", "+down", "+←", "+→", "+↑", "+↓"]
+    for (i = 0; i < ends.len; i++) {
+        if string.ends_with(low, ends[i]) == 1 { return 1 }
+    }
+    return 0
 }

@@ -24,7 +24,7 @@ exports(
     tree_collapse, save_layout, clear_layout, layout_record, set_view_mode,
     cycle_view, view_mode_name, apply_view_columns, gallery_px,
     cycle_gallery_size, apply_layout, layout_apply, set_folders_first,
-    set_fold_case, set_fuzzy, row_at, entry_at, selected_count,
+    set_fold_case, set_fuzzy, row_at, sheet_show, sheet_close, entry_at, selected_count,
     selection_size, selected_kind, all_selected_match, is_selected,
     set_selected, toggle_selected, clear_selection, select_all,
     select_matching, invert_selection, move_cursor, cursor_row,
@@ -52,7 +52,7 @@ import tabs
 import state (
     NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
-    Shell, row_at, entry_at, is_selected, set_selected, clear_selection,
+    Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
     selected_count, selection_size, cursor_row, selected_paths,
     set_message, set_status, status_text, active_tab, tab_count,
     tab_active, tab_path_at, tab_name_at, tab_label_at, tab_can_close_at,

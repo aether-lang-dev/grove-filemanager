@@ -338,6 +338,12 @@ bar carries it. The kind's name stays; only its body is per-platform.
 
 ### A bar with an Edit menu keeps it — and loses the standard Edit menu
 
+**Worked round.** Grove's menu is called "Selection" now, so the standard Edit
+menu is there, and Grove's keymap leaves a key alone when a text field or a
+sheet should have it (`key_is_ours` in `explorer`). Undo for files moved to
+the File menu. What is below still stands for an app that wants its own
+"Edit".
+
 macOS grew a standard Edit menu in 101f307d — Command-C, -V, -X, -A and -Z
 reaching whichever text view holds the focus — with two rules: a bar that
 already has a menu titled "Edit" keeps it and the standard one is not

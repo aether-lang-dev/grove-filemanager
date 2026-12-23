@@ -1,0 +1,114 @@
+// spec_comparing — two files, line by line and byte by byte.
+
+import std.spec
+import std.string
+import std.fs
+import comparing
+
+compared(dir: string, a: string, b: string, spaces: int) -> *comparing.Compare {
+    fs.write_binary("${dir}/a", string.bytes(a))
+    fs.write_binary("${dir}/b", string.bytes(b))
+    c = comparing.compare_new("${dir}/a", "${dir}/b", spaces)
+    comparing.compare_run(c)
+    return c
+}
+
+// The rows as marks: = same, ~ changed, < only left, > only right.
+marks(c: *comparing.Compare) -> string {
+    out = ""
+    for (i = 0; i < comparing.compare_rows(c); i++) {
+        k = comparing.compare_kind(c, i)
+        m = "="
+        if k == comparing.ROW_CHANGED { m = "~" }
+        if k == comparing.ROW_LEFT { m = "<" }
+        if k == comparing.ROW_RIGHT { m = ">" }
+        out = "${out}${m}"
+    }
+    return out
+}
+
+says(c: *comparing.Compare, what: string) -> int {
+    return string.contains(comparing.compare_said(c), what)
+}
+
+main() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-comparing")
+
+    spec.describe(fw, "by lines") {
+        spec.it("the same, one changed, one gone, one come") callback {
+            c = compared(dir, "a\nb\nc\nd\n", "a\nB\nc\nd\n", 0)
+            spec.assert_str_eq(marks(c), "=~==", "one changed")
+            spec.assert_str_eq(marks(compared(dir, "a\nb\nc\n", "a\nc\n", 0)), "=<=", "one gone")
+            spec.assert_str_eq(marks(compared(dir, "a\nc\n", "a\nb\nc\n", 0)), "=>=", "one come")
+            spec.assert_str_eq(marks(compared(dir, "", "a\nb\n", 0)), ">>", "from nothing")
+        }
+        spec.it("counts its lines as a person does, and says where each difference is") callback {
+            c = compared(dir, "1\n2\n3\n4\n5\n6\n", "1\n3\n4\nfive\n6\nseven\n", 0)
+            spec.assert_str_eq(marks(c), "=<==~=>", "three places")
+            spec.assert_eq(comparing.compare_spots(c), 3, "three")
+            spec.assert_eq(comparing.compare_spot(c, 1), 4, "the second at row 4")
+            spec.assert_str_eq(comparing.compare_number(c, 4, 0), "5", "line 5 on the left")
+            spec.assert_str_eq(comparing.compare_number(c, 4, 1), "4", "line 4 on the right")
+            spec.assert_str_eq(comparing.compare_number(c, 1, 1), "", "nothing facing the one that went")
+            spec.assert_str_eq(comparing.compare_text(c, 4, 1), "five", "and its text")
+        }
+        spec.it("spaces, only when asked to pass over them") callback {
+            spec.assert_str_eq(marks(compared(dir, "a  b\n\tc\n", "a b\nc  \n", 0)), "~~", "both differ")
+            c = compared(dir, "a  b\n\tc\n", "a b\nc  \n", 1)
+            spec.assert_str_eq(marks(c), "==", "neither does")
+            spec.assert_eq(says(c, "The same but for spaces"), 1, "and it says why they are not identical")
+            spec.assert_str_eq(marks(compared(dir, "a b\n", "ab\n", 1)), "~", "a space is not nothing")
+        }
+        spec.it("shows a long line from near where it differs, no character cut") callback {
+            long1 = "é"
+            while string.length(long1) < 400 { long1 = string.concat(long1, long1) }
+            c = compared(dir, "${long1}X\n", "${long1}Y\n", 0)
+            spec.assert_true(string.ends_with(comparing.compare_text(c, 0, 0), "éX") == 1, "the difference is in sight")
+            spec.assert_true(string.starts_with(comparing.compare_text(c, 0, 0), "…é") == 1, "whole characters")
+        }
+    }
+
+    spec.describe(fw, "what identical means") {
+        spec.it("every byte") callback {
+            c = compared(dir, "a\nb\n", "a\nb\n", 0)
+            spec.assert_eq(says(c, "Identical"), 1, "they are")
+            spec.assert_str_eq(marks(c), "==", "and are still shown")
+            spec.assert_eq(says(compared(dir, "", "", 0), "Identical"), 1, "two empty ones")
+        }
+        spec.it("not line ends, nor a missing one, nor the encoding") callback {
+            c = compared(dir, "a\nb\n", "a\r\nb\r\n", 0)
+            spec.assert_str_eq(marks(c), "==", "the lines are the same")
+            spec.assert_eq(says(c, "Identical"), 0, "the files are not")
+            spec.assert_eq(says(c, "Unix and Windows"), 1, "and it says what is different")
+            spec.assert_eq(says(compared(dir, "a\nb\n", "a\nb", 0), "no line end"), 1, "the last one")
+            e = compared(dir, "caf\xC3\xA9 au lait\n", "caf\xE9 au lait\n", 0)
+            spec.assert_str_eq(marks(e), "=", "one text in two encodings")
+            spec.assert_eq(says(e, "windows-1252"), 1, "named")
+        }
+    }
+
+    spec.describe(fw, "by bytes") {
+        spec.it("where the first is, and how many places") callback {
+            a = "\0\x01\x02\x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            b = "\0\x01\x02\x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaZaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaZZZ"
+            c = compared(dir, a, b, 0)
+            spec.assert_eq(c.hex, 1, "as hex")
+            spec.assert_eq(c.first as int, 33, "the first")
+            spec.assert_str_eq(marks(c), "==~=~", "two rows")
+            spec.assert_str_eq(comparing.compare_number(c, 2, 0), "00000020", "where the row is")
+            spec.assert_true(string.starts_with(comparing.compare_text(c, 0, 0), "00 01 02 03 61") == 1, "the bytes")
+            spec.assert_eq(says(c, "68 and 71 bytes"), 1, "and the sizes")
+        }
+        spec.it("says when one is missing, or is a folder") callback {
+            c = comparing.compare_new("${dir}/a", "${dir}/gone", 0)
+            comparing.compare_run(c)
+            spec.assert_eq(says(c, "gone is not there"), 1, "missing")
+            c2 = comparing.compare_new(dir, "${dir}/a", 0)
+            comparing.compare_run(c2)
+            spec.assert_eq(says(c2, "is not a file"), 1, "a folder")
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}
