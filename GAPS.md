@@ -61,16 +61,13 @@ drop / CFFileDescriptor / `CFHDROP`.
 Where it would be called: `fsops` — copy and cut put the selection on the
 clipboard for Finder to paste.
 
-### Extended attributes
+### Extended attributes — closed by aether#4171
 
-No `std.fs` call reads or writes xattr, so tags cannot live on the disk
-where Finder's tags do. They live in the app's own state file, keyed by
-path, and the key follows a rename made in the app — which means a tag
-survives a rename *inside* the app and not outside it, and does not yet
-follow a move to another folder or a rename of a folder above it.
-
-Smallest API: `std.fs.getxattr(path, name) -> (string, string)` and
-`std.fs.setxattr(path, name, value) -> (int, string)`.
+Tags are on the file, in `dev.aether-lang.grove.tags`, so they follow it
+wherever it goes. Where a volume or a file will not take one they are kept
+in the app's state by path, and follow what the app itself moves. Two
+limits: they are not Finder's tags (those are a binary property list under
+Apple's name), and a tag on a symbolic link lands on what it points to.
 
 ### Image decoding beyond what `vg.image` takes
 
@@ -95,23 +92,11 @@ so the sidebar's volumes are read when the window is built and never again.
 
 Smallest API: `fs.watch_mounts(cb)` or a notification on the backend.
 
-### Text encoding for content search
+### Text encoding for content search — closed by aether#4171
 
-The search's content mode reads bytes: a UTF-8 or ASCII file matches its
-text, but a UTF-16 file — or anything else that is not byte-compatible —
-matches nothing at all, silently, because the bytes of "hello" in UTF-16
-are not the bytes of "hello". FileManagerNet detects a file's encoding and
-remembers a manual choice when it is wrong; `std.encoding` is codecs
-(hex, base64, csv), not detection, and nothing in `std.fs` says what
-encoding a file is in.
-
-Smallest API: `std.encoding.detect(path, sample_len) -> (name, err)`, or
-`ui.text_from_bytes(bytes, encoding) -> (string, err)` with the encoding
-names the platform's loader already knows.
-
-Where it would be called: `search.content_allowed`, before the match —
-decode to UTF-8 once per file, then match. Until then the app searches
-bytes and the docs say so.
+`encoding.text_detect` and `text_decode` are called in
+`search.content_allowed` and in the preview. A manual choice, for when the
+guess is wrong, is the app's to add.
 
 ### ~~A search a person ran cannot be saved~~ — closed
 
@@ -335,22 +320,10 @@ grouping and a key running *down* a column of text, so "Name, descending"
 on a huge folder goes through the slower path — 379 ms against 121 ms for
 the same folder ascending. Both are on a worker, so neither blocks the
 window; the slower one is simply slower.
-### A user action waits on the UI thread
+### A user action waits on the UI thread — closed by aether#4171
 
-An action of the user's own — `"terminal"` or `"program"` — runs where it
-is fired from: the menu's closure, on the UI thread, and waits. `std.os`
-has no fire-and-forget that reaps: `run_capture` and `os_run` block until
-the child exits (which is what keeps them zombie-free), and `os_spawn`
-hands back a pid the app would have to keep a reaper for. So a user action
-that takes a second takes the window with it for that second.
-
-Smallest API: nothing missing exactly — `os_spawn_raw` plus a reaper is
-the shape — but the reaper belongs to the job queue (step 12), which owns
-progress, pause and cancel for the app's own operations too.
-
-What the app does meanwhile: runs it and waits, and says so in the status
-bar. Short commands only until the queue exists; the actions DSL's shape
-does not change when it does — only the call inside `run_user_action`.
+`os.spawn_detached` starts it and lets it go. The other side of that: the
+app can say it started, not how it ended.
 
 ### The terminal kind is macOS only
 

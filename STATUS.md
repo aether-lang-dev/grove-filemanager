@@ -16,8 +16,7 @@ looked at, a `PROGRESS.md` entry and a commit:
 1. The skeleton: one folder, one details view, the model behind it.
 2. The changes to the disk: create, rename, copy, move, delete, trash
    (`fsops`: the plan-then-write rule — nothing is written until the whole
-   batch has been checked, and a clash asks once for the batch). There are
-   no undo records yet; step 12 brings them. Seven ways this step could
+   batch has been checked, and a clash asks once for the batch). Seven ways this step could
    lose a file were fixed on 2026-12-22 (`ASSESSMENT.md` §4).
 3. The preview pane.
 4–5. Search and the rest of the chrome as planned.
@@ -43,19 +42,32 @@ What is left, in the plan's order:
 - **Step 11 — power tools**: multi-rename with a live preview, synchronise
   two folders, compare two files, find duplicates, archives, checksums,
   stash, bookmarks.
-- **Step 12 — the job queue and operations panel**: progress, speed, time
-  left; pause, resume, cancel, reorder, numbered queues; undo as an
-  app-wide stack; drag and drop in; folder watching. User actions currently
-  run and wait on the UI thread; this step is where that stops being true.
+- **Step 12 — the job queue and operations panel**. Its first slice landed
+  on 2026-12-23, ahead of step 11 because the power tools want it: every
+  batch runs off the UI thread, one at a time, with a panel to pause and
+  stop it; Undo (Cmd+Z) takes back the last fifty changes, whichever pane
+  made them; copies are checked by size; user actions no longer hold the
+  window. Left: speed and time left, progress *inside* a big file or a
+  folder (each is one step, so a stop waits for it), reordering and
+  numbered queues, a guard on quitting mid-job, redo, drag and drop in,
+  folder watching. A folder still cannot be moved to another volume: it is
+  refused and stays put.
 - **Step 13 — look and polish**: dark/light, the theme editor, the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **125 unit specs and 89 driver specs** (88 green, one
+Suite at wrap-up: **135 unit specs and 97 driver specs** (96 green, one
 skipped on purpose — "the grid fills the pane and follows it down", parked
 on an open question to aether-ui; closing it is a one-word edit).
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
+
+Aether: built from the commit of
+[aether#4171](https://github.com/aether-lang-dev/aether/pull/4171), which
+no release has yet. `./toolchain.sh` builds it privately under
+`build/toolchain` (once, under a minute) and `build.sh` and `run_tests.sh`
+use it; the installed `ae` is not touched. Delete that script and its two
+uses when a release has the change.
 
 Toolkit state: aether-ui pinned at `6c5d9bbe` (moved from `c1537a4c` to
 take its reply to GAPS.md); `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
@@ -120,8 +132,11 @@ Grove's specs are written per feature against fixture folders rather than
 ported, but the list is what PLAN.md §8 pointed at and what the spec files
 followed.
 
-Not landed: **encoding detection** with a remembered manual choice (the
-preview shows text plainly); the **Markdown preview** (safe rendering
+**Encoding detection** landed with aether#4171: the preview and the
+content search read UTF-16, UTF-32 and Windows-1252, and the preview says
+which it was.
+
+Not landed: a **remembered manual choice** of encoding; the **Markdown preview** (safe rendering
 needs a decoder Grove does not have); **image-viewer keys** (the gallery
 cycles sizes; no zoom/rotate/pan keys yet); **seven layouts** (Grove has
 three column shapes — details, list, icons — plus the gallery); and the
@@ -196,7 +211,7 @@ view; the quick filter that narrows as you type; tab locks at two levels
 and browser-grade tabs (Explorer++, Grove); F2 cycling between name,
 extension and whole name; colour rules; grouping independent of sorting.
 
-Not landed (steps 11–12): queued pausable transfers; the
+Queued, pausable transfers landed on 2026-12-23. Not landed (step 11): the
 synchronise-directories grid; multi-rename with a live preview; the
 stash. The display strip is partial: the preview pane and the status bar
 carry what a strip would, but there is no separate strip widget.

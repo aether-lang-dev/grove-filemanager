@@ -513,6 +513,24 @@ not on text (GAPS.md).
 After the move: 109 unit specs and 80 driver specs green, one of them
 skipped over the grid question.
 
+## Step 12, first slice — the queue, and undo
+
+Every batch is a `fsops.Plan`, and a plan now runs in slices: `run_slice`
+does about 60 ms of it on a pool thread, the completion on the UI thread
+reads how far it got and posts the next. That is where a pause takes hold.
+A finished plan has an `inverse`, which goes down the same road, so an
+undo refuses to write over a newcomer exactly as a move does. What it made
+is trashed rather than deleted; a file that was replaced cannot come back,
+and undo says so.
+
+Found by the specs or on re-reading: Put Back followed by Undo left a dead
+step on top of the stack that blocked every one below it; the pause and
+stop commands were registered but in no menu; and "Pause" never became
+"Resume", because `ui.set_text` does not reach a button.
+
+Tags moved onto the files, encodings are detected and user actions are
+detached, all three with aether#4171.
+
 ## Tests
 
 ```

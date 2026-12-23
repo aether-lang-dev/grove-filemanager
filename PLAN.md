@@ -7,7 +7,8 @@ the code in the builder style, the order to build in, how to test, and what
 is known to be missing.
 
 Set up on 2026-12-19; steps 6 through 10 landed 2026-12-20 and 21. Aether
-0.1010.0 is installed (`ae version`; `ae upgrade` for anything newer).
+is built from a pinned commit by `./toolchain.sh`, into `build/toolchain`:
+run it once before `./build.sh`. The script says why.
 aether-ui is the submodule `ext/aether-ui`
 (https://github.com/aether-lang-dev/aether-ui, pinned at 6c5d9bbe — moved
 from c1537a4c to take aether-ui's reply to GAPS.md; see §11).
@@ -352,9 +353,7 @@ What step 10 landed, and what step 11 inherits from it:
   menus), and `run_user_action` fills `${sel.path}`, `${sel.name}`,
   `${sel.ext}`, `${sel.dir}` and runs the kind: "terminal" through
   AppleScript (macOS only, GAPS.md), anything else through the shell. It
-  runs and WAITS on the UI thread — the job queue (step 12) is where that
-  stops being true, and `run_user_action` is the one place to change when
-  it does.
+  is started with `spawn_detached` and let go.
 - **The Actions menu is the one menu that is rebuilt.** `menu_clear` plus
   a refill, on a 150 ms tick reading a dirty flag every selection change
   sets (`App.actions_dirty`, set in `set_selected`, `clear_selection`,
@@ -501,10 +500,10 @@ re-learn them.
   and fails** — rebuild reaches into the grid, and a window-less spec has
   nothing to link it against. Build rows with `model.build_rows` and size
   `sel` by hand; the conditions read the rows, not the widget.
-- **`std.os`'s `exec` and `run_capture` wait for the child**; there is no
-  fire-and-forget that reaps. A menu that runs a command blocks the window
-  until it exits — fine for `touch`, wrong for a copy, and the job queue's
-  to fix.
+- **`std.os`'s `exec` and `run_capture` wait for the child**; use
+  `spawn_detached` from anything on the UI thread.
+- **`ui.set_text` does nothing to a button on macOS**: a caption that
+  changes wants `ui.set_button_label`.
 - **The toolkit's `build.sh` links contrib libraries by what it finds
   importing them under the SOURCE's directory** — a source at the repo
   root drags in `ext/aether-ui`'s video_frame and the link line asks for
@@ -539,7 +538,9 @@ newer than the binary, makes a fixture with `tests/fixtures.sh`, starts it
 headless on a free port with a fresh `GROVE_STATE` per spec and runs every
 `tests/ui/spec_*.ae` against it — `spec_window`, `spec_search`,
 `spec_tabs`, `spec_panes`, `spec_palette`, `spec_views`, `spec_viewmodes`,
-`spec_gallery`, `spec_actions`. `./run_tests.sh` runs both.
+`spec_gallery`, `spec_actions`, `spec_safety`, `spec_jobs`.
+`./run_tests.sh` runs both, four specs at a time (`GROVE_JOBS`);
+`./run_tests.sh ui jobs` runs the ones with that in the name.
 `tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into
 `shots/`; a picture that takes doing has a script at
 `tools/shots/<name>.sh` that the shot runs first, with the port as `$1`,

@@ -87,8 +87,16 @@ Fixing them turned up more, also fixed:
 - A folder could be copied into itself, and a failed permanent delete was
   hidden by a later success.
 
-Not fixed: a tag does not follow a move to another folder. The table below
-is as first written.
+**Update, 2026-12-23.** Defects 8 and 11 and the undo of §5 are done too, as
+the first slice of step 12: file work is queued off the UI thread, copies
+are checked by size, and Undo takes a batch back. Grove now builds with PR
+4171's commit (`toolchain.sh`), so tags are on the files themselves,
+encodings are read and user actions are let go. Two more faults came to
+light on the way: the search bar's Kind and Content buttons never showed
+what they were set to, and every message about a file operation, errors
+included, was wiped by the reload that followed it. Both are fixed.
+
+The table below is as first written.
 
 Ordered by what they cost a user.
 
