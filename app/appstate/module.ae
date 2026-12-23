@@ -85,6 +85,7 @@ struct Saved {
     appearance: string     // "system", "light" or "dark"; "" until chosen
     accent: string
     folder_sizes: int
+    file_icons: int        // -1 until it was said
 
     // the named sets: one name and one active index per set, and every
     // set's paths end to end in `set_paths`
@@ -118,6 +119,7 @@ saved_new() -> *Saved {
     s.appearance = ""
     s.accent = ""
     s.folder_sizes = -1
+    s.file_icons = -1
     s.set_names = make([]string, 0)
     s.set_active = make([]int, 0)
     s.set_counts = make([]int, 0)
@@ -262,6 +264,8 @@ state_read(path: string) -> *Saved {
     if acv != null { acs, _ = json.get_string(acv); s.accent = string.concat(acs, "") }
     fsv, _fsv = json.object_get(doc, "folder_sizes")
     if fsv != null { s.folder_sizes = json.json_get_int(fsv) }
+    fiv, _fiv = json.object_get(doc, "file_icons")
+    if fiv != null { s.file_icons = json.json_get_int(fiv) }
     sv, _v = json.object_get(doc, "searches")
     if sv != null {
         n = json.json_array_size(sv)
@@ -409,6 +413,7 @@ state_write(path: string, s: *Saved) -> string {
         _ac = json.set(root, "accent", json.str(s.accent))
     }
     _fz = json.set(root, "folder_sizes", json.from_int(s.folder_sizes))
+    _fi = json.set(root, "file_icons", json.from_int(s.file_icons))
     sets = json.arr()
     for (i = 0; i < s.set_names.len; i++) {
         st = json.obj()

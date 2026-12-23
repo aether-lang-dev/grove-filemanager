@@ -125,6 +125,7 @@ struct Shared {
     tags: ptr              // path -> tags, where the file could not carry them
     tag_cache: ptr         // path -> tags as read; emptied by every load
     folder_sizes: int      // 1 to add up what is in every folder shown
+    file_icons: int        // 1 for an icon in front of every name
     dir_sizes: ptr         // path -> bytes, "+" after it when not all was read
     col_quiet: int         // 1 while the app is moving them itself
     columns: string[]      // the details view's, as columns.columns_text has
@@ -344,6 +345,12 @@ struct App {
     flat: int              // 1 when the view shows every file below, flat
     view_mode: int         // 0 details, 1 list, 2 icons, 3 gallery, 4 disk map
     grid_box: ui.Widget    // what the rows are in, to hide it by
+    icon_float: ui.Widget  // what the icons are drawn in, over the names, and
+    icon_canvas: int       // its canvas: see iconstrip
+    icon_top: int          // the row it starts at, and its size
+    icon_last: int         // the last row the grid has asked the name of
+    icon_w: int
+    icon_h: int
     map: ptr               // the *diskmap.Map the last draws, or null
     map_box: ui.Widget     // and what it is in
     listed: int            // how many times its folder has been read
@@ -409,6 +416,7 @@ shared_new() -> *Shared {
     s.tags = map.map_new()
     s.tag_cache = map.map_new()
     s.folder_sizes = 0
+    s.file_icons = 1
     s.dir_sizes = map.map_new()
     s.columns = make([]string, 0)
     s.col_quiet = 0
@@ -551,6 +559,12 @@ app_new(path: string, shared: *Shared) -> *App {
     // one listing and one owner of it from the first moment.
     a.flat = 0
     a.view_mode = 0
+    a.icon_float = ui.NO_WIDGET
+    a.icon_canvas = 0
+    a.icon_top = -1
+    a.icon_last = -1
+    a.icon_w = 0
+    a.icon_h = 0
     a.map = null
     a.grid_box = ui.NO_WIDGET
     a.map_box = ui.NO_WIDGET

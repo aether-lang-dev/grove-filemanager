@@ -1,21 +1,76 @@
-# new-file-explorer
+# Grove
 
-A planning folder for an experiment: a team of Qwen4 agents builds an
-MIT-licensed desktop file explorer in [Aether](https://github.com/aether-lang-dev/aether)
-with [aether-ui](https://github.com/aether-lang-dev/aether-ui), in the
-trailing-block builder style of Aether's
-[closures-and-builder-dsl.md](https://github.com/aether-lang-dev/aether/blob/main/docs/closures-and-builder-dsl.md).
+A desktop file explorer for macOS, Linux and Windows, written in
+[Aether](https://github.com/aether-lang-dev/aether) with
+[aether-ui](https://github.com/aether-lang-dev/aether-ui). MIT licensed.
 
-- [`PROMPT.md`](PROMPT.md): the one prompt for the team, the target.
-- [`PLAN.md`](PLAN.md): the planning document: inputs, licence rules, which
-  widget or module does each job, the DSLs, the order of work, testing, gaps.
-- [`inputs/`](inputs/): six file managers that came before. Four MIT ones as
-  submodules, two GPL ones as pictures and notes only. `inputs/INPUTS.md`
-  says what each is good for; `inputs/fetch-pictures.sh` fetches the
-  pictures, which are not kept in git.
-- `ext/aether-ui`: the toolkit, as a submodule.
+## What it does
+
+- **Tabs and two panes.** Tabs can be pinned, locked, renamed, dragged,
+  reopened and kept as named sets. The window splits in two, with copy and
+  move across.
+- **Ways to look at a folder:** details, list, icons, a tree in the grid, a
+  flat view of everything below, a gallery, and a disk map (a cushioned
+  treemap beside an outline). A layout can be saved for a folder and the ones
+  below it.
+- **A preview** of text, Markdown, pictures and bytes.
+- **Search** by name, contents, size and date, with searches that can be saved.
+- **Copies and moves in a queue** that can be paused, stopped and undone. What
+  is stopped leaves nothing half made. Files go to a trash and can be put back.
+- **Tools:** rename many, synchronise two folders, find duplicates, checksums,
+  compare two files, make and extract zip and tar.gz, and look into an archive
+  as if it were a folder.
+- **Places to keep things:** bookmarks, a stash of files from many folders,
+  saved selections, and tags.
+- **A command palette** (Cmd+Shift+P) with every command in it by name.
+
+Where this says `Cmd`, use Ctrl on Linux and Windows.
+
+## Build and run
+
+It needs Aether 0.1020.0 or later (`ae version install v0.1020.0`).
 
 ```sh
-git submodule update --init
-inputs/fetch-pictures.sh
+git submodule update --init ext/aether-ui
+./run.sh                  # opens your home folder
+./run.sh /some/folder
 ```
+
+Windows needs MSYS2, and the same commands are typed in its shell.
+
+## Make it yours
+
+The configuration is a program in the same language: there is no settings file
+to write. [`my-explorer.ae`](my-explorer.ae) is an example with places, keys,
+colour rules and actions of its own:
+
+```sh
+./build.sh my-explorer.ae && ./build/my-explorer
+```
+
+What is changed in the window (tabs, columns, the look) is remembered in
+`~/.config/grove/state.json`.
+
+## Tests
+
+```sh
+./run_tests.sh             # everything
+./run_tests.sh unit        # without a window
+./run_tests.sh ui search   # the window specs whose name holds "search"
+```
+
+The window specs drive the real program. All of them work in a temporary
+folder, with a trash and a state file of their own.
+
+## Reading further
+
+- [`STATUS.md`](STATUS.md): what is done, what is left, and where each idea
+  came from.
+- [`PROGRESS.md`](PROGRESS.md): the same, step by step, with pictures.
+- [`GAPS.md`](GAPS.md): what Aether and aether-ui cannot do yet.
+- [`PROMPT.md`](PROMPT.md) and [`PLAN.md`](PLAN.md): the target, and the plan
+  it was built to.
+- [`NOTICE`](NOTICE): whose work it draws on.
+- [`inputs/`](inputs/): the file managers that came before. Four are
+  submodules (`git submodule update --init`), and two, being GPL, are there
+  as notes only. `inputs/fetch-pictures.sh` fetches their pictures.

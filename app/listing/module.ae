@@ -579,10 +579,8 @@ set_group(a: *App, mode: int) {
 // ── The three views of one folder ────────────────────────────────────
 //
 // Details, list and icons are three ways of looking at the same rows. The
-// list hides everything but the name; the icons puts a mark for the kind
-// in front of the name and hides the rest, which is as close to an icon
-// view as a virtualised grid can get until the toolkit can hand over an
-// icon's bytes rather than a widget carrying one (GAPS.md).
+// list hides everything but the name; the icons does too, with taller rows
+// and a large icon in each (iconstrip).
 //
 // The columns are hidden and shown on the one grid rather than three grids
 // built and thrown away: a hundred thousand rows cost the same to show
@@ -624,6 +622,9 @@ cycle_gallery_size(a: *App) {
 // name alone in list and icons.
 apply_view_columns(a: *App) {
     if a.grid == null { return }
+    high = 24
+    if a.view_mode == 2 { high = 42 }
+    if ui.datagrid_row_heights(a.grid) != high { _h = ui.datagrid_set_row_heights(a.grid, high) }
     for (v = 0; v < NCOLS; v++) {
         // By the column and not by its place: they can be dragged about.
         c = ui.datagrid_col_model(a.grid, v)

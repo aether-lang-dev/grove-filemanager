@@ -1,0 +1,100 @@
+// iconstrip — the icons down the left of a listing's names.
+//
+// The grid builds a cell for each row that shows and gives it the next row's
+// words as it scrolls, and a cell holds words. So the icons are one canvas
+// over the start of the Name column, as high as the rows that show, drawn
+// again whenever the grid asks for its words again. The pointer goes through
+// it to the row beneath, and the names are moved along by `strip_indent` so
+// that a name is still the file's name and nothing else.
+
+exports(strip_make, strip_draw, strip_indent)
+
+import std.string
+import ui
+import model
+import looks
+import icons
+import session
+import pathname
+
+const LEFT = 5             // before the icon
+const AFTER = 6            // between it and the name
+const SMALL = 17
+const LARGE = 32
+const HEADING = 24         // how high the headings are
+
+// The icon view has them large, whatever the others have.
+size_of(app: *session.App) -> int {
+    if app.view_mode == 2 { return LARGE }
+    if app.shared.file_icons == 1 { return SMALL }
+    return 0
+}
+
+// How far the names are moved along to make room, in pixels.
+strip_indent(app: *session.App) -> int {
+    s = size_of(app)
+    if s == 0 { return 0 }
+    return LEFT + s + AFTER
+}
+
+strip_make(app: *session.App) {
+    f = ui.datagrid_float(app.grid, 0, session.C_NAME, 0, 0, LEFT + SMALL, HEADING)
+    if f == ui.NO_WIDGET { return }
+    app.icon_float = f
+    app.icon_canvas = ui.canvas_create(f as int, LEFT + SMALL, HEADING)
+    _n = ui.a11y_label(ui.canvas_widget(app.icon_canvas), "icons")
+}
+
+// Every row the grid has asked for, `icon_last` the last. `styled` answers what
+// the name in a row is styled as.
+strip_draw(app: *session.App, styled: fn) {
+    c = app.icon_canvas
+    if c == 0 || app.grid == null { return }
+    s = size_of(app)
+    ui.canvas_clear(c)
+    if s > 0 {
+        rh = ui.datagrid_row_heights(app.grid)
+        top = ui.datagrid_first_row(app.grid)
+        w = LEFT + s
+        // Less the heading, which is as high as a row was to begin with.
+        h = ui.get_height(ui.datagrid_widget(app.grid)) - HEADING
+        if h < rh { h = rh }
+        if top != app.icon_top || w != app.icon_w || h != app.icon_h {
+            app.icon_top = top
+            app.icon_w = w
+            app.icon_h = h
+            _m = ui.datagrid_float_move(app.grid, app.icon_float, top, session.C_NAME, 0, 0, w, h)
+            ui.canvas_size(c, w, h)
+        }
+        accent = looks.accent_rgb(app.shared.look.accent)
+        opaque = pathname.windows()
+        for (r = top; r <= app.icon_last && r < app.nrows; r++) {
+            y = (r - top) * rh
+            // A canvas on Windows has a ground of its own.
+            if opaque == 1 { ground(c, ground_of(said(styled, r)), y, w, rh) }
+            if app.rows[r].kind != model.ROW_ENTRY { continue }
+            icons.icon_draw(c, icons.icon_kind(session.entry_at(app, r)), LEFT as float,
+                (y + (rh - s) / 2) as float, s as float, accent)
+        }
+    }
+    ui.canvas_redraw(c)
+}
+
+said(styled: fn, r: int) -> string { return styled(r) }
+
+// The last ground a cell's style names, which is the one that shows.
+ground_of(style: string) -> int {
+    mark = "background: #"
+    rest = style
+    rgb = 0xffffff
+    for (at = string.index_of(rest, mark); at >= 0; at = string.index_of(rest, mark)) {
+        rest = string.substring(rest, at + string.length(mark), string.length(rest))
+        rgb = looks.accent_rgb("#${string.substring(rest, 0, 6)}")
+    }
+    return rgb
+}
+
+ground(c: int, rgb: int, y: int, w: int, h: int) {
+    ui.canvas_fill_rect(c, 0.0, y as float, w as float, h as float,
+        ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, 1.0)
+}

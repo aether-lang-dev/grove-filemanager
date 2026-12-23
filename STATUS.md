@@ -72,6 +72,8 @@ What is left, in the plan's order:
   Closing the window on a job ends it cleanly. Left: being *asked* before
   that (the toolkit cannot hold a window open, GAPS.md), and numbered queues
   side by side: there is one queue, so nothing fights over a disk.
+- **File icons** — in front of every name, drawn here by kind, and large in
+  the icon view. The system's own wait on the toolkit (GAPS.md).
 - **Columns** — a Columns menu shows and hides them, permissions among them;
   their order and widths are remembered, for both panes, and a configuration
   can say them (`columns_at`).

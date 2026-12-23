@@ -34,20 +34,41 @@ own Put Back does not know about it, and a file on another volume cannot go
 `file_icon(path)` makes a **widget** carrying the platform's icon
 (`NSWorkspace`, the themed GIcon, `SHGetFileInfo`). The details grid is
 virtualised: it builds the twenty-odd cells on screen and recycles them, so
-a widget per row is not possible. What the grid can take is
-`datagrid_cell_picture(g) callback |r, c| -> string`, and that wants PNG,
-JPEG, GIF or BMP **bytes in base64**.
+a widget per row is not possible, and there is no way to the picture itself.
 
-There is no way to get from the first to the second.
+Smallest API: `ui.file_icon_rgba(path, size) -> ptr`, for a canvas to draw.
+The icon is already in hand at `aether_ui_file_icon_create`.
 
-Smallest API: `ui.file_icon_png(path, size) -> string` (base64), or
-`aether_ui_file_icon_png(path, w, h, out_png, out_len)` in the backend
-ABI — the icon is already in hand at `aether_ui_file_icon_create`, so this
-is a snapshot of a widget that exists.
+Grove draws icons of its own meanwhile, by kind (`app/icons`), on a canvas
+that floats over the start of the Name column (`app/iconstrip`). With this,
+that canvas could draw the system's instead.
 
-Where it would be called: `views.details_grid`'s name column, and the
-preview pane's information strip. Until then the Name column carries the
-name alone and the Kind column says what the file is.
+### A picture in a cell is in the way
+
+`datagrid_cell_picture` was the obvious way to put an icon in a row. Read in
+the toolkit's source on 2026-12-23, not tried:
+
+- The cell's click is on its text, and the picture is laid over the text, so
+  a press on the picture reaches nothing.
+- On Windows `image_from_bytes` makes the bitmap with no transparency
+  (`GdipCreateHBITMAPFromBitmap`), so a picture as wide as its cell would
+  cover the words in it.
+- On a Mac `aether_ui_image_set_size` adds two constraints each time and takes
+  none away, and the grid calls it for every picture at every redraw.
+- It is centred in the cell, with no way to put it at the left.
+
+Smallest change: `click_through` on the picture, as `datagrid_float` does, and
+a side for it to go to.
+
+### A capture of a hidden window on Windows has the wrong things on top
+
+With no window on a screen, `aether_ui_win32.c` draws a capture widget by
+widget in the order they were made, not from the back to the front. A float
+over the grid is lost under any row made after it, so Grove's icons are in the
+window and not in its pictures.
+
+Smallest change: draw each window's children from the last in Z order to the
+first.
 
 ### Where a widget is, for dropping one thing on another — closed in aether-ui
 

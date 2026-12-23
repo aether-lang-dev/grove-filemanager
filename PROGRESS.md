@@ -973,21 +973,46 @@ which Aether calls "darwin", and so never found Terminal.
 Closing the preview on a Mac left the list as narrow as it had been beside it;
 aether-ui `0cf6a257` gives it the room back, with the sidebar where it was.
 
-On Windows 295 unit specs and 209 window specs pass. Not run there, for want
-of anybody logged on: dropping files, right clicks, typing into a field with
+Not run on Windows, for want of anybody logged on: dropping files, right clicks, typing into a field with
 real keys, and a very long Markdown page (Windows has room for about 1,800
 widgets then, for all that runs, which is also why the window specs run one at
 a time there). Nobody has yet looked at Grove on a Windows screen.
 
-A Mac has 299 unit specs and 236 window specs, and Linux 299 and 234.
+## File icons (2026-12-23)
+
+Every name in a listing has an icon in front of it: a folder in the accent's
+colour, a link, and thirteen others by extension, from text and code to
+pictures, films, archives and programs. The icon view has the same ones large,
+in taller rows, where it had an emoji. View ▸ File Icons takes them away from
+the other views, and that is remembered; `file_icons_at(0)` in a configuration
+starts without them.
+
+- They are lines and shapes on a grid of 24 by 24 (`app/icons`), so there are
+  no files to ship and one drawing does at every size.
+- A cell of the grid holds words. The icons are one canvas floating over the
+  start of the Name column (`app/iconstrip`), which moves with the column and
+  lets the pointer through to the row. A name is still only the name, to a
+  test and to a screen reader.
+- It is drawn when the grid has asked for the last of its rows, and draws
+  those. The first version worked the rows out from the height, and in the
+  icon view showed an icon with no name below the last row.
+- In the tree the icons stay in one line at the left, and the names go in.
+
+Words are now in the middle of their rows, where on a Mac they were at the top.
+
+README.md says what Grove is and how to build it. It was still the planning
+folder's.
+
+Unit and window specs: a Mac 303 and 242, Linux 303 and 240, Windows 299 and
+215, all passing.
+
+On Windows nobody has seen the icons on a screen. The specs find them drawn
+and the pointer going through, and Windows says their canvas is above the rows.
+A capture there does not show them: with nobody logged on, the toolkit draws a
+capture widget by widget in the order they were made (GAPS.md).
 
 ## Known shortfalls
 
-`GAPS.md` has every one, with the smallest API that would fix it. The two
-that show on screen:
-
-- The grid stops at the height of its first rows in a tall window instead
-  of filling the pane. It shows its rows and scrolls; there is empty space
-  below them.
-- No file icons in the grid: the toolkit can make an icon *widget* but not
-  hand over its bytes, and a virtualised grid recycles its cells.
+`GAPS.md` has every one, with the smallest API that would fix it. On screen:
+the icons are Grove's own and not the system's, since the toolkit can make an
+icon *widget* but not hand over its picture.

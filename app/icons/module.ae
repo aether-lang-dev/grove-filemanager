@@ -1,0 +1,255 @@
+// icons — the picture in front of a file's name: which one, and drawing it.
+//
+// Drawn on a canvas from lines on a grid of 24 by 24, so there are no files
+// to ship and one drawing does for every size. A page is something to read,
+// a coloured tile something to look at or listen to, and a folder is the
+// accent's colour. Nothing here knows about the app or the listing.
+
+exports(
+    icon_kind, icon_draw, icon_name, ICONS,
+    FOLDER, LINK, PAGE, TEXT, CODE, PDF, SHEET, SLIDES,
+    PICTURE, SOUND, FILM, ARCHIVE, FONT, PROGRAM, DEVICE
+)
+
+import std.string
+import ui
+import model
+
+const FOLDER = 0
+const LINK = 1
+const PAGE = 2             // a file, and that is all its name says
+const TEXT = 3
+const CODE = 4
+const PDF = 5
+const SHEET = 6
+const SLIDES = 7
+const PICTURE = 8
+const SOUND = 9
+const FILM = 10
+const ARCHIVE = 11
+const FONT = 12
+const PROGRAM = 13
+const DEVICE = 14          // a socket, a pipe, a device
+const ICONS = 15
+
+const TEXTS = " txt md markdown rst log doc docx odt rtf pages tex epub "
+const CODES = " ae c h cc cpp hpp m mm cs java kt go rs zig swift py rb pl php lua js mjs ts tsx jsx css scss html htm xml json yaml yml toml ini cfg conf sh bash zsh fish bat ps1 sql diff patch rexx "
+const SHEETS = " csv tsv xls xlsx ods numbers "
+const DECKS = " ppt pptx odp key "
+const PICTURES = " png jpg jpeg gif webp bmp heic heif tif tiff svg ico psd avif raw "
+const SOUNDS = " mp3 wav flac ogg oga m4a aac aiff aif opus mid midi wma "
+const FILMS = " mp4 m4v mov avi mkv webm mpg mpeg wmv flv "
+const ARCHIVES = " zip tar gz tgz bz2 tbz xz txz zst 7z rar jar iso dmg deb rpm cab "
+const FONTS = " ttf otf ttc woff woff2 "
+const PROGRAMS = " exe msi com app appimage "
+
+// Which it is, by what the listing knows without opening anything.
+icon_kind(e: model.Entry) -> int {
+    ext = model.entry_ext(e)
+    x = ""
+    if string.length(ext) > 1 { x = string.to_lower(string.substring(ext, 1, string.length(ext))) }
+    if e.kind == model.KIND_SYMLINK { return LINK }
+    if e.kind == model.KIND_DIR {
+        // A Mac's program is a folder.
+        if string.equals(x, "app") == 1 { return PROGRAM }
+        return FOLDER
+    }
+    if e.kind == model.KIND_OTHER { return DEVICE }
+    if string.length(x) == 0 { return PAGE }
+    if among(TEXTS, x) == 1 { return TEXT }
+    if among(CODES, x) == 1 { return CODE }
+    if string.equals(x, "pdf") == 1 { return PDF }
+    if among(SHEETS, x) == 1 { return SHEET }
+    if among(DECKS, x) == 1 { return SLIDES }
+    if among(PICTURES, x) == 1 { return PICTURE }
+    if among(SOUNDS, x) == 1 { return SOUND }
+    if among(FILMS, x) == 1 { return FILM }
+    if among(ARCHIVES, x) == 1 { return ARCHIVE }
+    if among(FONTS, x) == 1 { return FONT }
+    if among(PROGRAMS, x) == 1 { return PROGRAM }
+    return PAGE
+}
+
+among(words: string, x: string) -> int {
+    if string.contains(x, " ") == 1 { return 0 }
+    return string.contains(words, " ${x} ")
+}
+
+icon_name(k: int) -> string {
+    if k == FOLDER { return "folder" }
+    if k == LINK { return "link" }
+    if k == TEXT { return "text" }
+    if k == CODE { return "code" }
+    if k == PDF { return "pdf" }
+    if k == SHEET { return "sheet" }
+    if k == SLIDES { return "slides" }
+    if k == PICTURE { return "picture" }
+    if k == SOUND { return "sound" }
+    if k == FILM { return "film" }
+    if k == ARCHIVE { return "archive" }
+    if k == FONT { return "font" }
+    if k == PROGRAM { return "program" }
+    if k == DEVICE { return "device" }
+    return "page"
+}
+
+// ── Drawing ──────────────────────────────────────────────────────────
+
+// Where the grid of 24 has gone on the canvas.
+struct Pen {
+    c: int
+    x: float
+    y: float
+    k: float
+}
+
+const WHITE = 0xffffff
+const INK = 0x6b7683       // what is written on a page
+const EDGE = 0x8a94a0
+
+// One, `size` across, its top left at x, y. `accent` colours the folders.
+icon_draw(c: int, kind: int, x: float, y: float, size: float, accent: int) {
+    p = Pen { c: c, x: x, y: y, k: size / 24.0 }
+    if kind == FOLDER { folder(p, accent); return }
+    if kind == PICTURE { tile(p, 0x2f9e78); hills(p); return }
+    if kind == SOUND { tile(p, 0xd6418a); note(p); return }
+    if kind == FILM { tile(p, 0x7a4fc4); play(p); return }
+    if kind == ARCHIVE { tile(p, 0xb7791f); zipper(p); return }
+    if kind == PROGRAM { tile(p, 0x4a5560); prompt(p); return }
+    if kind == DEVICE { tile(p, 0x8a94a0); box(p, 9.0, 9.0, 6.0, 6.0, WHITE); return }
+    page(p)
+    if kind == TEXT {
+        box(p, 8.0, 10.0, 8.5, 1.6, INK)
+        box(p, 8.0, 13.4, 8.5, 1.6, INK)
+        box(p, 8.0, 16.8, 5.5, 1.6, INK)
+    }
+    if kind == CODE {
+        line3(p, 10.4, 10.5, 7.6, 13.75, 10.4, 17.0, 0x2a6bd9, 1.8)
+        line3(p, 14.1, 10.5, 16.9, 13.75, 14.1, 17.0, 0x2a6bd9, 1.8)
+    }
+    if kind == PDF { box(p, 5.0, 12.0, 14.5, 6.0, 0xd1383d) }
+    if kind == SHEET {
+        box(p, 7.6, 10.0, 9.4, 8.6, 0x2e8b45)
+        box(p, 8.8, 11.3, 3.0, 2.3, WHITE)
+        box(p, 12.8, 11.3, 3.0, 2.3, WHITE)
+        box(p, 8.8, 14.9, 3.0, 2.3, WHITE)
+        box(p, 12.8, 14.9, 3.0, 2.3, WHITE)
+    }
+    if kind == SLIDES {
+        box(p, 7.4, 10.4, 9.8, 7.0, 0xd9730d)
+        box(p, 9.0, 12.2, 4.4, 1.4, WHITE)
+        box(p, 9.0, 14.6, 6.6, 1.4, WHITE)
+    }
+    if kind == FONT {
+        line3(p, 8.4, 18.0, 12.25, 9.4, 16.1, 18.0, INK, 1.8)
+        box(p, 9.6, 14.4, 5.4, 1.6, INK)
+    }
+    if kind == LINK {
+        line3(p, 8.6, 17.4, 12.0, 14.0, 15.4, 10.6, 0x2a6bd9, 1.9)
+        line3(p, 10.8, 10.4, 15.6, 10.4, 15.6, 15.2, 0x2a6bd9, 1.9)
+    }
+}
+
+folder(p: Pen, accent: int) {
+    from(p, 3.8, 4.5)
+    to(p, 9.4, 4.5); to(p, 11.6, 7.0); to(p, 20.2, 7.0)
+    to(p, 21.0, 7.8); to(p, 21.0, 18.7); to(p, 20.2, 19.5)
+    to(p, 3.8, 19.5); to(p, 3.0, 18.7); to(p, 3.0, 5.3)
+    full(p, mixed(accent, 0x000000, 82))
+    from(p, 3.8, 9.3)
+    to(p, 20.2, 9.3); to(p, 21.0, 10.1); to(p, 21.0, 18.7); to(p, 20.2, 19.5)
+    to(p, 3.8, 19.5); to(p, 3.0, 18.7); to(p, 3.0, 10.1)
+    full(p, mixed(accent, WHITE, 72))
+}
+
+page(p: Pen) {
+    outline(p)
+    full(p, 0xfbfcfd)
+    outline(p)
+    ui.canvas_close_path(p.c)
+    ui.canvas_stroke_cj(p.c, red(EDGE), green(EDGE), blue(EDGE), 1.0, 1.2 * p.k, 0, 1)
+    from(p, 14.5, 2.5); to(p, 14.5, 7.5); to(p, 19.5, 7.5)
+    full(p, EDGE)
+}
+
+outline(p: Pen) {
+    from(p, 5.0, 2.5); to(p, 14.5, 2.5); to(p, 19.5, 7.5); to(p, 19.5, 21.5); to(p, 5.0, 21.5)
+}
+
+tile(p: Pen, rgb: int) {
+    from(p, 4.6, 4.0); to(p, 19.4, 4.0); to(p, 21.0, 5.6); to(p, 21.0, 18.4)
+    to(p, 19.4, 20.0); to(p, 4.6, 20.0); to(p, 3.0, 18.4); to(p, 3.0, 5.6)
+    full(p, rgb)
+}
+
+hills(p: Pen) {
+    from(p, 5.0, 17.6); to(p, 10.0, 10.6); to(p, 13.2, 14.8); to(p, 15.0, 12.8); to(p, 19.0, 17.6)
+    full(p, WHITE)
+    round(p, 15.6, 8.6, 1.7)
+}
+
+note(p: Pen) {
+    round(p, 9.3, 15.6, 2.3)
+    box(p, 10.2, 7.0, 1.5, 8.8, WHITE)
+    from(p, 10.2, 6.6); to(p, 16.0, 8.4); to(p, 16.0, 11.2); to(p, 10.2, 9.4)
+    full(p, WHITE)
+}
+
+play(p: Pen) {
+    from(p, 9.4, 7.6); to(p, 16.8, 12.0); to(p, 9.4, 16.4)
+    full(p, WHITE)
+}
+
+zipper(p: Pen) {
+    box(p, 10.4, 4.0, 1.8, 1.9, WHITE)
+    box(p, 12.2, 5.9, 1.8, 1.9, WHITE)
+    box(p, 10.4, 7.8, 1.8, 1.9, WHITE)
+    box(p, 12.2, 9.7, 1.8, 1.9, WHITE)
+    box(p, 10.2, 12.4, 4.0, 4.6, WHITE)
+}
+
+prompt(p: Pen) {
+    line3(p, 7.0, 8.4, 10.6, 12.0, 7.0, 15.6, WHITE, 1.9)
+    box(p, 12.0, 14.7, 5.4, 1.8, WHITE)
+}
+
+from(p: Pen, x: float, y: float) {
+    ui.canvas_begin_path(p.c)
+    ui.canvas_move_to(p.c, p.x + x * p.k, p.y + y * p.k)
+}
+
+to(p: Pen, x: float, y: float) { ui.canvas_line_to(p.c, p.x + x * p.k, p.y + y * p.k) }
+
+full(p: Pen, rgb: int) {
+    ui.canvas_close_path(p.c)
+    ui.canvas_fill(p.c, red(rgb), green(rgb), blue(rgb), 1.0, 0)
+}
+
+box(p: Pen, x: float, y: float, w: float, h: float, rgb: int) {
+    ui.canvas_fill_rect(p.c, p.x + x * p.k, p.y + y * p.k, w * p.k, h * p.k, red(rgb), green(rgb), blue(rgb), 1.0)
+}
+
+round(p: Pen, x: float, y: float, r: float) {
+    ui.canvas_begin_path(p.c)
+    ui.canvas_arc(p.c, p.x + x * p.k, p.y + y * p.k, r * p.k, 0.0, 6.2831853)
+    ui.canvas_fill(p.c, 1.0, 1.0, 1.0, 1.0, 0)
+}
+
+line3(p: Pen, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, rgb: int, thick: float) {
+    from(p, x1, y1); to(p, x2, y2); to(p, x3, y3)
+    ui.canvas_stroke_cj(p.c, red(rgb), green(rgb), blue(rgb), 1.0, thick * p.k, 1, 1)
+}
+
+red(rgb: int) -> float { return ((rgb >> 16) & 255) / 255.0 }
+green(rgb: int) -> float { return ((rgb >> 8) & 255) / 255.0 }
+blue(rgb: int) -> float { return (rgb & 255) / 255.0 }
+
+// `pct` parts in a hundred of `a`, the rest `b`.
+mixed(a: int, b: int, pct: int) -> int {
+    out = 0
+    for (s = 16; s >= 0; s = s - 8) {
+        v = (((a >> s) & 255) * pct + ((b >> s) & 255) * (100 - pct)) / 100
+        out = out * 256 + v
+    }
+    return out
+}

@@ -1,0 +1,55 @@
+// spec_icons — which icon a file gets, by its name and what it is.
+
+import std.spec
+import model
+import icons
+
+of(name: string, kind: int) -> string {
+    e = model.entry_blank()
+    e.name = name
+    e.kind = kind
+    return icons.icon_name(icons.icon_kind(e))
+}
+
+file(name: string) -> string { return of(name, model.KIND_FILE) }
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "the icon for a file") {
+        spec.it("goes by what it is first") callback {
+            spec.assert_str_eq(of("Pictures", model.KIND_DIR), "folder", "a folder")
+            spec.assert_str_eq(of("photo.png", model.KIND_DIR), "folder", "whatever it is called")
+            spec.assert_str_eq(of("photo.png", model.KIND_SYMLINK), "link", "a link")
+            spec.assert_str_eq(of("pipe.txt", model.KIND_OTHER), "device", "neither file nor folder")
+            spec.assert_str_eq(of("Grove.app", model.KIND_DIR), "program", "a Mac's program")
+        }
+        spec.it("then by its extension, in either case") callback {
+            spec.assert_str_eq(file("a.txt"), "text", "txt")
+            spec.assert_str_eq(file("a.PNG"), "picture", "PNG")
+            spec.assert_str_eq(file("main.ae"), "code", "ae")
+            spec.assert_str_eq(file("a.pdf"), "pdf", "pdf")
+            spec.assert_str_eq(file("a.csv"), "sheet", "csv")
+            spec.assert_str_eq(file("a.pptx"), "slides", "pptx")
+            spec.assert_str_eq(file("a.mp3"), "sound", "mp3")
+            spec.assert_str_eq(file("a.mov"), "film", "mov")
+            spec.assert_str_eq(file("a.tar.gz"), "archive", "the last one counts")
+            spec.assert_str_eq(file("a.ttf"), "font", "ttf")
+            spec.assert_str_eq(file("setup.exe"), "program", "exe")
+        }
+        spec.it("and is a plain page for what it does not know") callback {
+            spec.assert_str_eq(file("LICENSE"), "page", "no extension")
+            spec.assert_str_eq(file(".gitignore"), "page", "a hidden name is not an extension")
+            spec.assert_str_eq(file("a.xyzzy"), "page", "one nobody has heard of")
+            spec.assert_str_eq(file("a."), "page", "a dot and nothing after it")
+            spec.assert_str_eq(file("a.md txt"), "page", "two words are not one")
+        }
+        spec.it("has a name for every one") callback {
+            for (k = 0; k < icons.ICONS; k++) {
+                for (j = 0; j < k; j++) {
+                    spec.assert_true(icons.icon_name(j) != icons.icon_name(k), "${icons.icon_name(k)} twice")
+                }
+            }
+        }
+    }
+    return spec.run_summary(fw)
+}

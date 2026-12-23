@@ -578,6 +578,7 @@ tab_save(a: *App) {
     s.picks = keeping.picks_flat(a.shared.picks)
     s.columns = a.shared.columns
     s.folder_sizes = a.shared.folder_sizes
+    s.file_icons = a.shared.file_icons
     if a.shared.look.chosen == 1 {
         s.appearance = looks.mode_name(a.shared.look.mode)
         s.accent = a.shared.look.accent
@@ -652,6 +653,7 @@ memory_restore(a: *App) {
         a.shared.look.chosen = 1
     }
     if saved.folder_sizes >= 0 { a.shared.folder_sizes = saved.folder_sizes }
+    if saved.file_icons >= 0 { a.shared.file_icons = saved.file_icons }
     pairs_into(a.shared.tags, saved.tags)
     pairs_into(a.shared.trashed, saved.trashed)
     // The sets come back with their own names and their paths. The names

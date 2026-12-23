@@ -36,6 +36,7 @@ import ui.markdown
 import viewer
 import summing
 import typed
+import iconstrip
 
 // ── The gallery ──────────────────────────────────────────────────────
 //
@@ -125,13 +126,22 @@ row_style(app: *session.App, row: model.Row) -> string {
 
 details_grid(app: *session.App) -> ptr {
     g = ui.datagrid(0, session.NCOLS, 0, 0, 0) {
+        // The grid asks for its headings, then its words, then its styles,
+        // each time it is drawn. The icons are drawn on the last row's style,
+        // when it is known which rows it has; with no rows, on the headings.
         ui.cells() callback |r: int, c: int| {
+            if c == session.C_NAME { app.icon_last = r }
             return cell_text(app, r, c)
         }
         ui.headers() callback |c: int| {
+            if c == session.C_NAME {
+                app.icon_last = -1
+                if app.nrows == 0 { draw_icons(app) }
+            }
             return session.col_title(c)
         }
         ui.cell_style() callback |r: int, c: int| {
+            if c == session.C_NAME && r == app.icon_last { draw_icons(app) }
             return cell_style(app, r, c)
         }
         ui.on_cell_click() callback |r: int, c: int| {
@@ -158,6 +168,7 @@ details_grid(app: *session.App) -> ptr {
     // The grid's own colours for its cursor are pale ones, over whatever a
     // cell says: ours are said by cell_style.
     _v = ui.datagrid_set_view_only(g, 1)
+    iconstrip.strip_make(app)
     columns_apply(app)
     _r = ui.datagrid_on_col_resize(g, |_c: int, _w: int| { columns_read(app) })
     _m = ui.datagrid_on_col_move(g, |_from: int, _to: int| { columns_read(app) })
@@ -165,6 +176,10 @@ details_grid(app: *session.App) -> ptr {
         session.carry(app, phase, x as int, y as int)
     }
     return g
+}
+
+draw_icons(app: *session.App) {
+    iconstrip.strip_draw(app, |r: int| { return cell_style(app, r, session.C_NAME) })
 }
 
 // ── The columns ──────────────────────────────────────────────────────
@@ -246,12 +261,6 @@ cell_text(app: *session.App, r: int, c: int) -> string {
         if row.expandable == 1 {
             if row.expanded == 1 { glyph = "▾ " } else { glyph = "▸ " }
         }
-        // The icon view puts a mark for the kind in front of the name; the
-        // tree's open mark wins over it, because which folders are open is
-        // the thing the tree is for.
-        if app.view_mode == 2 && row.expandable == 0 {
-            glyph = model.kind_glyph(e)
-        }
         return "${pre}${glyph}${e.name}"
     }
     if c == session.C_SIZE {
@@ -284,7 +293,12 @@ cell_text(app: *session.App, r: int, c: int) -> string {
 cell_style(app: *session.App, r: int, c: int) -> string {
     if r < 0 || r >= app.nrows { return "" }
     k = app.shared.look
-    plain = looks.cell_plain(k)
+    // In the middle of its row, where the icon is.
+    plain = "${looks.cell_plain(k)}; vertical-align: middle"
+    if c == session.C_NAME && app.rows[r].kind == model.ROW_ENTRY {
+        by = iconstrip.strip_indent(app)
+        if by > 0 { plain = "${plain}; padding-left: ${by}px" }
+    }
     // Files are being held over this folder.
     if r == app.drop_row { return "${plain}; ${looks.cell_drop(k)}" }
     style = plain

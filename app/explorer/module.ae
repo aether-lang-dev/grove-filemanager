@@ -31,7 +31,7 @@
 exports(
     explorer, Config, Cmd, cfg_new,
     start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
-    columns_at, folder_sizes_at, appearance, accent, toolbar_at,
+    columns_at, folder_sizes_at, file_icons_at, appearance, accent, toolbar_at,
     key, colour_rule, place, favourite, action, hide_action, rename_action,
     group_actions, action_when, apply_mods, saved_search, tab_set,
     run_explorer, expand,
@@ -138,6 +138,7 @@ struct Config {
     units: int
     columns: string        // "name, size", or "" for all of them
     folder_sizes: int
+    file_icons: int
     appearance: string     // "system", "light" or "dark"
     accent: string
     tools: string          // the toolbar's, by id: see toolbar_at
@@ -205,6 +206,7 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.units = 1024
     c.columns = ""
     c.folder_sizes = 0
+    c.file_icons = 1
     c.appearance = "system"
     c.accent = "blue"
     c.tools = TOOLS
@@ -308,6 +310,12 @@ columns_at(_ctx: ptr, names: string) {
 folder_sizes_at(_ctx: ptr, on: int) {
     c = _ctx as *Config
     c.folder_sizes = on
+}
+
+// 0 for names with no icon in front of them.
+file_icons_at(_ctx: ptr, on: int) {
+    c = _ctx as *Config
+    c.file_icons = on
 }
 
 size_units_at(_ctx: ptr, units: int) {
@@ -620,6 +628,7 @@ run_explorer(c: *Config) {
     app2.show_hidden = c.start_hidden
     app.shared.size_units = c.units
     app.shared.folder_sizes = c.folder_sizes
+    app.shared.file_icons = c.file_icons
     // Before the window, so that everything in it is made wearing it.
     looks.look_set(app.shared.look, looks.mode_from(c.appearance), c.accent)
     if string.length(c.columns) > 0 {
@@ -2097,6 +2106,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.clear_layout")
     add_item(viewm, c, "view.flat")
     add_item(viewm, c, "view.folder_sizes")
+    add_item(viewm, c, "view.file_icons")
     add_item(viewm, c, "view.toggle_preview")
     add_item(viewm, c, "palette.open")
     add_item(viewm, c, "view.toggle_panes")
@@ -2381,6 +2391,14 @@ declare_commands(c: *Config, shell: *session.Shell) {
     register(c, "view.folder_sizes", "Folder Sizes", "", "View",
         ui.command("Folder Sizes", "", || {
             session.sizes_toggle(session.shell_active(shell))
+            session.tab_save(session.shell_active(shell))
+        }))
+    register(c, "view.file_icons", "File Icons", "", "View",
+        ui.command("File Icons", "", || {
+            sh = shell.left.shared
+            sh.file_icons = 1 - sh.file_icons
+            session.refresh(shell.left)
+            session.refresh(shell.right)
             session.tab_save(session.shell_active(shell))
         }))
     register(c, "view.group_none", "No grouping", "Cmd+Shift+G", "View",

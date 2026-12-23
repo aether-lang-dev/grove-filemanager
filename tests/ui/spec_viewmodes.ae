@@ -6,9 +6,7 @@
 // whatever they left behind. Here the app opens in the details view of
 // the fixture and nothing else has touched it.
 //
-// The icon view's mark is a glyph per kind rather than the OS icon: the
-// toolkit can hand over an icon widget but not its bytes, and a
-// virtualised grid recycles its cells (GAPS.md).
+// What the icons are, and where they are drawn, is spec_icons'.
 
 import std.spec
 import std.string
@@ -53,19 +51,6 @@ grid_cell(t: string) -> int {
     return found
 }
 
-// Is any widget on the screen carrying `frag` in its text?
-any_text(frag: string) -> int {
-    v = all_widgets()
-    if v == null { return 0 }
-    found = 0
-    for (i = 0; i < json.json_array_size(v); i++) {
-        w = json.json_array_get_raw(v, i)
-        if string.contains(uidriver.field_str(w, "text"), frag) == 1 { found = 1 }
-    }
-    json.json_free(v)
-    return found
-}
-
 // ── The specs ────────────────────────────────────────────────────────
 
 viewmode_specs() {
@@ -84,10 +69,10 @@ viewmode_specs() {
             spec.assert_true(by_text("37.0 KB") == 0, "the sizes are gone")
             spec.assert_true(grid_cell("README.md") != 0, "and the names are not")
         }
-        spec.it("the icon view puts a mark for the kind in front of the name") callback {
+        spec.it("the icon view has the names alone too, in taller rows") callback {
             uidriver.window_key("Cmd+Shift+I")
             sleep(600)
-            spec.assert_true(any_text("📁") == 1, "a folder carries its mark")
+            spec.assert_eq(uidriver.widget_int_field_by_id(grid_cell("Documents"), "h"), 42, "room for a large icon")
             spec.assert_true(by_text("37.0 KB") == 0, "and the sizes are still gone")
         }
         spec.it("the details view brings the columns back") callback {
