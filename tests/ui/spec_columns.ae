@@ -4,7 +4,7 @@ import std.spec
 import std.string
 import std.json
 import std.fs
-import std.os (os_getenv)
+import std.os (os_getenv, platform)
 import uidriver
 
 all_widgets() -> ptr {
@@ -156,8 +156,11 @@ column_specs() {
             uidriver.menu_activate_item("✓ Tags")
             sleep(400)
             spec.assert_true(grid_up("Permissions") != 0, "its header")
-            spec.assert_true(grid_up("rw-r--r--") != 0, "a file's")
-            spec.assert_true(grid_up("rwxr-xr-x") != 0, "a folder's")
+            // Windows has none to show, and the column is empty there.
+            if string.equals(platform(), "windows") == 0 {
+                spec.assert_true(grid_up("rw-r--r--") != 0, "a file's")
+                spec.assert_true(grid_up("rwxr-xr-x") != 0, "a folder's")
+            }
             spec.assert_eq(grid_cell("Kind"), 0, "and one is hidden")
         }
         spec.it("and is remembered") callback {

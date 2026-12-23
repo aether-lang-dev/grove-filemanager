@@ -282,10 +282,15 @@ queue_specs() {
             one = count_in(to)
             on = uidriver.widget_id_last_of("button", "Resume")
             spec.assert_true(on != 0, "Pause has become Resume")
-            uidriver.click_widget(on)
-            uidriver.click_widget(on)
-            sleep(400)
-            two = count_in(to)
+            // On and paused again, until something has gone over: how long
+            // that takes is the machine's business.
+            two = one
+            for (i = 0; i < 40 && two <= one; i++) {
+                uidriver.click_widget(on)
+                uidriver.click_widget(on)
+                sleep(400)
+                two = count_in(to)
+            }
             spec.assert_true(two > one && two < MANY, "some more (${one}, then ${two})")
         }
         spec.it("stops when told, and undo takes back what it did") callback {

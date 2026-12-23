@@ -32,6 +32,10 @@ export AETHER_LIB_DIR="$ROOT/app:$ROOT/ext/aether-ui/tests/lib:$ROOT/ext/aether-
 WHAT="${1:-all}"
 ONLY="${2:-}"
 JOBS="${GROVE_JOBS:-8}"
+# With nobody logged on, Windows has 768 KB for all the windows of all that
+# runs, which is about 1,700 of them: two apps at once use it up.
+UI_JOBS="$JOBS"
+case "$(uname)" in MINGW*|MSYS*) UI_JOBS=1 ;; esac
 WORK="$(mktemp -d /tmp/grove-tests.XXXXXX)"
 OTHER=""
 finish() {
@@ -67,6 +71,8 @@ ui_one() {     # spec, name, index
     local spec="$1" name="$2" port=$((9400 + $$ % 40 * 20 + $3)) app up=0 rc
     local own="$WORK/$name"
     mkdir -p "$own"
+    # As the app writes a path, C:/ and all, for a spec to compare with.
+    command -v cygpath >/dev/null && own="$(cygpath -m "$own")"
     # The app's own state file, fresh for every spec: a spec must not read
     # or change the real home folder's settings, and "the tabs come back
     # when the app restarts" must not make one run differ from the next.
@@ -84,11 +90,11 @@ ui_one() {     # spec, name, index
     # sample configuration.
     local run="$ROOT/build/grove"
     grep -q "drives my-explorer" "$ROOT/tests/ui/$name.ae" && run="$ROOT/build/my-explorer"
-    if [ "$(uname)" = Linux ] && grep -q "needs a window up" "$ROOT/tests/ui/$name.ae"; then headless=; fi
+    if [ "$(uname)" != Darwin ] && grep -q "needs a window up" "$ROOT/tests/ui/$name.ae"; then headless=; fi
     AETHER_UI_HEADLESS="$headless" "$run" > "$ROOT/build/.spec_$name.log" 2>&1 &
     app=$!
     # Wait for the driver to say it is listening, and no longer.
-    for _ in $(seq 1 100); do
+    for _ in $(seq 1 300); do
         if grep -q "AetherUIDriver: listening" "$ROOT/build/.spec_$name.log" 2>/dev/null; then
             up=1; break
         fi
@@ -110,10 +116,12 @@ ui_one() {     # spec, name, index
 # Run every spec of a kind, JOBS at a time, and print them in order.
 run_kind() {   # unit | ui
     local kind="$1" names=() pids=() i=0 spec name n
+    local most="$JOBS"
+    [ "$kind" = ui ] && most="$UI_JOBS"
     for spec in "$ROOT/tests/$kind"/spec_*.ae; do
         name="$(basename "$spec" .ae)"
         case "$name" in *"$ONLY"*) ;; *) continue ;; esac
-        while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.1; done
+        while [ "$(jobs -rp | wc -l)" -ge "$most" ]; do sleep 0.1; done
         "${kind}_one" "$spec" "$name" "$i" > "$WORK/$kind.$name.out" 2>&1 &
         pids+=($!); names+=("$name"); i=$((i + 1))
     done

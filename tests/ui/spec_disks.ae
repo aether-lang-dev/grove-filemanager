@@ -7,6 +7,8 @@ import std.string
 import std.json
 import std.fs
 import std.time
+import std.os
+import std.list
 import std.os (os_getenv, platform, os_system)
 import uidriver
 
@@ -48,11 +50,21 @@ pick(name: string) {
 }
 
 // A copy's own name for a file it has not finished, so many hours old.
+// A line of sh, on Windows too, where os_system is cmd.exe.
+sh(line: string) -> int {
+    argv = list.list_new()
+    list.list_add(argv, "-c")
+    list.list_add(argv, line)
+    rc = os.run("sh", argv, null)
+    list.list_free(argv)
+    return rc
+}
+
 left(n: int, hours: int) -> string {
     p = "${fixture()}/.grove-part-171000000000${n}-0"
     _w = fs.write(p, "half")
     long then = time.now_ms() / 1000 - hours * 3600
-    _t = os_system("touch -t $(date -r ${then} +%Y%m%d%H%M 2>/dev/null || date -d @${then} +%Y%m%d%H%M) '${p}'")
+    _t = sh("touch -t $(date -r ${then} +%Y%m%d%H%M 2>/dev/null || date -d @${then} +%Y%m%d%H%M) '${p}'")
     return p
 }
 

@@ -26,6 +26,13 @@ says(t: string) -> int {
     return 0
 }
 
+// What the status line says of the selection.
+status() -> string {
+    id = having(" selected")
+    if id == 0 { return "" }
+    return uidriver.widget_text_by_id(id)
+}
+
 // As a person presses it.
 key(k: string) {
     _r = uidriver.post_body("/window/key?combo=${k}&real=1")
@@ -73,10 +80,10 @@ main() {
         }
         spec.it("Shift takes in what is between") callback {
             pick("file1.txt")
-            key("shift%2BDown")
-            key("shift%2BDown")
+            key("Shift%2BDown")
+            key("Shift%2BDown")
             spec.assert_eq(says("3 selected"), 1, "three")
-            key("shift%2BUp")
+            key("Shift%2BUp")
             spec.assert_eq(says("2 selected"), 1, "and one fewer")
             key("Down")
             spec.assert_eq(says("1 selected"), 1, "without it, one again")
@@ -104,6 +111,29 @@ main() {
             pick("config.json")
             for (i = 0; i < 6; i++) { key("Down") }
             spec.assert_eq(says("1 selected"), 1, "never on a heading")
+        }
+    }
+    // Not as Grove writes a key but as a keyboard has it: Ctrl off a Mac.
+    spec.describe(fw, "a command's own key") {
+        spec.it("is heard from a keyboard") callback {
+            pick("file1.txt")
+            one = status()
+            key("Primary%2BA")
+            all_ = status()
+            spec.assert_true(string.equals(one, all_) == 0, "a letter: all of them (${one}, then ${all_})")
+            key("Primary%2BShift%2BA")
+            spec.assert_true(string.equals(status(), all_) == 0, "with Shift: the other way round (${status()})")
+        }
+        spec.it("a sign with Shift too") callback {
+            spec.assert_eq(having(".hidden"), 0, "not there to begin with")
+            key("Primary%2BShift%2Bperiod")
+            spec.assert_eq(says(".hidden"), 1, "the hidden ones")
+        }
+        spec.it("and with Alt") callback {
+            spec.assert_eq(having("Show source") + having("README.md:"), 0, "no preview")
+            pick("README.md")
+            key("Primary%2BAlt%2BP")
+            spec.assert_eq(says("Show source"), 1, "the preview")
         }
     }
     return spec.run_summary(fw)

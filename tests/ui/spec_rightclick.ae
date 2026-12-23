@@ -10,8 +10,17 @@ import std.spec
 import std.string
 import std.json
 import std.fs
-import std.os (os_getenv)
+import std.os (os_getenv, platform)
 import uidriver
+
+// Windows shows no window of a program started over ssh with nobody logged on,
+// and then nothing is under the pointer and nothing has the focus.
+no_desktop() -> int {
+    if string.equals(platform(), "windows") == 0 { return 0 }
+    return 1 - uidriver.wait_body_contains("/windows", "\"mapped\":true", 20)
+}
+
+a_unix() -> int { return 1 - string.equals(platform(), "windows") }
 
 top() -> string { return os_getenv("EXPLORER_START") }
 
@@ -106,6 +115,7 @@ press(label: string) {
 main() {
     fw = spec.init()
     uidriver.wait_server()
+    if spec.skip_all_if(fw, no_desktop(), "no desktop to put the window on: log on to Windows") == 1 { return }
     sleep(500)
     box = listing()
 
@@ -187,7 +197,7 @@ main() {
     }
 
     spec.describe(fw, "an action") {
-        spec.it("runs once for every one that is selected") callback {
+        spec.it_when(a_unix(), "runs once for every one that is selected", "the sample's own commands are sh's") callback {
             uidriver.click_widget(cell(box, "file1.txt"))
             uidriver.click_widget_mods(cell(box, "file2.txt"), 8)
             m = right_on(box, "file2.txt")
@@ -204,7 +214,7 @@ main() {
             }
             spec.assert_eq(n, 2, "a copy of each")
         }
-        spec.it("asks, with a start to the answer, and uses it") callback {
+        spec.it_when(a_unix(), "asks, with a start to the answer, and uses it", "the sample's own commands are sh's") callback {
             m = right_on(box, "notes.txt")
             uidriver.menu_activate(m, "Make a Link…")
             sleep(400)
@@ -224,7 +234,7 @@ main() {
             spec.assert_eq(uidriver.widget_id_by_text("What is the link to be called?"), 0, "it is gone")
             spec.assert_eq(fs.exists("${top()}/notes.txt link"), 0, "no link")
         }
-        spec.it("says what it is about to do, and waits") callback {
+        spec.it_when(a_unix(), "says what it is about to do, and waits", "the sample's own commands are sh's") callback {
             uidriver.click_widget(cell(box, "file1.txt"))
             uidriver.click_widget_mods(cell(box, "file2.txt"), 8)
             sleep(400)

@@ -190,7 +190,12 @@ actions_specs() {
             h = actions_handle()
             spec.assert_true(h != 0, "the menu was found")
             uidriver.menu_activate(h, "Drop a marker file")
-            sleep(400)
+            // PowerShell takes seconds to start on Windows.
+            tries = 0
+            while tries < 100 && fs.exists(mp) == 0 {
+                sleep(100)
+                tries = tries + 1
+            }
             spec.assert_true(fs.exists(mp) == 1,
                 "touch ran in the folder under the cursor (${mp})")
             // Away with it: the fixture is shared with the specs that

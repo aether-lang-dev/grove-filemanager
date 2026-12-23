@@ -954,14 +954,29 @@ Two faults it brought out were on every system. **The tree was not in order**:
 its sort stopped at the first name already in its place. And a name with a
 backslash in it lost what was before the backslash.
 
-The unit specs pass there: 286 in the last whole run, and the four that still
-had a failure since, one by one. The window specs run, in a session with no
-desktop, and about half of the cases in the first fifteen fail: some wait less
-than that machine needs, and the disk map's canvas is not found at all. Which
-of them are Grove's is the next thing to find out. Nobody has yet looked at
-Grove on a Windows screen.
+### Used from a keyboard, and seen by the window specs
 
-296 unit specs on a Mac and Linux; 232 driver specs on a Mac and 230 on Linux.
+Running the window specs there brought out what the unit specs could not:
+
+- **No shortcut written with `Cmd` did anything** from a real keyboard. The
+  driver sent them as Grove writes them, and so they passed. Grove listens for
+  Windows' own words now, and `spec_keys` presses keys as a keyboard does.
+- After something was given a name, the keys that edit text went on being the
+  hidden field's: Ctrl+A and the trash key did nothing.
+- F2 selected none of the name, so what was typed was added to it.
+- **Not mended here: the listing is a quarter as wide as it should be, and the
+  disk map has no room.** It is aether-ui's split view, which keeps the room of
+  a hidden pane; the fix is known and tried (`GAPS.md`).
+
+With that fix put into the test machine's copy of aether-ui, and only there,
+all that ran passed: 294 unit specs and 208 window specs. Without it the disk
+map's fail, among others. Not run, for want of anybody logged on: dropping
+files, right clicks, typing into a field with real keys, and a very long
+Markdown page (Windows has room for about 1,800 widgets then, for all that
+runs, which is also why the window specs run one at a time there). Nobody has
+yet looked at Grove on a Windows screen.
+
+A Mac has 298 unit specs and 235 window specs, and Linux 298 and 233.
 
 ## Known shortfalls
 

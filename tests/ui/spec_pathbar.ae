@@ -8,14 +8,15 @@ import std.spec
 import std.string
 import std.json
 import std.fs
-import std.os (os_getenv)
+import std.os (os_getenv, platform)
 import uidriver
 
 const HINT = "A path, or a place's name"
 
 top() -> string {
     real, _k, _e = fs.realpath(os_getenv("GROVE_FIXTURE"))
-    return string.concat(real, "")
+    // As Grove writes one, on Windows too; a name in the fixture has no "\\".
+    return string.replace_all(real, "\\", "/")
 }
 
 // The first field with that hint: the pane being looked at has it.
@@ -88,7 +89,11 @@ path_specs() {
             _k = uidriver.window_key("Tab")
             sleep(500)
             spec.assert_str_eq(says(HINT), "Pictures/", "finished")
-            spec.assert_eq(uidriver.focused_widget(), field_of(HINT), "and still being typed in")
+            // The driver on Windows moves on whether or not the key was used;
+            // the keyboard does not.
+            if string.equals(platform(), "windows") == 0 {
+                spec.assert_eq(uidriver.focused_widget(), field_of(HINT), "and still being typed in")
+            }
             enter(HINT)
             spec.assert_eq(up(HINT), 0, "Return goes there")
             spec.assert_eq(shows("holiday.png"), 1, "to its files")
@@ -124,7 +129,9 @@ path_specs() {
             open_bar()
             put(HINT, "computer")
             enter(HINT)
-            spec.assert_eq(shows("usr"), 1, "the top of the disk")
+            there = "usr"
+            if string.equals(platform(), "windows") == 1 { there = "Windows" }
+            spec.assert_eq(shows(there), 1, "the top of the disk")
             open_bar()
             put(HINT, top())
             enter(HINT)

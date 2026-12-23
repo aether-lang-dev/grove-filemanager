@@ -1,8 +1,8 @@
-// keynames — Grove's keys in the words GTK has for them. "Cmd+[" is
+// keynames — Grove's keys in the words GTK and Windows have for them. "Cmd+[" is
 // "<Super>bracketleft" there; a name it does not know is a key that does
 // nothing, and an "Option" it does not know is a key without one.
 
-exports(gtk_key, gtk_reads)
+exports(gtk_key, gtk_reads, win_key)
 
 import std.string
 
@@ -26,6 +26,56 @@ gtk_key(combo: string, cmd: string) -> string {
     key = string.substring(combo, from, n)
     if string.length(key) == 0 { return "" }
     return "${mods}${key_name(key)}"
+}
+
+// As a keyboard on Windows is heard: Cmd is Ctrl, Option is Alt, always in
+// this order. With Shift down a sign is the one Shift makes of it, so "Cmd+."
+// and Shift is "Ctrl+Shift+greater": `shifted` asks for that name, which is
+// "" where it is no other. "" too for a part nobody knows.
+win_key(combo: string, shifted: int) -> string {
+    ctrl = ""
+    shift = ""
+    alt = ""
+    from = 0
+    n = string.length(combo)
+    for (i = 0; i < n; i++) {
+        if string.char_at(combo, i) != 43 || i == n - 1 || i == from { continue }
+        part = string.to_lower(string.substring(combo, from, i))
+        from = i + 1
+        if string.equals(part, "cmd") == 1 || string.equals(part, "ctrl") == 1 { ctrl = "Ctrl+" }
+        else if string.equals(part, "shift") == 1 { shift = "Shift+" }
+        else if string.equals(part, "alt") == 1 || string.equals(part, "option") == 1 { alt = "Alt+" }
+        else { return "" }
+    }
+    key = string.substring(combo, from, n)
+    if string.length(key) == 0 { return "" }
+    name = key_name(key)
+    if shifted == 1 {
+        if string.length(shift) == 0 { return "" }
+        name = with_shift(name)
+        if string.length(name) == 0 { return "" }
+    }
+    if string.length(name) == 1 { name = string.to_upper(name) }
+    return "${ctrl}${shift}${alt}${name}"
+}
+
+// On an American keyboard, as the names of the keys themselves are.
+with_shift(name: string) -> string {
+    match name {
+        "period" -> { return "greater" }
+        "comma" -> { return "less" }
+        "slash" -> { return "question" }
+        "bracketleft" -> { return "braceleft" }
+        "bracketright" -> { return "braceright" }
+        "backslash" -> { return "bar" }
+        "minus" -> { return "underscore" }
+        "equal" -> { return "plus" }
+        "semicolon" -> { return "colon" }
+        "apostrophe" -> { return "quotedbl" }
+        "grave" -> { return "asciitilde" }
+        _ -> { }
+    }
+    return ""
 }
 
 key_name(key: string) -> string {

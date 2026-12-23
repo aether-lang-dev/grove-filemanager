@@ -81,7 +81,7 @@ main() {
     raw, _d = encoding.base64_decode("AAECA/8ABwAAAMgBAACBBgABAgP/AAcAAADIAQAAgQYAAQID/wAHAAAAyAEAAIEGAAECA/8ABwAAAMgBAACBBmVuZCBvZiBpdA==")
     _c = fs.write("${fixture()}/raw.zzz", raw)
     reread()
-    _p = uidriver.window_key("cmd%2Balt%2Bp")
+    _p = uidriver.window_key("Primary+Alt+P")
     sleep(400)
     spec.describe(fw, "what text is read as") {
         spec.it("is as it looks until somebody says") callback {
@@ -121,7 +121,7 @@ main() {
     spec.describe(fw, "several files") {
         spec.it("are added up, by kind") callback {
             pick("one.qqq")
-            _k = uidriver.window_key("cmd%2Ba")
+            _k = uidriver.window_key("Cmd+A")
             sleep(500)
             spec.assert_eq(says("items picked"), 1, "how many")
             spec.assert_eq(says(" folders"), 1, "files and folders apart")

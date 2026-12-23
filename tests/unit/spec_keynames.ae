@@ -30,5 +30,22 @@ main() {
                 keynames.gtk_reads("Cmd+Option+P"), 0, "and which do")
         }
     }
+    spec.describe(fw, "a key as Windows hears it") {
+        spec.it("has Ctrl for Cmd and Alt for Option, in Windows' order") callback {
+            spec.assert_str_eq(keynames.win_key("Cmd+R", 0), "Ctrl+R", "a letter")
+            spec.assert_str_eq(keynames.win_key("Cmd+Option+P", 0), "Ctrl+Alt+P", "Option")
+            spec.assert_str_eq(keynames.win_key("Option+Shift+cmd+p", 0), "Ctrl+Shift+Alt+P", "in any order")
+            spec.assert_str_eq(keynames.win_key("Cmd+[", 0), "Ctrl+bracketleft", "a sign")
+            spec.assert_str_eq(keynames.win_key("Cmd+Backspace", 0), "Ctrl+BackSpace", "to the trash")
+            spec.assert_str_eq(keynames.win_key("Cmd++", 0), "Ctrl+plus", "plus")
+            spec.assert_str_eq(keynames.win_key("F5", 0), "F5", "as it is")
+            spec.assert_str_eq(keynames.win_key("Hyper+Backspace", 0), "", "a part nobody knows")
+        }
+        spec.it("knows what Shift makes of a sign") callback {
+            spec.assert_str_eq(keynames.win_key("Cmd+Shift+.", 1), "Ctrl+Shift+greater", "a full stop")
+            spec.assert_str_eq(keynames.win_key("Cmd+.", 1), "", "not without Shift")
+            spec.assert_str_eq(keynames.win_key("Cmd+Shift+A", 1), "", "nor a letter")
+        }
+    }
     return spec.run_summary(fw)
 }

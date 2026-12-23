@@ -31,7 +31,7 @@ import os, sys
 d = sys.argv[1]
 
 def w(name, body=""):
-    with open(os.path.join(d, name), "w") as f:
+    with open(os.path.join(d, name), "w", encoding="utf-8", newline="\n") as f:
         f.write(body)
 
 # Kinds, so the Kind column and the colour rules have something to say.

@@ -9,6 +9,13 @@ import std.fs
 import std.os (os_getenv, platform)
 import uidriver
 
+// Windows shows no window of a program started over ssh with nobody logged on,
+// and then nothing is under the pointer and nothing has the focus.
+no_desktop() -> int {
+    if string.equals(platform(), "windows") == 0 { return 0 }
+    return 1 - uidriver.wait_body_contains("/windows", "\"mapped\":true", 20)
+}
+
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
     return v
@@ -215,7 +222,7 @@ compare_specs() {
         // The driver's focus is not one GTK sends keys to. Tried there by
         // hand: a click, some letters, Ctrl+A and Backspace clear it.
         on_gtk = string.equals(platform(), "linux")
-        spec.it_when(1 - on_gtk, "and the field does with it what a field does", "no real focus from the driver on GTK") callback {
+        spec.it_when(1 - on_gtk && no_desktop() == 0, "and the field does with it what a field does", "no real focus from the driver here") callback {
             f = hinted("Filter…")
             type_in(f, "zzz")
             focus_filter(0)

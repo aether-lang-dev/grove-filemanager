@@ -5,8 +5,15 @@ import std.spec
 import std.string
 import std.json
 import std.fs
-import std.os (os_getenv)
+import std.os (os_getenv, platform)
 import uidriver
+
+// Windows shows no window of a program started over ssh with nobody logged on,
+// and then nothing is under the pointer and nothing has the focus.
+no_desktop() -> int {
+    if string.equals(platform(), "windows") == 0 { return 0 }
+    return 1 - uidriver.wait_body_contains("/windows", "\"mapped\":true", 20)
+}
 
 const PAGE = "# Top\n\nPlain with **bold words** and `code`.\n\n- one\n- two\n\n[to the notes](notes.txt) and [the web](https://example.org/x)\n\n[a trick](javascript:alert) then [nothing](gone.txt) end\n\n![far](https://example.org/p.png)\n\n![near](photo.png)\n\nThese words are here to be broken over more lines than one when there is not the room for them, and over fewer when there is.\n"
 
@@ -86,7 +93,7 @@ md_specs() {
     spec.describe(fw, "a Markdown file") {
         spec.it("is shown as a page") callback {
             pick("aaa.md")
-            uidriver.window_key("Cmd+Alt+P")
+            uidriver.window_key("Primary+Alt+P")
             sleep(600)
             spec.assert_eq(shows("Top"), 1, "its heading, without the mark")
             spec.assert_eq(shows("bold words"), 1, "the bold by itself")
@@ -122,14 +129,15 @@ md_specs() {
             press("nothing")
             spec.assert_eq(says("gone.txt is not there"), 1, "a file that is not there")
         }
-        spec.it("draws as much of a long one as anyone will look at, and more if asked") callback {
+        spec.it_when(no_desktop() == 0, "draws as much of a long one as anyone will look at, and more if asked", "Windows has no room for so many widgets with nobody logged on") callback {
             pick("aab.md")
             spec.assert_true(count("A paragraph, number") > 40, "a few screens of it")
             spec.assert_eq(count("The very end"), 0, "and not the end")
-            for (i = 0; i < 6; i++) {
+            // A page more takes a slow machine its time.
+            for (i = 0; i < 15; i++) {
+                if count("The very end") > 0 { break }
                 b = uidriver.widget_id_last_of("button", "Show more")
-                if count("The very end") > 0 || b == 0 { break }
-                uidriver.click_widget(b)
+                if b != 0 { uidriver.click_widget(b) }
                 sleep(900)
             }
             spec.assert_eq(shows("The very end"), 1, "until it is asked for")

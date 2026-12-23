@@ -366,6 +366,30 @@ which `start` gives a window of its own; it takes a line of 2,900 letters.
   `path_dirname` cut at a backslash, which on a Unix is a letter like any
   other: `a\b.txt` came out as `b.txt`. `app/pathname` has its own of both.
 
+### On Windows, what aether-ui does not do (2026-12-23)
+
+- **A split view keeps the room of a pane that is hidden.** A Mac and GTK give
+  all of it to the other. Grove has one inside the other, for the second pane
+  and the preview, so with neither showing the list is a quarter as wide as it
+  should be and the disk map has no room at all. **Not worked round**: the
+  fix is nine lines in `aether_ui_win32.c`, where `WK_SPLITVIEW` is laid out:
+  when `nchildren` is 1, that child is given the whole. Tried on the test
+  machine, and the disk map's eleven specs went from none to all.
+- **`Cmd` and `Option` in a shortcut are not heard**: a keyboard says `Ctrl`
+  and `Alt`, and only `Primary` is put into those words. A sign with Shift is
+  heard as what Shift makes of it (`Ctrl+Shift+greater`). `keynames.win_key`
+  has both for Grove. The driver matches what was written, so it answered
+  `"fired":true` while no key did anything.
+- **Alt and a key by themselves reach no shortcut**: they come as
+  `WM_SYSKEYDOWN`, and the loop looks at `WM_KEYDOWN`. So Alt with an arrow
+  does not step through a comparison; its buttons do.
+- **`set_text` on a bound field does not tell its state** there, as it does on
+  a Mac and GTK. Renaming thought the name was empty and selected none of it.
+  Grove sets the state as well.
+- **A field that is hidden keeps the focus.** Grove gives it to the listing.
+- **The driver**: its real keys want `Shift+` with a capital and answer the
+  same without one, and its Tab moves the focus on though the key was claimed.
+
 ### A bar with an Edit menu keeps it — and loses the standard Edit menu
 
 **Worked round.** Grove's menu is called "Selection" now, so the standard Edit

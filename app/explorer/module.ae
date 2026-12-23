@@ -1211,9 +1211,13 @@ commit_name(app: *session.App, typed: string) {
     } else if app.shared.name_action == 8 {
         session.bookmark_group(app, typed)
     }
+    // Windows leaves the focus in a field that is hidden, which then had the
+    // keys that edit text. Not if what was named has moved it already.
+    was = ui.focused_widget()
     ui.set_hidden(app.shared.name_bar, 1)
     app.shared.name_action = 0
     app.shared.name_row = -1
+    if was == app.shared.name_field { to_the_list(app) }
 }
 
 // The Selection menu ends with the saved selections, so it is filled again
@@ -1860,6 +1864,8 @@ begin_rename(app: *session.App) {
     app.rename_stage = 0
     if app.rename_bar == ui.NO_WIDGET { return }
     ui.set_text(app.rename_field, e.name)
+    // Windows tells nobody that a field's words were set from here.
+    _w = ui.ui_set_s(app.rename_state, e.name)
     ui.set_hidden(app.rename_bar, 0)
     select_rename_part(app, app.rename_field)
 }
@@ -3186,6 +3192,16 @@ build_keymap(c: *Config, shell: *session.Shell) {
     ui.keymap_attach(km)
     for (i = 0; i < ui.keymap_count(keys); i++) {
         key = string.concat(ui.keymap_key_at(keys, i), "")
+        if pathname.windows() == 1 {
+            // Windows hears no Cmd and no Option. As it was written too, as
+            // that is how a spec presses it.
+            hear(shell, km, key, key)
+            plain = keynames.win_key(key, 0)
+            other = keynames.win_key(key, 1)
+            if string.length(plain) > 0 && string.equals(string.to_lower(plain), string.to_lower(key)) == 0 { hear(shell, km, plain, key) }
+            if string.length(other) > 0 { hear(shell, km, other, key) }
+            continue
+        }
         if string.equals(ui.backend_name(), "gtk4") == 0 { hear(shell, km, key, key); continue }
         // GTK has its own names for keys, and there Cmd is Ctrl to most
         // people: the desktop has many of the Super ones. Both do.
