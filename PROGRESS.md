@@ -1359,7 +1359,7 @@ the start is on, and passes.
 - **Each disk has a bar** of how full it is. One that will not say has none (all of
   them on Windows, until **[4205]**).
 
-Not done: tagging is not something Undo takes back.
+Undo and redo take a batch of tags back and put it on again, as one step.
 
 Specs: `spec_tagging`, and the parts without a window in `spec_model`, `spec_drives`
 and `spec_appstate`.

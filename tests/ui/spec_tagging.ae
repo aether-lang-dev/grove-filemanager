@@ -246,6 +246,25 @@ main() {
             spec.assert_eq(shown(" · 2 items"), 1, "out of the list")
             spec.assert_str_eq(on_it("Documents/letter.txt"), "post", "the other stays on")
         }
+        spec.it("are put back by undo, and off again by redo") callback {
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(shown(" · 3 items"), 1, "in the list again")
+            spec.assert_str_eq(on_it("Documents/letter.txt"), "keepsake,post", "both, as they were")
+            uidriver.window_key("Primary+Shift+Z")
+            spec.assert_eq(shown(" · 2 items"), 1, "and out")
+            spec.assert_str_eq(on_it("Documents/letter.txt"), "post", "off the file too")
+        }
+        spec.it("come off several at once, and back with one undo") callback {
+            uidriver.window_key("Primary+A")
+            sleep(300)
+            uidriver.menu_activate_item("Take a Tag Off…")
+            sleep(300)
+            commit(name_row_field("Take off the tag"), "keepsake")
+            spec.assert_eq(in_sidebar("keepsake", 0), 1, "nobody has it")
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(in_sidebar("keepsake", 1), 1, "and it is back")
+            spec.assert_str_eq("${on_it("kept.txt")} ${on_it("data.log")}", "keepsake keepsake", "on both")
+        }
         spec.it("go from the sidebar with the last file") callback {
             press("post")
             pick("letter.txt")

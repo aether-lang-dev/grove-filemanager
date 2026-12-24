@@ -21,12 +21,11 @@ import pathname
 import model
 import fsops
 import state (
-    App, Shared, set_message, plural, selected_paths, keep_out, tag_up,
-    set_status, status_text
+    App, Shared, set_message, plural, selected_paths, keep_out, tag_up
 )
-import listing (rebuild, refresh, reload, tags_for)
+import listing (reload, tags_for)
 import tabbing (tab_save)
-import jobs (shelves_changed)
+import jobs (shelves_changed, push_undo, tag_put, tags_settle)
 import shelving (list_open, list_fill, list_close)
 
 // ── On and off ───────────────────────────────────────────────────────
@@ -40,13 +39,15 @@ tag_selection(a: *App, typed: string) {
 tag_paths(a: *App, paths: ptr, typed: string) {
     if string.length(model.tags_add("", typed)) == 0 || keep_out(a) == 1 { return }
     n = 0
+    done = fsops.plan_new()
     for (i = 0; i < list.list_size(paths); i++) {
         p, _e = list.get_string(paths, i)
         now = tags_for(a, p)
-        n = n + put(a, p, now, model.tags_add(now, typed))
+        n = n + tag_put(a, done, p, now, model.tags_add(now, typed))
     }
     if n == 0 { set_message(a, "Tagged ${model.tags_add("", typed)} already"); return }
-    settle(a)
+    push_undo(a, done, 0)
+    tags_settle(a)
     set_message(a, "Tagged ${n} item${plural(n)}")
 }
 
@@ -54,39 +55,16 @@ untag_selection(a: *App, typed: string) {
     if string.length(model.tags_add("", typed)) == 0 || keep_out(a) == 1 { return }
     paths = selected_paths(a)
     n = 0
+    done = fsops.plan_new()
     for (i = 0; i < list.list_size(paths); i++) {
         p, _e = list.get_string(paths, i)
         now = tags_for(a, p)
-        n = n + put(a, p, now, model.tags_without(now, typed))
+        n = n + tag_put(a, done, p, now, model.tags_without(now, typed))
     }
     if n == 0 { set_message(a, "Nothing selected is tagged ${string.trim(typed)}"); return }
-    settle(a)
+    push_undo(a, done, 0)
+    tags_settle(a)
     set_message(a, "Took ${string.trim(typed)} off ${n} item${plural(n)}")
-}
-
-// One file's tags, from `was` to `now`: 1 when they are different. A place
-// that takes none — some network and FAT volumes, a file that is not ours to
-// change — has them kept in the app's own state, by path.
-put(a: *App, path: string, was: string, now: string) -> int {
-    if string.equals(was, now) == 1 { return 0 }
-    s = a.shared
-    p = string.concat(path, "")
-    if map.map_has(s.tags, p) == 1 { map.map_remove(s.tags, p) }
-    if model.tag_write(p, now) == 0 && string.length(now) > 0 { map.map_put(s.tags, p, now) }
-    map.map_put(s.tag_cache, p, now)
-    if string.length(now) > 0 { map.map_put(s.tagged, p, now) }
-    else if map.map_has(s.tagged, p) == 1 { map.map_remove(s.tagged, p) }
-    return 1
-}
-
-settle(a: *App) {
-    tab_save(a)
-    shelves_changed(a)
-    if a.in_results == 1 && string.length(tag_up(a)) > 0 { return }
-    // It may belong in another group now.
-    if a.opts.group == model.GROUP_TAG { rebuild(a); return }
-    refresh(a)
-    set_status(a, status_text(a))
 }
 
 // The tag to offer to take off: the one being looked at, or the first of the

@@ -23,7 +23,7 @@
 
 exports(
     CLASH_NONE, CLASH_REPLACE, CLASH_SKIP, CLASH_KEEP,
-    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_HARD_LINK, OP_DELETE, ASIDE,
+    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_HARD_LINK, OP_DELETE, OP_TAG, ASIDE,
     OP_PACK, OP_UNPACK, plan_pack,
     Change, change_new,
     Clash, clash_new,
@@ -62,6 +62,7 @@ const ASIDE = ".renaming-"
 
 const OP_PACK = 8          // `more` into an archive, dst
 const OP_UNPACK = 9        // an archive, src, into a new folder, dst
+const OP_TAG = 10          // other tags on src: `more` is those before and after. Not a job's
 const OP_DELETE = 7        // for good: there is no way back from this one
 
 const CLASH_NONE = 0       // nothing there: just write it

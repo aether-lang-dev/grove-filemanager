@@ -11,7 +11,7 @@ exports(
     job_text, job_fraction, job_paused, job_pause, jobs_pause, job_stop, jobs_stop,
     jobs_wait_before, jobs_wait_other, jobs_wait_move, undo_last, redo_last,
     WAIT_SHOWN, jobs_waiting, jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end,
-    queue_plan, save_text, shelves_changed
+    queue_plan, save_text, shelves_changed, push_undo, tag_put, tags_settle
 )
 
 import std.string
@@ -25,12 +25,12 @@ import model
 import fsops
 import keeping
 import state (
-    Shared, App, Shell, clear_selection, selected_paths, set_message,
+    Shared, App, Shell, clear_selection, selected_paths, set_message, tag_up,
     plural, set_status, status_text, keep_out, entry_at,
     LANES, Lane, lane, lanes_busy
 )
 import listing (
-    refresh, rebuild, reload, left_parts
+    refresh, rebuild, reload, left_parts, tags_for
 )
 import tabbing (
     tab_save
@@ -871,6 +871,65 @@ save_text(a: *App, dir: string, name: string, text: string) -> string {
     return free
 }
 
+// ── Tags, as a change like the others ────────────────────────────────
+
+// One file's tags, from `was` to `now`: 1 when they are different. A place
+// that takes none — some network and FAT volumes, a file that is not ours to
+// change — has them kept in the app's own state, by path.
+//
+// `done` takes a note of it, for Undo; null for none.
+tag_put(a: *App, done: *fsops.Plan, path: string, was: string, now: string) -> int {
+    if string.equals(was, now) == 1 { return 0 }
+    s = a.shared
+    p = string.concat(path, "")
+    if done != null {
+        fsops.plan_add(done, fsops.OP_TAG, p, "", fsops.CLASH_NONE)
+        both = make([]string, 2)
+        both[0] = string.concat(was, "")
+        both[1] = string.concat(now, "")
+        done.changes[done.n - 1].more = both
+    }
+    if map.map_has(s.tags, p) == 1 { map.map_remove(s.tags, p) }
+    if model.tag_write(p, now) == 0 && string.length(now) > 0 { map.map_put(s.tags, p, now) }
+    map.map_put(s.tag_cache, p, now)
+    if string.length(now) > 0 { map.map_put(s.tagged, p, now) }
+    else if map.map_has(s.tagged, p) == 1 { map.map_remove(s.tagged, p) }
+    return 1
+}
+
+// After some have changed: kept, and drawn wherever they show.
+tags_settle(a: *App) {
+    tab_save(a)
+    shelves_changed(a)
+    if a.in_results == 1 && string.length(tag_up(a)) > 0 { return }
+    // It may belong in another group now.
+    if a.opts.group == model.GROUP_TAG { rebuild(a); return }
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+// A batch of them back as they were, or on again. It is done here and now.
+tags_back(a: *App, j: *Job, kind: int) {
+    s = a.shared
+    n = 0
+    for (i = 0; i < j.plan.n; i++) {
+        c = j.plan.changes[i]
+        // Taken away since, by something that is not Grove.
+        _k, _z, _m, err = pathname.look(c.src)
+        if string.length(err) > 0 { continue }
+        want = c.more[0]
+        if kind == REDO { want = c.more[1] }
+        n = n + tag_put(a, null, c.src, tags_for(a, c.src), want)
+    }
+    if kind == UNDO { push_job(a, s.redos, j.plan, REDO, 0) } else { push_job(a, s.undos, j.plan, UNDO, 0) }
+    tags_settle(a)
+    sh = s.shell as *Shell
+    if sh != null && sh.n == 2 { refresh(sh.left); refresh(sh.right) }
+    say = "Tags back as they were on"
+    if kind == REDO { say = "Tagged again:" }
+    set_message(a, "${say} ${n} item${plural(n)}")
+}
+
 // Take back the last thing done to the disk, whichever pane did it.
 undo_last(a: *App) { step_back(a, a.shared.undos, UNDO, "undo") }
 
@@ -887,5 +946,6 @@ step_back(a: *App, from: ptr, kind: int, word: string) {
     if n == 0 { set_message(a, "Nothing to ${word}"); return }
     j = list.get_raw(from, n - 1) as *Job
     list.list_remove(from, n - 1)
+    if j.plan.n > 0 && j.plan.changes[0].op == fsops.OP_TAG { tags_back(a, j, kind); return }
     queue_plan(a, j.plan, kind, j.lost)
 }

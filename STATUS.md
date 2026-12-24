@@ -83,7 +83,7 @@ What is left, in the plan's order:
   on 2026-12-23. So did a theme editor. Not landed: the
   animations that explain something, the last 10%.
 
-Suite on 2026-12-24: **348 unit specs and 303 window specs**, on a Mac.
+Suite on 2026-12-24: **348 unit specs and 305 window specs**, on a Mac.
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
