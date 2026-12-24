@@ -258,6 +258,20 @@ main() {
             spec.assert_eq(says("Make a Link… is for one item selected"), 1, "and says so")
         }
     }
+    spec.describe(fw, "a colour in the configuration") {
+        spec.it("is what the window wears") callback {
+            uidriver.menu_activate_item("   Dark")
+            got = 0
+            for (i = 0; i < 20 && got == 0; i++) {
+                t, _e = fs.read(os_getenv("GROVE_STATE"))
+                got = string.contains(t, "dark sidebar #1b2530")
+                sleep(100)
+            }
+            spec.assert_eq(got, 1, "the dark sidebar")
+            uidriver.menu_activate_item("   As the System")
+            sleep(300)
+        }
+    }
     spec.describe(fw, "a key in the configuration") {
         spec.it("does what it says, for something that had none") callback {
             _p = uidriver.post_body("/window/key?combo=Primary%2BShift%2BU&real=1")

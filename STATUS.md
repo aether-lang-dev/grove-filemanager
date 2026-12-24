@@ -78,7 +78,7 @@ What is left, in the plan's order:
   their order and widths are remembered, for both panes, and a configuration
   can say them (`columns_at`).
 - **Step 13 — look and polish**: light, dark, accents and the toolbar landed
-  on 2026-12-23. Not landed: a theme editor beyond the accent, the
+  on 2026-12-23. So did a theme editor. Not landed: the
   animations that explain something, the last 10%.
 
 Suite at wrap-up: **239 unit specs and 172 driver specs** (171 green, one

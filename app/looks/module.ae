@@ -15,10 +15,13 @@ exports(
     ACCENTS, accent_name, accent_rgb, mix, hex,
     cell_plain, cell_group, cell_selected, cell_drop, cell_chip,
     cell_bad, cell_good, cell_band, cell_faint, cell_changed, cell_gone,
-    cell_added, cell_blank, page_ink
+    cell_added, cell_blank, page_ink,
+    PARTS, part_name, part_from, part_rgb, part_set, own_flat, own_from,
+    THEMES, theme_name, theme_put, colour_from, contrast
 )
 
 import std.string
+import std.math
 import ui
 
 const FOLLOW = 0           // as the system is
@@ -27,8 +30,12 @@ const DARK = 2
 
 const ACCENTS = 7
 
+const PARTS = 6            // what there is to colour, besides the accent
+const THEMES = 4
+
 struct Look {
     mode: int              // FOLLOW, LIGHT or DARK
+    own: int[]             // the user's, by part: PARTS for light, then for dark; -1 is ours
     accent: string         // one of accent_name's, or "#rrggbb"
     dark: int              // what that comes to now
     buttons: int           // 1 once the buttons had to be coloured
@@ -41,6 +48,8 @@ look_new() -> *Look {
     k = heap.new(Look)
     k.mode = FOLLOW
     k.accent = "blue"
+    k.own = make([]int, PARTS * 2)
+    for (i = 0; i < PARTS * 2; i++) { k.own[i] = -1 }
     k.dark = 0
     k.chosen = 0
     k.buttons = 0
@@ -82,17 +91,21 @@ accent_rgb(name: string) -> int {
     if string.equals(name, "orange") == 1 { return 0xd9730d }
     if string.equals(name, "green") == 1 { return 0x2e8b45 }
     if string.equals(name, "graphite") == 1 { return 0x6b7280 }
-    n = string.length(name)
-    if n == 7 && string.char_at(name, 0) == 35 {
-        v = 0
-        for (i = 1; i < n; i++) {
-            d = digit(string.char_at(name, i))
-            if d < 0 { return 0x2a6bd9 }
-            v = v * 16 + d
-        }
-        return v
-    }
+    v = colour_from(name)
+    if v >= 0 { return v }
     return 0x2a6bd9
+}
+
+// "#rrggbb", or -1.
+colour_from(text: string) -> int {
+    if string.length(text) != 7 || string.char_at(text, 0) != 35 { return -1 }
+    v = 0
+    for (i = 1; i < 7; i++) {
+        d = digit(string.char_at(text, i))
+        if d < 0 { return -1 }
+        v = v * 16 + d
+    }
+    return v
 }
 
 digit(b: int) -> int {
@@ -122,18 +135,142 @@ hex(rgb: int) -> string {
     return out
 }
 
-ground(k: *Look) -> int {
-    if k.dark == 1 { return 0x1e2023 }
-    return 0xffffff
+ground(k: *Look) -> int { return part_rgb(k, 0, k.dark) }
+
+ink(k: *Look) -> int { return part_rgb(k, 1, k.dark) }
+
+// ── A theme of one's own ─────────────────────────────────────────────
+
+part_name(i: int) -> string {
+    if i == 0 { return "background" }
+    if i == 1 { return "text" }
+    if i == 2 { return "bars" }
+    if i == 3 { return "tabs" }
+    if i == 4 { return "sidebar" }
+    if i == 5 { return "preview" }
+    return ""
 }
 
-ink(k: *Look) -> int {
-    if k.dark == 1 { return 0xe4e6e8 }
-    return 0x101418
+part_from(name: string) -> int {
+    for (i = 0; i < PARTS; i++) { if string.equals(part_name(i), name) == 1 { return i } }
+    return -1
+}
+
+ours(i: int, dark: int) -> int {
+    if dark == 1 {
+        if i == 0 { return 0x1e2023 }
+        if i == 1 { return 0xe4e6e8 }
+        if i == 2 { return 0x2a2d31 }
+        if i == 3 { return 0x17191b }
+        if i == 4 { return 0x24272b }
+        return 0x232629
+    }
+    if i == 0 { return 0xffffff }
+    if i == 1 { return 0x101418 }
+    if i == 2 { return 0xf2f5f7 }
+    if i == 3 { return 0xe0e6f0 }
+    if i == 4 { return 0xebedf2 }
+    return 0xf7f7fa
+}
+
+part_rgb(k: *Look, i: int, dark: int) -> int {
+    v = k.own[dark * PARTS + i]
+    if v >= 0 { return v }
+    return ours(i, dark)
+}
+
+// -1 is ours again.
+part_set(k: *Look, i: int, dark: int, rgb: int) {
+    if i < 0 || i >= PARTS { return }
+    k.own[dark * PARTS + i] = rgb
+}
+
+// One of ours as it is, or `pct` of the ink over a ground that is not ours:
+// a tint chosen for white looks like a mistake on anything else.
+tint(k: *Look, light: int, dark: int, pct: int) -> int {
+    if k.own[k.dark * PARTS] >= 0 || k.own[k.dark * PARTS + 1] >= 0 { return mix(ink(k), ground(k), pct) }
+    if k.dark == 1 { return dark }
+    return light
+}
+
+// Only what is not ours: "light bars #e9dfca".
+own_flat(k: *Look) -> string[] {
+    n = 0
+    for (i = 0; i < PARTS * 2; i++) { if k.own[i] >= 0 { n = n + 1 } }
+    out = make([]string, n)
+    n = 0
+    for (i = 0; i < PARTS * 2; i++) {
+        if k.own[i] < 0 { continue }
+        side = "light"
+        if i >= PARTS { side = "dark" }
+        out[n] = "${side} ${part_name(i % PARTS)} ${hex(k.own[i])}"
+        n = n + 1
+    }
+    return out
+}
+
+// What cannot be read is passed over.
+own_from(k: *Look, lines: string[]) {
+    for (i = 0; i < PARTS * 2; i++) { k.own[i] = -1 }
+    for (i = 0; i < lines.len; i++) {
+        words = string.split(lines[i], " ")
+        if string.string_array_size(words) != 3 { continue }
+        dark = string.equals(string.string_array_get(words, 0), "dark")
+        rgb = colour_from(string.string_array_get(words, 2))
+        if rgb >= 0 { part_set(k, part_from(string.string_array_get(words, 1)), dark, rgb) }
+    }
+}
+
+theme_name(i: int) -> string {
+    if i == 1 { return "Paper" }
+    if i == 2 { return "Harbour" }
+    if i == 3 { return "High Contrast" }
+    return "Grove"
+}
+
+// Light and dark, both.
+theme_put(k: *Look, which: int) {
+    rows = make([]string, 0)
+    if which == 1 {
+        rows = ["light background #f8f2e4", "light text #3a2f24", "light bars #ebe1cc", "light tabs #ddd0b5",
+            "light sidebar #f0e7d4", "light preview #f4ecdb", "dark background #2a241d", "dark text #eadfcb",
+            "dark bars #362e25", "dark tabs #1f1a15", "dark sidebar #302820", "dark preview #2d2720"]
+    }
+    if which == 2 {
+        rows = ["light background #f6fafc", "light text #12313d", "light bars #dfecf1", "light tabs #cbdee6",
+            "light sidebar #e7f1f5", "light preview #eff6f9", "dark background #0f1f27", "dark text #d9e8ee",
+            "dark bars #182d38", "dark tabs #0a161c", "dark sidebar #14262f", "dark preview #12232c"]
+    }
+    if which == 3 {
+        rows = ["light background #ffffff", "light text #000000", "light bars #ffffff", "light tabs #d0d0d0",
+            "light sidebar #ffffff", "light preview #ffffff", "dark background #000000", "dark text #ffffff",
+            "dark bars #000000", "dark tabs #2b2b2b", "dark sidebar #000000", "dark preview #000000"]
+    }
+    own_from(k, rows)
+}
+
+luminance(rgb: int) -> float {
+    return 0.2126 * linear((rgb / 65536) % 256) + 0.7152 * linear((rgb / 256) % 256) + 0.0722 * linear(rgb % 256)
+}
+
+linear(c: int) -> float {
+    v = (c as float) / 255.0
+    if v <= 0.03928 { return v / 12.92 }
+    return math.pow((v + 0.055) / 1.055, 2.4)
+}
+
+// How far apart two colours are to read one on the other, in tenths: 210 is
+// black on white, and below 45 is hard going (WCAG 2).
+contrast(a: int, b: int) -> int {
+    x = luminance(a) + 0.05
+    y = luminance(b) + 0.05
+    if x < y { t = x; x = y; y = t }
+    return (x / y * 10.0) as int
 }
 
 // The lines the toolbar's pictures are drawn in.
 tool_ink(k: *Look) -> string {
+    if k.own[k.dark * PARTS + 1] >= 0 { return hex(mix(ink(k), part_rgb(k, 2, k.dark), 85)) }
     if k.dark == 1 { return "#c9ced3" }
     return "#3d454d"
 }
@@ -145,11 +282,10 @@ page_ink(k: *Look, what: string) -> int {
         if k.dark == 1 { return mix(accent_rgb(k.accent), 0xffffff, 55) }
         return accent_rgb(k.accent)
     }
-    if string.equals(what, "faint") == 1 { if k.dark == 1 { return 0x9aa1a9 } return 0x5f666d }
-    if string.equals(what, "code") == 1 { if k.dark == 1 { return 0x2e3237 } return 0xe9ecf0 }
-    if string.equals(what, "head") == 1 { if k.dark == 1 { return 0x2f3439 } return 0xe6e8ed }
-    if k.dark == 1 { return 0x4a4f56 }
-    return 0xccd1db
+    if string.equals(what, "faint") == 1 { return tint(k, 0x5f666d, 0x9aa1a9, 68) }
+    if string.equals(what, "code") == 1 { return tint(k, 0xe9ecf0, 0x2e3237, 9) }
+    if string.equals(what, "head") == 1 { return tint(k, 0xe6e8ed, 0x2f3439, 10) }
+    return tint(k, 0xccd1db, 0x4a4f56, 22)
 }
 
 // ── The sheet ────────────────────────────────────────────────────────
@@ -169,28 +305,32 @@ pair(k: *Look, sheet: ptr, name: string, light: int, dark: int) {
     if k.dark == 1 { ui.st_bg(sheet, name, dark) } else { ui.st_bg(sheet, name, light) }
 }
 
+part(k: *Look, sheet: ptr, name: string, i: int) { ui.st_bg(sheet, name, part_rgb(k, i, k.dark)) }
+
 make_sheet(k: *Look) -> ptr {
     s = ui.create_styles()
     // "root" is what any kind of widget falls back on, so only the ink goes
     // there: a ground would be painted behind every word.
     ui.st_color(s, "root", ink(k))
-    pair(k, s, "ground", 0xffffff, 0x1e2023)
-    pair(k, s, "bar", 0xf2f5f7, 0x2a2d31)
-    pair(k, s, "strip", 0xe0e6f0, 0x17191b)
-    pair(k, s, "tab_on", 0xfcfcff, 0x2a2d31)
-    pair(k, s, "side", 0xebedf2, 0x24272b)
-    pair(k, s, "panel", 0xf7f7fa, 0x232629)
+    part(k, s, "ground", 0)
+    part(k, s, "bar", 2)
+    part(k, s, "strip", 3)
+    // The tab being looked at goes with what is under it.
+    if k.own[k.dark * PARTS + 2] >= 0 { part(k, s, "tab_on", 2) } else { pair(k, s, "tab_on", 0xfcfcff, 0x2a2d31) }
+    part(k, s, "side", 4)
+    part(k, s, "panel", 5)
     pair(k, s, "palette", 0xf0ebfa, 0x2d2938)
     pair(k, s, "find", 0xe6edfa, 0x252d3a)
     pair(k, s, "ask", 0xfaf5d9, 0x38331f)
     pair(k, s, "run", 0xedf5ed, 0x223026)
     pair(k, s, "found", 0xedf7e6, 0x243022)
-    pair(k, s, "aui-grid-header", 0xe6e8ed, 0x2a2d31)
-    pair(k, s, "aui-grid-grip", 0xccd1db, 0x43484f)
-    pair(k, s, "textfield", 0xffffff, 0x16181a)
-    pair(k, s, "textarea", 0xffffff, 0x16181a)
-    pair(k, s, "rule", 0xccd1db, 0x43484f)
-    pair(k, s, "divider", 0xd5d9e0, 0x3a3e44)
+    if k.own[k.dark * PARTS + 2] >= 0 { part(k, s, "aui-grid-header", 2) }
+    else { pair(k, s, "aui-grid-header", 0xe6e8ed, 0x2a2d31) }
+    ui.st_bg(s, "aui-grid-grip", tint(k, 0xccd1db, 0x43484f, 20))
+    ui.st_bg(s, "textfield", tint(k, 0xffffff, 0x16181a, 0))
+    ui.st_bg(s, "textarea", tint(k, 0xffffff, 0x16181a, 0))
+    ui.st_bg(s, "rule", tint(k, 0xccd1db, 0x43484f, 20))
+    ui.st_bg(s, "divider", tint(k, 0xd5d9e0, 0x3a3e44, 17))
     if k.buttons == 1 { make_buttons(k, s) }
     return s
 }
@@ -201,8 +341,8 @@ make_buttons(k: *Look, s: ptr) {
     pair(k, s, "button", 0xdfe1e5, 0x3a3e44)
     ui.st_radius(s, "button", 6.0)
     // The sidebar's and the toolbar's have nothing drawn round them.
-    pair(k, s, "place", 0xebedf2, 0x24272b)
-    pair(k, s, "tool", 0xf2f5f7, 0x2a2d31)
+    part(k, s, "place", 4)
+    part(k, s, "tool", 2)
     if k.dark == 1 {
         ui.st_hover(s, "button", 0x484d54)
         ui.st_active(s, "button", 0x565c64)
@@ -250,14 +390,13 @@ cell_plain(k: *Look) -> string {
 }
 
 cell_group(k: *Look) -> string {
-    if k.dark == 1 { return "background: #26292e; color: #9fb4cc; font-weight: bold" }
-    return "background: #eef1f5; color: #40506a; font-weight: bold"
+    return "background: ${hex(tint(k, 0xeef1f5, 0x26292e, 7))}; color: ${hex(tint(k, 0x40506a, 0x9fb4cc, 80))}; font-weight: bold"
 }
 
 cell_selected(k: *Look) -> string {
     a = accent_rgb(k.accent)
     if k.dark == 1 { return "background: ${hex(mix(a, ground(k), 55))}; color: #ffffff" }
-    return "background: ${hex(mix(a, 0xffffff, 24))}; color: #101418"
+    return "background: ${hex(mix(a, ground(k), 24))}; color: ${hex(ink(k))}"
 }
 
 // What files are being held over.
@@ -291,13 +430,11 @@ cell_good(k: *Look) -> string {
 
 // Every other group of rows.
 cell_band(k: *Look) -> string {
-    if k.dark == 1 { return "background: #272b30" }
-    return "background: #eef2f7"
+    return "background: ${hex(tint(k, 0xeef2f7, 0x272b30, 6))}"
 }
 
 cell_faint(k: *Look) -> string {
-    if k.dark == 1 { return "color: #8b9198" }
-    return "color: #6b7177"
+    return "color: ${hex(tint(k, 0x6b7177, 0x8b9198, 68))}"
 }
 
 // Lines of two files side by side.
@@ -317,6 +454,5 @@ cell_added(k: *Look) -> string {
 }
 
 cell_blank(k: *Look) -> string {
-    if k.dark == 1 { return "background: #2b2f33" }
-    return "background: #eceff1"
+    return "background: ${hex(tint(k, 0xeceff1, 0x2b2f33, 8))}"
 }

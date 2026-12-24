@@ -22,6 +22,8 @@ A desktop file explorer for macOS, Linux and Windows, written in
   as if it were a folder.
 - **Places to keep things:** bookmarks, a stash of files from many folders,
   saved selections, and tags.
+- **Light and dark**, following the system or not, with seven accents and an
+  editor for a theme of your own.
 - **A command palette** (Cmd+Shift+P) with every command in it by name.
 
 `Cmd` here is Ctrl on Linux and Windows.

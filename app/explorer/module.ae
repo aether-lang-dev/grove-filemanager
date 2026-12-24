@@ -31,7 +31,7 @@
 exports(
     explorer, Config, Cmd, cfg_new,
     start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
-    columns_at, folder_sizes_at, file_icons_at, appearance, accent, toolbar_at,
+    columns_at, folder_sizes_at, file_icons_at, appearance, accent, colour_at, toolbar_at,
     key, colour_rule, place, favourite, action, hide_action, rename_action,
     group_actions, action_when, apply_mods, saved_search, tab_set,
     run_explorer, expand,
@@ -84,6 +84,7 @@ import viewer
 import drives
 import diskmap
 import keynames
+import theming
 import typed
 import pathbar
 import looks
@@ -141,6 +142,7 @@ struct Config {
     file_icons: int
     appearance: string     // "system", "light" or "dark"
     accent: string
+    theme: string[]        // "light bars #e9dfca"
     tools: string          // the toolbar's, by id: see toolbar_at
     right_file: string     // the right click's, by id: see right_click_at
     right_folder: string
@@ -209,6 +211,7 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.file_icons = 1
     c.appearance = "system"
     c.accent = "blue"
+    c.theme = make([]string, 0)
     c.tools = TOOLS
     c.right_file = RIGHT_FILE
     c.right_folder = RIGHT_FOLDER
@@ -272,6 +275,17 @@ appearance(_ctx: ptr, name: string) {
 accent(_ctx: ptr, name: string) {
     c = _ctx as *Config
     c.accent = string.concat(name, "")
+}
+
+// A colour of your own, for the light look or the dark: colour_at("light",
+// "bars", "#e9dfca"). The rest are "background", "text", "tabs", "sidebar" and
+// "preview". Look ▸ Theme… chooses them by eye, and copies them as this.
+colour_at(_ctx: ptr, look: string, part: string, colour: string) {
+    c = _ctx as *Config
+    wider = make([]string, c.theme.len + 1)
+    for (i = 0; i < c.theme.len; i++) { wider[i] = c.theme[i] }
+    wider[c.theme.len] = "${look} ${part} ${colour}"
+    c.theme = wider
 }
 
 // The toolbar, by the ids of its commands: toolbar_at("nav.back nav.up |
@@ -630,6 +644,7 @@ run_explorer(c: *Config) {
     app.shared.folder_sizes = c.folder_sizes
     app.shared.file_icons = c.file_icons
     // Before the window, so that everything in it is made wearing it.
+    looks.own_from(app.shared.look, c.theme)
     looks.look_set(app.shared.look, looks.mode_from(c.appearance), c.accent)
     if string.length(c.columns) > 0 {
         app.shared.columns = columns.columns_text(columns.columns_named(c.columns))
@@ -2393,6 +2408,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
             session.sizes_toggle(session.shell_active(shell))
             session.tab_save(session.shell_active(shell))
         }))
+    register(c, "view.theme", "Theme…", "", "View",
+        ui.command("Theme…", "", || { open_theme(shell) }))
     register(c, "view.file_icons", "File Icons", "", "View",
         ui.command("File Icons", "", || {
             sh = shell.left.shared
@@ -3079,6 +3096,8 @@ fill_look_menu(shell: *session.Shell) {
         rest = string.substring(name, 1, string.length(name))
         look_item(shell, m, "${first}${rest}", k.mode, name)
     }
+    ui.menu_separator(m)
+    ui.menu_item(m, "Theme…", || { open_theme(shell) })
 }
 
 look_item(shell: *session.Shell, m: int, label: string, mode: int, name: string) {
@@ -3086,6 +3105,14 @@ look_item(shell: *session.Shell, m: int, label: string, mode: int, name: string)
     mark = "   "
     if k.mode == mode && string.equals(k.accent, name) == 1 { mark = "✓ " }
     ui.menu_item(m, "${mark}${label}", || { choose_look(shell, mode, name) })
+}
+
+open_theme(shell: *session.Shell) {
+    theming.theme_sheet(session.shell_active(shell), || {
+        redraw_all(shell)
+        fill_look_menu(shell)
+        if shell.shared.look.chosen == 1 { session.tab_save(session.shell_active(shell)) }
+    })
 }
 
 choose_look(shell: *session.Shell, mode: int, name: string) {

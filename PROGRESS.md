@@ -1044,6 +1044,21 @@ whatever the file was.
 
 `spec_checksums` (8) and `spec_hashes` (5).
 
+## A theme of one's own (2026-12-24)
+
+Look ▸ Theme… changes the background, the text, the bars, what is behind the
+tabs, the sidebar, the preview and the accent, for the light look and the dark
+one apart. The window behind wears each change at once, and there are four to
+start from: Grove, Paper, Harbour and High Contrast. It says when text would be
+hard to read. As It Was takes it all back, and Copy makes the lines a
+configuration would have (`colour_at("light", "bars", "#ebe1cc")`).
+
+`looks` works the lesser tints out of the background and the text once either
+is not Grove's own; until then every colour is what it was. Scroll bars and a
+field's hint stay the system's (GAPS.md).
+
+`spec_looks`, unit (6) and window (11).
+
 ## Known shortfalls
 
 `GAPS.md` has every one, with the smallest API that would fix it. On screen:

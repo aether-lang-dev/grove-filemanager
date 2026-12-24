@@ -81,6 +81,25 @@ colour(id: int, field: string) -> string {
     return out
 }
 
+press(name: string) {
+    id = uidriver.widget_id_last_of("button", name)
+    spec.assert_true(id != 0, "there is a ${name} button")
+    uidriver.click_widget(id)
+    sleep(500)
+}
+
+field_with(t: string) -> int {
+    v = all_widgets()
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        if string.equals(uidriver.field_str(w, "text"), t) == 1 && found == 0 { found = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return found
+}
+
 look_specs() {
     fw = spec.init()
     uidriver.wait_server()
@@ -128,6 +147,39 @@ look_specs() {
             spec.assert_true(string.equals(was, now) == 0, "${was}, then ${now}")
             spec.assert_true(string.equals(now, "#ffffff") == 0, "and still picked")
             spec.assert_eq(state_has("\"accent\":\"purple\""), 1, "remembered")
+        }
+    }
+    spec.describe(fw, "a theme of one's own") {
+        spec.it("is on the window as soon as it is picked, and remembered") callback {
+            uidriver.menu_activate_item("Theme…")
+            sleep(500)
+            press("Paper")
+            spec.assert_str_eq(colour(grid_up("app.py"), "bg"), "#f8f2e4", "a cell's ground")
+            spec.assert_str_eq(colour(grid_up("app.py"), "fg"), "#3a2f24", "and its ink")
+            spec.assert_str_eq(colour(uidriver.widget_id_by_text("Size"), "bg"), "#ebe1cc", "a heading")
+            spec.assert_eq(state_has("light bars #ebe1cc"), 1, "written down")
+        }
+        spec.it("takes a colour as it is typed, and says what is not one") callback {
+            f = field_with("#f8f2e4")
+            uidriver.post_ok("/widget/${f}/set_text?v=%23fff", "half of one")
+            sleep(200)
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "#fff is not a colour", 10), 1, "it says so")
+            spec.assert_str_eq(colour(grid_up("app.py"), "bg"), "#f8f2e4", "and nothing is changed")
+            uidriver.post_ok("/widget/${f}/set_text?v=%23403830", "too dark for the ink")
+            sleep(400)
+            spec.assert_str_eq(colour(grid_up("app.py"), "bg"), "#403830", "it is that")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Hard to read (Background)", 10), 1, "and is told")
+        }
+        spec.it("is copied as a configuration has it") callback {
+            press("Copy")
+            spec.assert_eq(string.contains(uidriver.get_body("/clipboard"), "colour_at("), 1, "a line of it")
+        }
+        spec.it("goes back to how it was") callback {
+            press("As It Was")
+            spec.assert_str_eq(colour(grid_up("app.py"), "bg"), "#ffffff", "ours")
+            spec.assert_eq(state_has("\"theme\":[]"), 1, "and that is written down too")
+            press("Close")
+            spec.assert_eq(uidriver.widget_id_by_text("As It Was"), 0, "gone")
         }
     }
     spec.describe(fw, "the sidebar") {

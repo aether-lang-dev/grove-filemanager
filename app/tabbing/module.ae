@@ -582,6 +582,7 @@ tab_save(a: *App) {
     if a.shared.look.chosen == 1 {
         s.appearance = looks.mode_name(a.shared.look.mode)
         s.accent = a.shared.look.accent
+        s.theme = looks.own_flat(a.shared.look)
     }
     s.tags = pairs_of(a.shared.tags)
     s.trashed = pairs_of(a.shared.trashed)
@@ -649,6 +650,7 @@ memory_restore(a: *App) {
     keeping.picks_from(a.shared.picks, saved.picks)
     if saved.columns.len > 0 { a.shared.columns = saved.columns }
     if string.length(saved.appearance) > 0 {
+        if saved.has_theme == 1 { looks.own_from(a.shared.look, saved.theme) }
         looks.look_set(a.shared.look, looks.mode_from(saved.appearance), saved.accent)
         a.shared.look.chosen = 1
     }

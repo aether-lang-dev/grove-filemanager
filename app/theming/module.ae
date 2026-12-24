@@ -1,0 +1,177 @@
+// theming — the window that chooses the colours.
+//
+// What is changed is seen at once, in the window behind: there is nothing to
+// apply. It changes the light look or the dark one, whichever is on.
+
+exports(theme_sheet)
+
+import std.string
+import ui
+import ui (vstack, hstack, text, btn, spacer, textfield, height, width, weight)
+import session
+import looks
+
+const ROWS = 7             // looks.PARTS, and the accent
+
+struct Theming {
+    app: *session.App
+    again: fn              // draw everything again, and remember it
+    fields: ui.Widget[]
+    swatches: ui.Widget[]
+    side: ui.Widget
+    line: ui.Widget
+    filling: int           // 1 while the fields are told, not telling
+    was: string[]          // how it all was when this went up
+    was_accent: string
+    was_mode: int
+}
+
+label_of(i: int) -> string {
+    if i == 0 { return "Background" }
+    if i == 1 { return "Text" }
+    if i == 2 { return "Bars and headings" }
+    if i == 3 { return "Behind the tabs" }
+    if i == 4 { return "Sidebar" }
+    if i == 5 { return "Preview" }
+    return "Accent"
+}
+
+look_of(t: *Theming) -> *looks.Look { return t.app.shared.look }
+
+now(t: *Theming, i: int) -> int {
+    k = look_of(t)
+    if i == looks.PARTS { return looks.accent_rgb(k.accent) }
+    return looks.part_rgb(k, i, k.dark)
+}
+
+put(t: *Theming, i: int, rgb: int) {
+    k = look_of(t)
+    if i == looks.PARTS { k.accent = looks.hex(rgb) }
+    else { looks.part_set(k, i, k.dark, rgb) }
+}
+
+// After any change: the window behind, and what is said here. `but` is the
+// field being typed in, which is left alone; -1 is none.
+shown(t: *Theming, but: int) {
+    k = look_of(t)
+    looks.look_wear(k)
+    k.chosen = 1
+    t.filling = 1
+    for (i = 0; i < ROWS; i++) {
+        rgb = now(t, i)
+        if i != but { ui.set_text(t.fields[i], looks.hex(rgb)) }
+        _s = ui.style_bg_color(t.swatches[i], ((rgb / 65536) % 256) as float / 255.0,
+            ((rgb / 256) % 256) as float / 255.0, (rgb % 256) as float / 255.0, 1.0)
+    }
+    t.filling = 0
+    side = "Colours of the light look"
+    if k.dark == 1 { side = "Colours of the dark look" }
+    ui.set_text(t.side, side)
+    ui.set_text(t.line, readable(t))
+    again = t.again
+    again()
+}
+
+// The worst of what is read on what.
+readable(t: *Theming) -> string {
+    least = 999
+    where = ""
+    for (i = 0; i < looks.PARTS; i++) {
+        if i == 1 { continue }
+        c = looks.contrast(now(t, 1), now(t, i))
+        if c < least { least = c; where = label_of(i) }
+    }
+    said = "${least / 10}.${least % 10} to 1"
+    if least < 45 { return "Hard to read (${where}): ${said}" }
+    return "Easy to read: ${said} or more"
+}
+
+nudge(t: *Theming, i: int, towards: int) { put(t, i, looks.mix(towards, now(t, i), 8)); shown(t, -1) }
+
+// The lines a configuration would have for this.
+as_config(k: *looks.Look) -> string {
+    out = "accent(\"${k.accent}\")\n"
+    own = looks.own_flat(k)
+    for (i = 0; i < own.len; i++) {
+        words = string.split(own[i], " ")
+        out = "${out}colour_at(\"${string.string_array_get(words, 0)}\", \"${string.string_array_get(words, 1)}\", \"${string.string_array_get(words, 2)}\")\n"
+    }
+    return out
+}
+
+theme_sheet(app: *session.App, again: @keep fn) {
+    if app.shared.sheet != 0 { return }
+    k = app.shared.look
+    t = heap.new(Theming)
+    t.app = app
+    t.again = again
+    t.fields = make([]ui.Widget, ROWS)
+    t.swatches = make([]ui.Widget, ROWS)
+    t.filling = 1
+    t.was = looks.own_flat(k)
+    t.was_accent = string.concat(k.accent, "")
+    t.was_mode = k.mode
+
+    sh = ui.sheet_create("Theme", 560, 460)
+    body = vstack(8) {
+        hstack(8) {
+            height(30)
+            for (i = 0; i < looks.THEMES; i++) {
+                btn(looks.theme_name(i)) callback { looks.theme_put(look_of(t), i); shown(t, -1) }
+            }
+            spacer()
+            btn("Light") callback { look_of(t).mode = looks.LIGHT; shown(t, -1) }
+            btn("Dark") callback { look_of(t).mode = looks.DARK; shown(t, -1) }
+        }
+        sl = text("")
+        t.side = sl
+        for (i = 0; i < ROWS; i++) {
+            hstack(8) {
+                height(30)
+                nl = text(label_of(i))
+                _w = ui.style_width(nl, 150)
+                sw = text("          ")
+                _w2 = ui.style_width(sw, 44)
+                t.swatches[i] = sw
+                f = textfield("#rrggbb") callback |v: string| {
+                    if t.filling == 1 { return }
+                    rgb = looks.colour_from(string.trim(v))
+                    if rgb >= 0 { put(t, i, rgb); shown(t, i) }
+                    else { ui.set_text(t.line, "${v} is not a colour: they are written #rrggbb") }
+                }
+                _w3 = ui.style_width(f, 120)
+                t.fields[i] = f
+                btn("Lighter") callback { nudge(t, i, 0xffffff) }
+                btn("Darker") callback { nudge(t, i, 0) }
+                spacer()
+            }
+        }
+        spacer()
+        hstack(8) {
+            height(34)
+            ll = text("")
+            t.line = ll
+            spacer()
+            btn("As It Was") callback {
+                looks.own_from(look_of(t), t.was)
+                look_of(t).accent = t.was_accent
+                look_of(t).mode = t.was_mode
+                shown(t, -1)
+            }
+            btn("Copy") callback {
+                ui.clipboard_write(as_config(look_of(t)))
+                ui.set_text(t.line, "Copied, as lines for a configuration")
+            }
+            btn("Close") callback { session.sheet_close(app.shared, sh) }
+        }
+    }
+    _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(k, body)
+    ui.sheet_set_body(sh, body)
+    session.sheet_show(app.shared, sh)
+    chosen = k.chosen
+    shown(t, -1)
+    // Opening it is not choosing.
+    k.chosen = chosen
+}

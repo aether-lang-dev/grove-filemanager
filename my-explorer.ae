@@ -31,6 +31,10 @@ main() {
         // A key the app does not bind itself.
         key("Cmd+Shift+H", "view.toggle_hidden")
 
+        // A colour of your own: Look ▸ Theme… chooses them, and its Copy
+        // button makes lines like this one.
+        colour_at("dark", "sidebar", "#1b2530")
+
         // And one for something that has none.
         key("Cmd+Shift+U", "view.folder_sizes")
 
