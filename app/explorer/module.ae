@@ -830,6 +830,7 @@ run_explorer(c: *Config) {
                     }
                 }
                 looks.dress(sidebox, "side")
+                app.shared.side_box = sidebox
                 content = splitview("h") {
                     weight(1)
                     // The panes: one, or two on the toggle. Each is a whole
@@ -861,6 +862,7 @@ run_explorer(c: *Config) {
                 app.shared.preview_split = content
             }
             split_set_position(body, 220)
+            app.shared.side_split = body
 
             // What is waiting for it, each with a way forward and a way out.
             waits = each("v", 1) callback |item: ptr, i: int, parent: Widget| {
@@ -941,6 +943,7 @@ run_explorer(c: *Config) {
         // however it was started: the first save writes the whole file,
         // and would otherwise write it without them.
         session.memory_restore(app)
+        if app.shared.sidebar == 0 { ui.set_hidden(app.shared.side_box, 1) }
         views.columns_apply(app)
         views.columns_apply(app2)
         ui.on_appearance_change(|_dark: int| {
@@ -1516,6 +1519,20 @@ palette_run_first(c: *Config, app: *session.App) {
     h = cmd_handle(c, matches[0])
     if h != null { ui.command_fire(h) }
     close_palette(s)
+}
+
+// Away, for the room it takes, or back as wide as it was.
+toggle_sidebar(s: *session.Shared) {
+    s.sidebar = 1 - s.sidebar
+    if s.sidebar == 0 {
+        _x, _y, was, _t = ui.widget_rect(s.side_box)
+        if was >= 150 { s.side_wide = was }
+    }
+    ui.set_hidden(s.side_box, 1 - s.sidebar)
+    if s.sidebar == 0 { return }
+    ui.split_set_position(s.side_split, s.side_wide)
+    // As for the preview: GTK puts the divider where it likes, a moment later.
+    _l = ui.timer_once(60, || { if s.sidebar == 1 { ui.split_set_position(s.side_split, s.side_wide) } })
 }
 
 // ── The sidebar's places, bookmarks and stash ────────────────────────
@@ -2214,6 +2231,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "filter.end")
     add_item(viewm, c, "filter.case")
     add_item(viewm, c, "filter.accents")
+    add_item(viewm, c, "view.toggle_sidebar")
     add_item(viewm, c, "view.toggle_preview")
     add_item(viewm, c, "palette.open")
     add_item(viewm, c, "view.toggle_panes")
@@ -2648,6 +2666,11 @@ declare_commands(c: *Config, shell: *session.Shell) {
     register(c, "palette.open", "Command Palette…", "Cmd+Shift+P", "View",
         ui.command("Command Palette…", "", || {
             open_palette(c, shell)
+        }))
+    register(c, "view.toggle_sidebar", "Sidebar", "Cmd+Option+S", "View",
+        ui.command("Sidebar", "", || {
+            toggle_sidebar(shell.shared)
+            session.tab_save(session.shell_active(shell))
         }))
     register(c, "view.toggle_preview", "Preview", "Cmd+Option+P", "View",
         ui.command("Preview", "", || {

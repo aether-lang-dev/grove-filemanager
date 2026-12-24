@@ -1201,3 +1201,10 @@ round the menu. With the pin at `94a0ad0a` it was tried on an X server of its
 own with a mouse and keyboard that X takes for real: Return in a row's menu and
 a click in a path segment's both do what they say. A row's menu still opens in
 the wrong place there (`GAPS.md`).
+
+## A window without its sidebar (2026-12-24)
+
+View > Sidebar (Cmd+Option+S) puts it away and brings it back as wide as it was.
+Which it is comes back when Grove starts.
+
+Specs: `spec_viewmodes` (2 more).

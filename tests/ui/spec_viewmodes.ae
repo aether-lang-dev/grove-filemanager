@@ -11,6 +11,8 @@
 
 import std.spec
 import std.string
+import std.fs
+import std.os (os_getenv)
 import std.json
 import uidriver
 
@@ -86,7 +88,34 @@ viewmode_specs() {
         // inheritance is spec_layout's, with no window in the way. What
         // is tested here is the three views themselves.
     }
+    spec.describe(fw, "the sidebar") {
+        spec.it("goes away, and its room with it") callback {
+            was = pane_x()
+            uidriver.window_key("Primary+Option+S")
+            spec.assert_true(settles(was - 240, was - 200) == 1, "from ${was} to ${pane_x()}")
+            t, _e = fs.read(os_getenv("GROVE_STATE"))
+            spec.assert_eq(string.contains(t, "\"sidebar\":0"), 1, "kept for next time")
+        }
+        spec.it("and comes back as wide as it was") callback {
+            was = pane_x()
+            uidriver.window_key("Primary+Option+S")
+            spec.assert_true(settles(was + 200, was + 240) == 1, "from ${was} to ${pane_x()}")
+            spec.assert_true(by_text("Places") != 0, "with what was in it")
+        }
+    }
     return spec.run_summary(fw)
+}
+
+// Where the listing begins.
+pane_x() -> int { return uidriver.widget_int_field_by_id(grid_cell("README.md"), "x") }
+
+settles(from: int, to: int) -> int {
+    for (i = 0; i < 40; i++) {
+        x = pane_x()
+        if x >= from && x <= to { return 1 }
+        sleep(100)
+    }
+    return 0
 }
 
 main() {
