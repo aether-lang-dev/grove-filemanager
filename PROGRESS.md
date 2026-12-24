@@ -1153,3 +1153,20 @@ been there unused; on Windows a symbolic one wants Developer Mode.
 Specs: `spec_model` (1 more), `spec_fsops` (2), `spec_rightclick` (2).
 
 The pin is now aether-ui `a922003e`, whose decoder gives its memory back.
+
+## How the filter matches (2026-12-24)
+
+An accent no longer hides a name: "cafe" finds "café", however the disk spells
+it, for the letters of the Latin alphabets in Europe. That, matching at the
+start and at the end, and capitals were switches in the code that nothing read
+or nothing could turn; each has a command now (View, and the palette), as has
+letters apart or together, and the status line says what it was turned to. They
+are the tab's, and a new start has them as they come. A `*` or a `?` makes a
+pattern of the whole name whichever way the filter is set; it had been looked
+for as a letter.
+
+The pin is aether-ui `71533adf`: what is held on the real keyboard is no longer
+part of a click the driver makes, which had a Mac's specs fail when somebody
+was typing.
+
+Specs: `spec_model` (3 more), `spec_views` (3).

@@ -523,6 +523,12 @@ anchor is destroyed while the menu is up, the next `menu_clear` is a crash
 path's segment, which choosing from it rebuilds; that menu hangs from the bar
 now. A picture's in the gallery still hangs from the picture.
 
+Worse, and found by aether-ui-m6 on the way: a person's click or Return on an
+item of a `menu_popup` menu does nothing on Linux, as the menu is taken away
+before the item is told. That is every right click in Grove there. The specs
+choose through the driver, which goes round it. Both are mended in aether-ui
+`aa7a11ee`, not on its `main` yet; the pin wants moving when it is.
+
 ### A menu item has no check mark of its own (2026-12-24)
 
 The looks, the columns and the folders beside one are marked with a "✓ " at

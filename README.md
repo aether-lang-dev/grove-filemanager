@@ -14,6 +14,8 @@ A desktop file explorer for macOS, Linux and Windows, written in
   of everything below, a gallery, and a disk map (a cushioned treemap beside an
   outline). A layout can be saved for a folder and the ones below it.
 - **A preview** of text, Markdown, pictures and bytes.
+- **A filter** that narrows the folder as you type, with or without accents,
+  capitals, the start and the end of the name counting, or `*` and `?`.
 - **Search** by name, contents, size and date, with searches that can be saved.
 - **Copies and moves in a queue** that can be paused, stopped and undone. What
   is stopped leaves nothing half made. Files go to a trash and can be put back.

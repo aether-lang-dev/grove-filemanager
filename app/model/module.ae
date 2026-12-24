@@ -27,7 +27,7 @@ exports(
     siblings, natural_cmp, nat_key, is_digit, fold_case_char, index_of_last, upper_first,
     SortKey, sort_key_new, cmp_entries, cmp_by, sort_indices, sort_by_keys,
     composite_key, composite_covers, num_component, str_component,
-    fuzzy_match, glob_match, sort_strings_natural,
+    fuzzy_match, plain, glob_match, sort_strings_natural,
     GROUP_NONE, GROUP_KIND, GROUP_DATE, GROUP_SIZE, GROUP_EXT,
     size_band, size_band_index, size_band_name, date_rank, group_of, kind_label,
     Row, row_new, ViewOpts, view_opts_new, passes_filter, build_rows,
@@ -1118,15 +1118,76 @@ view_opts_new() -> *ViewOpts {
 passes_filter(e: Entry, o: *ViewOpts) -> int {
     f = o.filter
     if string.length(f) == 0 { return 1 }
-    if o.fuzzy == 1 { return fuzzy_match(e.name, f, o.case_sensitive) }
-    // Literal: a `*` or `?` anywhere makes it a wildcard, else a substring.
-    if string.contains(f, "*") == 1 || string.contains(f, "?") == 1 {
-        return glob_match(f, e.name)
+    name = e.name
+    if o.ignore_accents == 1 {
+        f = plain(f)
+        name = plain(name)
     }
     if o.case_sensitive == 0 {
-        return string.contains(string.to_lower(e.name), string.to_lower(f))
+        f = string.to_lower(f)
+        name = string.to_lower(name)
     }
-    return string.contains(e.name, f)
+    // A `*` or `?` anywhere makes it a wildcard, for the whole name.
+    if string.contains(f, "*") == 1 || string.contains(f, "?") == 1 {
+        return glob_match(f, name)
+    }
+    ln = string.length(name)
+    lf = string.length(f)
+    if lf > ln { return 0 }
+    if o.fuzzy == 1 {
+        // The first of what was typed is the name's first, the last its last,
+        // and the rest in order between them.
+        if o.match_start == 1 && string.char_at(name, 0) != string.char_at(f, 0) { return 0 }
+        if o.match_end == 1 {
+            if string.char_at(name, ln - 1) != string.char_at(f, lf - 1) { return 0 }
+            if o.match_start == 1 && lf == 1 { return ln == 1 }
+            return fuzzy_match(string.substring(name, 0, ln - 1), string.substring(f, 0, lf - 1), 1)
+        }
+        return fuzzy_match(name, f, 1)
+    }
+    if o.match_start == 1 && o.match_end == 1 { return string.equals(name, f) }
+    if o.match_start == 1 { return string.starts_with(name, f) }
+    if o.match_end == 1 { return string.ends_with(name, f) }
+    return string.contains(name, f)
+}
+
+// The letters U+00C0 to U+017F without their accents; "." is one that is not
+// another letter with something added.
+const BARE = "AAAAAA.CEEEEIIII.NOOOOO.OUUUUY..aaaaaa.ceeeeiiii.nooooo.ouuuuy.yAaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIi..JjKk.LlLlLlLlLlNnNnNn...OoOoOo..RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZz."
+
+// `s` with its accents off. A Mac may keep one as a mark of its own after the
+// letter (U+0300 to U+036F): those are dropped.
+plain(s: string) -> string {
+    n = string.length(s)
+    high = 0
+    for (i = 0; i < n && high == 0; i++) {
+        c = string.char_at(s, i)
+        if c < 0 || c > 127 { high = 1 }
+    }
+    if high == 0 { return s }
+    out = ""
+    from = 0
+    i = 0
+    while i + 1 < n {
+        c = string.char_at(s, i)
+        d = string.char_at(s, i + 1)
+        if c < 0 { c = c + 256 }
+        if d < 0 { d = d + 256 }
+        if c < 0xC3 || c > 0xCD { i = i + 1; continue }
+        code = (c - 0xC0) * 64 + d - 0x80
+        if code >= 0xC0 && code < 0x180 {
+            b = string.substring(BARE, code - 0xC0, code - 0xBF)
+            if string.equals(b, ".") == 0 {
+                out = "${out}${string.substring(s, from, i)}${b}"
+                from = i + 2
+            }
+        } else if code >= 0x300 && code < 0x370 {
+            out = "${out}${string.substring(s, from, i)}"
+            from = i + 2
+        }
+        i = i + 2
+    }
+    return "${out}${string.substring(s, from, n)}"
 }
 
 // Build the rows: what survives the switches, in order, with a header

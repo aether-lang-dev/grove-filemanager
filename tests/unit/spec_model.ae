@@ -158,6 +158,20 @@ listing() {
 
 // ── the view ─────────────────────────────────────────────────────────
 
+// Does a filter keep this name? `how` is what is not as it is to begin with.
+keeps(typed: string, name: string, how: string) -> int {
+    o = model.view_opts_new()
+    o.filter = typed
+    if string.contains(how, "start") == 1 { o.match_start = 1 }
+    if string.contains(how, "end") == 1 { o.match_end = 1 }
+    if string.contains(how, "case") == 1 { o.case_sensitive = 1 }
+    if string.contains(how, "together") == 1 { o.fuzzy = 0 }
+    if string.contains(how, "accents") == 1 { o.ignore_accents = 0 }
+    e = model.entry_blank()
+    e.name = name
+    return model.passes_filter(e, o)
+}
+
 views() {
     fw = spec.init()
     dir, derr = pathname.temp_dir("", "grove-view")
@@ -217,6 +231,33 @@ views() {
             o.filter = "*.txt"
             rows = model.build_rows(f.entries, f.count, o)
             spec.assert_eq(rows.len, 5, "five .txt files, got ${rows.len}")
+        }
+        spec.it("a star is one in the fuzzy filter too, whatever the case") callback {
+            spec.assert_eq(keeps("*.TXT", "notes.txt", ""), 1, "as a pattern")
+            spec.assert_eq(keeps("*.txt", "notes.txt.gz", ""), 0, "for the whole name")
+            spec.assert_eq(keeps("*.TXT", "notes.txt", "case"), 0, "the case, when that matters")
+        }
+        spec.it("a filter can be held to the start and the end") callback {
+            spec.assert_eq(keeps("ote", "notes.txt", ""), 1, "anywhere")
+            spec.assert_eq(keeps("ote", "notes.txt", "start"), 0, "not at the start")
+            spec.assert_eq(keeps("nts", "notes.txt", "start"), 1, "at the start, letters apart")
+            spec.assert_eq(keeps("nt", "notes.txt", "end"), 1, "the last is the last")
+            spec.assert_eq(keeps("ns", "notes.txt", "end"), 0, "and this is not")
+            spec.assert_eq(keeps("n", "notes.txt", "start end"), 0, "one letter is not both ends of nine")
+            spec.assert_eq(keeps("n", "n", "start end"), 1, "but of one")
+            spec.assert_eq(keeps("nts", "notes.txt", "together start"), 0, "together")
+            spec.assert_eq(keeps("not", "notes.txt", "together start"), 1, "from the start")
+            spec.assert_eq(keeps(".txt", "notes.txt", "together end"), 1, "to the end")
+            spec.assert_eq(keeps("not", "notes.txt", "together start end"), 0, "or all of it")
+            spec.assert_eq(keeps("NOTE", "notes.txt", "case"), 0, "with its capitals")
+        }
+        spec.it("a filter finds a letter with an accent by the one without") callback {
+            spec.assert_eq(keeps("cafe", "café.txt", ""), 1, "an e")
+            spec.assert_eq(keeps("CAFÉ", "Cafe.txt", ""), 1, "and the other way")
+            spec.assert_eq(keeps("cafe", "cafe\xcc\x81.txt", ""), 1, "as a mark of its own")
+            spec.assert_eq(keeps("lodz", "Łódź", ""), 1, "Polish")
+            spec.assert_eq(keeps("cafe", "café.txt", "accents"), 0, "not when they matter")
+            spec.assert_str_eq(model.plain("naïve ☕ straße 日本"), "naive ☕ straße 日本", "and nothing else is touched")
         }
         spec.it("several sort keys apply in order") callback {
             o = model.view_opts_new()

@@ -16,7 +16,7 @@ exports(
     cycle_gallery_size, apply_view_columns, cycle_view, layout_record,
     apply_layout, layout_apply, toggle_tree, toggle_expand,
     tree_cycle_depth, tree_collapse, toggle_flat, toggle_hidden,
-    set_filter, set_folders_first, set_fold_case, set_fuzzy,
+    set_filter, set_folders_first, set_fold_case, set_fuzzy, turn_filter,
     toggle_selected, select_all, select_matching, invert_selection,
     selected_kind, all_selected_match, activate_row,
     open_cursor, reload, end_results, select_paths, take_due, reveal, look_again, watch_pane, left_parts, pick_below
@@ -907,6 +907,35 @@ set_fold_case(a: *App, on: int) {
 set_fuzzy(a: *App, on: int) {
     a.opts.fuzzy = on
     rebuild(a)
+}
+
+// One of the ways the filter matches, the other way about, and said.
+turn_filter(a: *App, how: string) {
+    o = a.opts
+    now = ""
+    if string.equals(how, "fuzzy") == 1 {
+        o.fuzzy = 1 - o.fuzzy
+        now = "The filter wants the letters in order, anywhere"
+        if o.fuzzy == 0 { now = "The filter wants the letters together" }
+    } else if string.equals(how, "start") == 1 {
+        o.match_start = 1 - o.match_start
+        now = "The filter begins where the name does"
+        if o.match_start == 0 { now = "The filter may begin anywhere in the name" }
+    } else if string.equals(how, "end") == 1 {
+        o.match_end = 1 - o.match_end
+        now = "The filter ends where the name does"
+        if o.match_end == 0 { now = "The filter may end anywhere in the name" }
+    } else if string.equals(how, "case") == 1 {
+        o.case_sensitive = 1 - o.case_sensitive
+        now = "The filter tells capitals from small letters"
+        if o.case_sensitive == 0 { now = "The filter takes capitals and small letters alike" }
+    } else {
+        o.ignore_accents = 1 - o.ignore_accents
+        now = "The filter takes letters with accents and without alike"
+        if o.ignore_accents == 0 { now = "The filter tells letters with accents from those without" }
+    }
+    rebuild(a)
+    set_message(a, now)
 }
 // ── The selection ────────────────────────────────────────────────────
 

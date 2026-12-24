@@ -2189,6 +2189,12 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.folder_sizes")
     add_item(viewm, c, "view.file_icons")
     add_item(viewm, c, "view.thumbnails")
+    ui.menu_separator(viewm)
+    add_item(viewm, c, "filter.fuzzy")
+    add_item(viewm, c, "filter.start")
+    add_item(viewm, c, "filter.end")
+    add_item(viewm, c, "filter.case")
+    add_item(viewm, c, "filter.accents")
     add_item(viewm, c, "view.toggle_preview")
     add_item(viewm, c, "palette.open")
     add_item(viewm, c, "view.toggle_panes")
@@ -2493,6 +2499,11 @@ declare_commands(c: *Config, shell: *session.Shell) {
             session.refresh(shell.right)
             session.tab_save(session.shell_active(shell))
         }))
+    filter_command(c, shell, "fuzzy", "Filter: Letters Apart or Together")
+    filter_command(c, shell, "start", "Filter: Match the Start")
+    filter_command(c, shell, "end", "Filter: Match the End")
+    filter_command(c, shell, "case", "Filter: Match Capitals")
+    filter_command(c, shell, "accents", "Filter: Ignore Accents")
     register(c, "view.thumbnails", "Thumbnails", "", "View",
         ui.command("Thumbnails", "", || {
             sh = shell.left.shared
@@ -3014,6 +3025,10 @@ right_on(c: *Config, shell: *session.Shell, a: *session.App, r: int, on: ui.Widg
     place = "file"
     if r < 0 { place = "folder" }
     right_menu(c, shell, a, place, on)
+}
+
+filter_command(c: *Config, shell: *session.Shell, how: string, name: string) {
+    register(c, "filter.${how}", name, "", "View", ui.command(name, "", || { session.turn_filter(session.shell_active(shell), how) }))
 }
 
 icon_command(c: *Config, shell: *session.Shell, id: string, size: int) {
