@@ -7,7 +7,7 @@ in big folders, and the same on all three.
 
 Places, bookmarks and disks are on the left, and what is selected is shown on the
 right: Markdown as a page, pictures, text, or the bytes of anything else. Folders
-open in tabs, which come back the next time.
+open in tabs, which come back the next time, and a set of them can be one bookmark.
 
 ## Careful with your files
 

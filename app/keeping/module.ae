@@ -10,6 +10,7 @@ exports(
     shelf_rename, shelf_move, shelf_follow, shelf_drop, shelf_clear,
     LOOSE, OPEN, SHUT, group_add, group_toggle, group_kind, group_in,
     shelf_shown, shelf_index, shelf_add_loose, shelf_move_shown,
+    said, shelf_loose, shelf_add_tabs, shelf_folders, shelf_names, shelf_front,
     Pick, pick_put, pick_count, pick_at, pick_named, pick_remove, picks_flat,
     picks_from, picks_follow
 )
@@ -20,8 +21,11 @@ import pathname
 
 struct Mark {
     label: string
-    path: string           // "" for a group's heading
+    path: string           // "" for a group's heading, and for tabs
     kind: int
+    folders: string[]      // more than none when it is a set of tabs
+    names: string[]        // what each was called
+    front: int             // the one that was in front
 }
 
 // A heading is in the list like anything else, and what comes after it, up
@@ -32,6 +36,7 @@ const SHUT = 2
 
 const FLAT_OPEN = "group:open"      // in the state file, where a path would be
 const FLAT_SHUT = "group:shut"
+const FLAT_TABS = "tabs:"           // then which was in front; a pair for each, and one of nothing
 
 struct Shelf {
     items: ptr             // a list of *Mark
@@ -80,6 +85,65 @@ shelf_add(s: *Shelf, label: string, path: string) -> int {
 
 own_name(path: string) -> string {
     return string.concat(pathname.leaf(path), "")
+}
+
+// Tabs under one name, in no group. 0 when the same ones are there already.
+shelf_add_tabs(s: *Shelf, label: string, folders: string[], names: string[], front: int) -> int {
+    if folders.len == 0 { return 0 }
+    for (i = 0; i < shelf_count(s); i++) {
+        if same_all(shelf_folders(s, i), folders) == 1 { return 0 }
+    }
+    at = first_group(s)
+    _a = shelf_put_tabs(s, label, folders, names, front)
+    shelf_move(s, shelf_count(s) - 1, at)
+    return 1
+}
+
+shelf_put_tabs(s: *Shelf, label: string, folders: string[], names: string[], front: int) -> int {
+    m = heap.new(Mark)
+    m.kind = LOOSE
+    m.path = ""
+    m.label = string.concat(label, "")
+    m.front = front
+    m.folders = make([]string, folders.len)
+    m.names = make([]string, folders.len)
+    for (i = 0; i < folders.len; i++) {
+        m.folders[i] = string.concat(folders[i], "")
+        m.names[i] = string.concat(names[i], "")
+    }
+    list.list_add(s.items, m as ptr)
+    return 1
+}
+
+said(list: string[], between: string) -> string {
+    out = ""
+    for (i = 0; i < list.len; i++) {
+        if i > 0 { out = "${out}${between}" }
+        out = "${out}${list[i]}"
+    }
+    return out
+}
+
+same_all(a: string[], b: string[]) -> int {
+    if a.len != b.len { return 0 }
+    for (i = 0; i < a.len; i++) { if string.equals(a[i], b[i]) == 0 { return 0 } }
+    return 1
+}
+
+// The folders of a set of tabs; none for anything else.
+shelf_folders(s: *Shelf, i: int) -> string[] {
+    if i < 0 || i >= shelf_count(s) { return make([]string, 0) }
+    return mark_at(s, i).folders
+}
+
+shelf_names(s: *Shelf, i: int) -> string[] {
+    if i < 0 || i >= shelf_count(s) { return make([]string, 0) }
+    return mark_at(s, i).names
+}
+
+shelf_front(s: *Shelf, i: int) -> int {
+    if i < 0 || i >= shelf_count(s) { return 0 }
+    return mark_at(s, i).front
 }
 
 // Put aside to be acted on together, so nothing is in it twice over: a file
@@ -142,6 +206,8 @@ first_group(s: *Shelf) -> int {
     for (i = 0; i < shelf_count(s); i++) { if mark_at(s, i).kind != LOOSE { return i } }
     return shelf_count(s)
 }
+
+shelf_loose(s: *Shelf) -> int { return first_group(s) }
 
 // Where what is under the heading at `i` stops.
 group_end(s: *Shelf, i: int) -> int {
@@ -233,7 +299,14 @@ shelf_follow(s: *Shelf, src: string, dst: string) -> int {
     n = 0
     for (i = 0; i < shelf_count(s); i++) {
         m = mark_at(s, i)
-        if m.kind != LOOSE || inside(m.path, src) == 0 { continue }
+        for (k = 0; k < m.folders.len; k++) {
+            if inside(m.folders[k], src) == 0 { continue }
+            own = string.equals(m.names[k], own_name(m.folders[k]))
+            m.folders[k] = "${dst}${string.substring(m.folders[k], string.length(src), string.length(m.folders[k]))}"
+            if own == 1 { m.names[k] = own_name(m.folders[k]) }
+            n = n + 1
+        }
+        if m.kind != LOOSE || m.folders.len > 0 || inside(m.path, src) == 0 { continue }
         chosen = 1
         if string.equals(m.label, own_name(m.path)) == 1 { chosen = 0 }
         m.path = "${dst}${string.substring(m.path, string.length(src), string.length(m.path))}"
@@ -247,32 +320,68 @@ shelf_follow(s: *Shelf, src: string, dst: string) -> int {
 shelf_drop(s: *Shelf, path: string) -> int {
     n = 0
     for (i = shelf_count(s) - 1; i >= 0; i--) {
-        if mark_at(s, i).kind != LOOSE || inside(mark_at(s, i).path, path) == 0 { continue }
+        if mark_at(s, i).kind != LOOSE || mark_at(s, i).folders.len > 0 || inside(mark_at(s, i).path, path) == 0 { continue }
         list.list_remove(s.items, i)
         n = n + 1
     }
     return n
 }
 
-// For the state file: label, path, label, path.
+// For the state file: label, path, label, path. A set of tabs is its label,
+// then each tab in the same way, and a pair of nothing to end it.
 shelf_flat(s: *Shelf) -> string[] {
     n = shelf_count(s)
-    out = make([]string, n * 2)
+    size = n * 2
     for (i = 0; i < n; i++) {
-        out[i * 2] = mark_at(s, i).label
-        out[i * 2 + 1] = mark_at(s, i).path
-        if mark_at(s, i).kind == OPEN { out[i * 2 + 1] = FLAT_OPEN }
-        if mark_at(s, i).kind == SHUT { out[i * 2 + 1] = FLAT_SHUT }
+        if mark_at(s, i).folders.len > 0 { size = size + mark_at(s, i).folders.len * 2 + 2 }
+    }
+    out = make([]string, size)
+    at = 0
+    for (i = 0; i < n; i++) {
+        m = mark_at(s, i)
+        out[at] = m.label
+        out[at + 1] = m.path
+        if m.kind == OPEN { out[at + 1] = FLAT_OPEN }
+        if m.kind == SHUT { out[at + 1] = FLAT_SHUT }
+        if m.folders.len > 0 { out[at + 1] = "${FLAT_TABS}${m.front}" }
+        at = at + 2
+        if m.folders.len == 0 { continue }
+        for (k = 0; k < m.folders.len; k++) {
+            out[at] = m.names[k]
+            out[at + 1] = m.folders[k]
+            at = at + 2
+        }
+        out[at] = ""
+        out[at + 1] = ""
+        at = at + 2
     }
     return out
 }
 
 shelf_from(s: *Shelf, flat: string[]) {
-    for (i = 0; i + 1 < flat.len; i += 2) {
-        open = string.equals(flat[i + 1], FLAT_OPEN)
-        shut = string.equals(flat[i + 1], FLAT_SHUT)
-        if open == 0 && shut == 0 { _a = shelf_add(s, flat[i], flat[i + 1]); continue }
-        if group_add(s, flat[i]) == 1 && shut == 1 { group_toggle(s, shelf_count(s) - 1) }
+    i = 0
+    while i + 1 < flat.len {
+        label = flat[i]
+        path = flat[i + 1]
+        i = i + 2
+        if string.starts_with(path, FLAT_TABS) == 1 {
+            n = 0
+            while i + n * 2 + 1 < flat.len && string.length(flat[i + n * 2 + 1]) > 0 { n = n + 1 }
+            folders = make([]string, n)
+            names = make([]string, n)
+            for (k = 0; k < n; k++) {
+                names[k] = flat[i + k * 2]
+                folders[k] = flat[i + k * 2 + 1]
+            }
+            i = i + n * 2 + 2
+            front, _e = string.to_int(string.substring(path, string.length(FLAT_TABS), string.length(path)))
+            if n > 0 { _t = shelf_put_tabs(s, label, folders, names, front) }
+            continue
+        }
+        open = string.equals(path, FLAT_OPEN)
+        shut = string.equals(path, FLAT_SHUT)
+        if open == 0 && shut == 0 { _a = shelf_add(s, label, path); continue }
+        if group_add(s, label) == 1 && shut == 1 { group_toggle(s, shelf_count(s) - 1) }
     }
 }
 

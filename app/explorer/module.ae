@@ -1607,6 +1607,7 @@ render_bookmark(shell: *session.Shell, item: ptr, _shown: int, parent: Widget) {
     tip = m.path
     if m.kind == keeping.OPEN { label = "▾ ${label}"; tip = "Shut this group" }
     if m.kind == keeping.SHUT { label = "▸ ${label}"; tip = "Open this group" }
+    if m.folders.len > 0 { label = "▤ ${label}"; tip = keeping.said(m.names, ", ") }
     under = 0
     if m.kind == keeping.LOOSE && keeping.group_in(shell.shared.bookmarks, i) >= 0 { under = 1 }
     box = hstack(parent as int, 0) {
@@ -2217,6 +2218,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(gonav, c, "nav.reload")
     ui.menu_separator(gonav)
     add_item(gonav, c, "nav.bookmark")
+    add_item(gonav, c, "nav.bookmark_tabs")
     add_item(gonav, c, "nav.bookmark_group")
     ui.menu_bar_add(bar, gonav)
 
@@ -2664,6 +2666,12 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("New Bookmark Group…", "", || { begin_group_name(session.shell_active(shell)) }))
     register(c, "nav.bookmark", "Bookmark This Folder", "Cmd+B", "Go",
         ui.command("Bookmark This Folder", "", || { session.bookmark_add(session.shell_active(shell)) }))
+    register(c, "nav.bookmark_tabs", "Bookmark These Tabs…", "", "Go",
+        ui.command("Bookmark These Tabs…", "", || {
+            a = session.shell_active(shell)
+            // New ones go after the rest that are in no group.
+            if session.bookmark_tabs(a) == 1 { begin_bookmark_name(a, keeping.shelf_loose(a.shared.bookmarks) - 1) }
+        }))
     register(c, "selection.kind", "Select the Same Kind", "", "Selection",
         ui.command("Select the Same Kind", "", || { session.select_same_kind(session.shell_active(shell)) }))
     register(c, "selection.like", "Select by Name…", "", "Selection",

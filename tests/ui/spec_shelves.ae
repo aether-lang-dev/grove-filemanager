@@ -288,6 +288,15 @@ seen(name: string) -> int {
 
 state_text() -> string { return body_of(os_getenv("GROVE_STATE")) }
 
+// How many tabs the state file has.
+count_tabs() -> int {
+    doc, _e = json.parse(state_text())
+    list, _t = json.object_get(doc, "tabs")
+    n = json.json_array_size(list)
+    json.json_free(doc)
+    return n
+}
+
 bookmark_specs() {
     fw = spec.init()
     uidriver.wait_server()
@@ -335,6 +344,30 @@ bookmark_specs() {
             spec.assert_true(uidriver.widget_id_last_of("button", "without") != 0, "and so is the bookmark")
             press("×")
             go_into("Documents")
+        }
+        spec.it("keep a set of tabs as one, and open it beside what is there") callback {
+            uidriver.window_key("Primary+T")
+            sleep(400)
+            uidriver.click_widget(uidriver.widget_id_of("button", "Up one folder"))
+            sleep(500)
+            uidriver.menu_activate_item("Bookmark These Tabs…")
+            commit(name_row_field("Rename bookmark"), "Letters")
+            sleep(300)
+            b = uidriver.widget_id_last_of("button", "▤ Letters")
+            spec.assert_true(b != 0, "in the sidebar, by its name")
+            spec.assert_true(string.contains(state_text(), "\"Letters\",\"tabs:") == 1, "and kept")
+            uidriver.window_key("Primary+W")
+            sleep(500)
+            spec.assert_eq(count_tabs(), 1, "one closed")
+            uidriver.click_widget(b)
+            sleep(700)
+            spec.assert_eq(count_tabs(), 2, "both are back")
+            uidriver.click_widget(b)
+            sleep(500)
+            spec.assert_eq(count_tabs(), 2, "and not twice")
+            press("×")
+            uidriver.window_key("Primary+W")
+            sleep(400)
         }
     }
     return spec.run_summary(fw)

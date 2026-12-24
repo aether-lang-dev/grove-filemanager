@@ -10,7 +10,7 @@
 
 exports(
     bookmark_add, bookmark_go, bookmark_remove, bookmark_rename, bookmark_move,
-    bookmark_group,
+    bookmark_group, bookmark_tabs,
     stash_add, stash_take, stash_clear, stash_show, stash_fill, stash_bring,
     stash_paths, bring, pick_save, pick_restore, pick_forget
 )
@@ -31,7 +31,7 @@ import state (
     active_tab, selected_paths, stash_up, keep_out, is_selected, entry_at
 )
 import listing (rebuild, end_results, navigate, reload, take_due)
-import tabbing (tab_save, show_banner)
+import tabbing (tab_save, show_banner, tab_put_away, tab_open, tab_goto, tab_rename)
 import jobs (begin_batch, run_batch, shelves_changed)
 
 // ── Bookmarks ────────────────────────────────────────────────────────
@@ -52,6 +52,47 @@ bookmark_group(a: *App, name: string) {
     set_message(a, "Drag bookmarks under ${string.trim(name)} to group them")
 }
 
+// The tabs of this pane as one bookmark. Returns 1 when it is new.
+bookmark_tabs(a: *App) -> int {
+    tab_put_away(a)
+    n = tabs.tabs_count(a.tabs)
+    folders = make([]string, n)
+    names = make([]string, n)
+    for (i = 0; i < n; i++) {
+        t = tabs.tabs_get(a.tabs, i)
+        folders[i] = t.path
+        names[i] = t.name
+    }
+    if keeping.shelf_add_tabs(a.shared.bookmarks, "${n} tab${plural(n)}", folders, names, tabs.tabs_active(a.tabs)) == 0 {
+        set_message(a, "These tabs are bookmarked already")
+        return 0
+    }
+    kept(a)
+    set_message(a, "Bookmarked ${n} tab${plural(n)}")
+    return 1
+}
+
+// Beside the ones that are open: a click on the sidebar takes nothing away.
+// One that is open already is not opened twice.
+tabs_go(a: *App, i: int) {
+    folders = keeping.shelf_folders(a.shared.bookmarks, i)
+    names = keeping.shelf_names(a.shared.bookmarks, i)
+    front = keeping.shelf_front(a.shared.bookmarks, i)
+    missing = 0
+    show = -1
+    for (k = 0; k < folders.len; k++) {
+        if fs.exists(folders[k]) == 0 && inside.archive_at(folders[k]) == 0 { missing = missing + 1; continue }
+        at = tabs.tabs_index_of_path(a.tabs, folders[k])
+        if at < 0 {
+            at = tab_open(a, folders[k], 1, 0)
+            if at >= 0 && string.equals(names[k], tabs.tab_default_name(folders[k])) == 0 { tab_rename(a, at, names[k]) }
+        }
+        if show < 0 || k == front { show = at }
+    }
+    if show >= 0 { tab_goto(a, show) }
+    if missing > 0 { set_message(a, "${missing} folder${plural(missing)} of these not there now") }
+}
+
 // Go there; a heading opens or shuts instead.
 bookmark_go(a: *App, i: int) {
     if keeping.group_kind(a.shared.bookmarks, i) != keeping.LOOSE {
@@ -59,6 +100,7 @@ bookmark_go(a: *App, i: int) {
         kept(a)
         return
     }
+    if keeping.shelf_folders(a.shared.bookmarks, i).len > 0 { tabs_go(a, i); return }
     path = keeping.shelf_path(a.shared.bookmarks, i)
     if string.length(path) == 0 { return }
     // Said, and left alone: a drive that is not plugged in comes back.

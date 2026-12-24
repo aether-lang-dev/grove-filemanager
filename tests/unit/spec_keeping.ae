@@ -83,6 +83,33 @@ main() {
             spec.assert_str_eq(keeping.shelf_path(t, 0), "/x/one\ttwo\nthree", "the path")
         }
     }
+    spec.describe(fw, "tabs kept as one") {
+        spec.it("once, before the groups, and out of the state file as they went in") callback {
+            s = some("/a", "/b", "/c")
+            _g = keeping.group_add(s, "Work")
+            spec.assert_eq(keeping.shelf_add_tabs(s, "2 tabs", ["/x/one\ttwo\nthree", "/y"], ["Mine", "y"], 1), 1, "kept")
+            spec.assert_eq(keeping.shelf_add_tabs(s, "again", ["/x/one\ttwo\nthree", "/y"], ["Mine", "y"], 0), 0, "once")
+            _l = keeping.shelf_add(s, "", "/last")
+            t = keeping.shelf_new()
+            keeping.shelf_from(t, keeping.shelf_flat(s))
+            spec.assert_eq(keeping.shelf_count(t), 6, "nothing more and nothing less")
+            spec.assert_str_eq(keeping.shelf_label(t, 3), "2 tabs", "before the group")
+            spec.assert_str_eq(keeping.shelf_path(t, 3), "", "it is no folder")
+            spec.assert_str_eq(keeping.said(keeping.shelf_folders(t, 3), "|"), "/x/one\ttwo\nthree|/y", "its folders")
+            spec.assert_str_eq(keeping.said(keeping.shelf_names(t, 3), "|"), "Mine|y", "their names")
+            spec.assert_eq(keeping.shelf_front(t, 3), 1, "the one in front")
+            spec.assert_str_eq(keeping.shelf_path(t, 5), "/last", "and what came after")
+        }
+        spec.it("follow a folder that moves, and stay when one goes") callback {
+            s = keeping.shelf_new()
+            _a = keeping.shelf_add_tabs(s, "Mine", ["/p/old", "/p/old/in", "/z"], ["old", "Chosen", "z"], 0)
+            spec.assert_eq(keeping.shelf_follow(s, "/p/old", "/q/new"), 2, "two")
+            spec.assert_str_eq(keeping.said(keeping.shelf_folders(s, 0), " "), "/q/new /q/new/in /z", "where they are")
+            spec.assert_str_eq(keeping.said(keeping.shelf_names(s, 0), " "), "new Chosen z", "a chosen name stays")
+            spec.assert_eq(keeping.shelf_drop(s, "/z"), 0, "it may come back")
+            spec.assert_eq(keeping.shelf_count(s), 1, "still there")
+        }
+    }
     spec.describe(fw, "when files move") {
         spec.it("follows them, and what was inside them, and nothing like them") callback {
             s = some("/p/old", "/p/old/in/it", "/p/older")

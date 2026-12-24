@@ -1312,3 +1312,12 @@ no settings, and a person does so once.
 
 Specs: `spec_home`, which starts at home with a dark look kept, and `spec_drives`
 (two more).
+
+## A set of tabs as one bookmark (2026-12-24)
+
+Go, Bookmark These Tabs… keeps the folders of this pane's tabs, and the names a
+person gave them, as one bookmark, and asks what to call it. A click opens them
+beside the tabs that are there, so nothing is lost by it (a set in the Tab menu
+takes their place, as before); a folder that is open already is not opened twice,
+and one that is not there now is said and skipped. They follow a folder that is
+renamed or moved. Bookmarks were already put in order by dragging.

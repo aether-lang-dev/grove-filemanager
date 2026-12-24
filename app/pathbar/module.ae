@@ -189,7 +189,7 @@ known(b: *Bar) -> typed.Short[] {
     out = b.places
     marks = app_of(b).shared.bookmarks
     for (i = 0; i < keeping.shelf_count(marks); i++) {
-        if keeping.group_kind(marks, i) != keeping.LOOSE { continue }
+        if string.length(keeping.shelf_path(marks, i)) == 0 { continue }
         out = typed.shorts_add(out, keeping.shelf_label(marks, i), keeping.shelf_path(marks, i))
     }
     return out
