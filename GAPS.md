@@ -58,39 +58,13 @@ Looked at again on 2026-12-24, against aether-ui `49ea31a7` and Aether 0.1029.0.
 - **`focused_widget` is only about the main window.** With a sheet up, a grid that had
   the focus goes on taking the arrows; `sheet_show` puts the focus elsewhere.
 
-### The mouse, and other apps
-
-- **Files cannot be dragged out of a grid**, nor several at once.
-- **The clipboard does not say whether its files were cut**, so what is cut in another
-  program is copied here, and the other way about.
-- **No pinch.** `canvas_on_scroll` has no fellow for a trackpad's magnify.
-- **A file cannot be opened with a chosen app**: `open_url` is the default app only.
-  Wanted: `open_with(path, app)`.
-
 ### Grids, tabs and panes
 
 - **Icons in cells cost time on Windows**: jumping a screenful in a folder of mixed
   kinds takes 128 ms on the lab machine there, and 57 without them.
-- **`ui.tabs()` is fixed once built**: no adding, removing, renaming or moving. The tab
-  strip is a row of `each`, with `reorderable` over it.
-
-### Pictures and looks
-
-- **The system's icon for a file only comes as a widget**, not a picture to draw, so
-  the icons are Grove's own. Wanted: `file_icon_rgba(path, size)`.
-- **No thumbnail from the system.** Grove decodes the whole picture, which is slower for
-  a camera's, and may fetch one that is only in the cloud (not tried). Wanted:
-  `image_thumbnail(path, max_px)`.
-- **A label has one kind of word in it.** `ui.markdown` makes one for each run, so the
-  words on a page cannot be selected. Wanted: `richtext(segments)`.
 
 ### The driver, for tests
 
-- **`/widget/{id}/secondary_click` takes no `mods`**, so Shift with a right click is only
-  tested without a window.
 - **On Linux a headless window is never put up**, so nothing can be dropped on it, and no
   real key reaches it. `run_tests.sh` uses a virtual screen. `/focus` marks a field without real keys reaching it, and
   `/canvas/{id}/pixel` for one in a sheet needs `w` and `h`.
-- **On a Mac a canvas in a sheet is not sent the arrows.** The picture viewer listens to
-  the window.
-- **On Windows the driver's Tab moves the focus** though the key was claimed.
