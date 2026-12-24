@@ -198,6 +198,9 @@ small things are missing:
   tested without a window (`spec_acting`).
 - **`menu_popup` opens at the pointer only**, so a key cannot open the menu
   beside the row the cursor is on.
+- **On Linux it opens under its anchor**, not at the pointer: a row's menu, whose
+  anchor is the whole listing, comes up below the bottom of the window. Reported
+  to aether-ui (2026-12-24).
 
 ### A menu cannot hold a menu
 
@@ -514,20 +517,6 @@ report. `undo_last` and `put_back_picked` are called that to stay clear.
 - **A field of one line cannot be asked for its keys.** `onkey` is for text
   areas and does nothing, without a word, on a `textfield`. `window_on_key`
   and the focus do instead (`listen`, in `explorer`).
-
-### A menu outlives what it hangs from, on Linux (2026-12-24)
-
-`menu_popup(m, anchor)` makes the menu a child of the anchor in GTK. When the
-anchor is destroyed while the menu is up, the next `menu_clear` is a crash
-(`gtk_widget_unparent` from `aether_ui_menu_clear`). Found with the menu of a
-path's segment, which choosing from it rebuilds; that menu hangs from the bar
-now. A picture's in the gallery still hangs from the picture.
-
-Worse, and found by aether-ui-m6 on the way: a person's click or Return on an
-item of a `menu_popup` menu does nothing on Linux, as the menu is taken away
-before the item is told. That is every right click in Grove there. The specs
-choose through the driver, which goes round it. Both are mended in aether-ui
-`aa7a11ee`, not on its `main` yet; the pin wants moving when it is.
 
 ### A menu item has no check mark of its own (2026-12-24)
 

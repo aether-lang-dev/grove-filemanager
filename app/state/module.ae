@@ -324,7 +324,6 @@ struct App {
     filter: int            // a ui_state_s handle, this pane's filter
     path_bar: ptr          // the *pathbar.Bar to type a path into
     after_navigate: fn     // the chrome's hook, run once a folder is under way
-    crumb_row: ui.Widget   // the bar that box is in, which is never refilled
     crumb_made: int        // how many times it has been filled
     crumb_full: int        // the breadcrumb's middle folded open
     last_message: string   // what the last operation said
@@ -574,7 +573,6 @@ app_new(path: string, shared: *Shared) -> *App {
     a.filter = 0
     a.path_bar = null
     a.after_navigate = null
-    a.crumb_row = ui.NO_WIDGET
     a.crumb_made = 0
     a.crumb_full = 0
     a.last_message = ""

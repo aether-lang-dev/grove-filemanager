@@ -215,8 +215,9 @@ main() {
             spec.assert_contains(t, "   Pictures", "the one after it")
             spec.assert_eq(string.contains(t, "notes.txt"), 0, "and no files")
             uidriver.menu_activate(m, "   Pictures")
-            // It is up for real on Linux, where only a person's choosing puts it
-            // away, and it has the keys until then.
+            // Chosen by the driver on Linux, the menu goes with its segment and
+            // the next real key goes nowhere. After a person's click it does
+            // not: tried with a real mouse and Ctrl+W.
             _x = uidriver.post_body("/window/key?combo=Escape&real=1")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "letter.txt", 1) == 1 && cell(box, "letter.txt") > 0, 0, "somewhere else now")
             uidriver.window_key("Primary+W")

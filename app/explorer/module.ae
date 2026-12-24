@@ -1080,7 +1080,6 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
             }
             app.filter_field = ff
         }
-        app.crumb_row = plainbar
         looks.dress(plainbar, "bar")
         pathbar.path_bar_list(app.path_bar as *pathbar.Bar)
 
@@ -1820,13 +1819,13 @@ rebuild_crumb(app: *session.App) {
 crumb_to(app: *session.App, box: Widget, label: string, path: string) {
     b = btn(box as int, label) callback { session.navigate(app, path) }
     session.spot_add(app.shared, session.SPOT_CRUMB, app, 0, b, path)
-    ui.on_secondary_click(b) callback |_x: float, _y: float| { beside_menu(app, path) }
+    ui.on_secondary_click(b) callback |_x: float, _y: float| { beside_menu(app, b, path) }
 }
 
 // The folders beside a segment's, under it: a right click away.
 const BESIDE = 40
 
-beside_menu(app: *session.App, path: string) {
+beside_menu(app: *session.App, on: ui.Widget, path: string) {
     if pathname.is_root(path) == 1 { return }
     where = pathname.parent(path)
     if inside.is_inside(where) == 1 { return }
@@ -1848,9 +1847,7 @@ beside_menu(app: *session.App, path: string) {
         for (i = 0; i < names.len; i++) { beside_item(app, m, where, names[i], string.equals(names[i], here)) }
         if after > 0 { ui.menu_item_disabled(m, "${after} more after") }
         if names.len == 0 { ui.menu_item_disabled(m, "No folders can be read here") }
-        // Not from the segment, which going there does away with: on Linux
-        // the menu is that widget's child, and crashes once it has gone.
-        ui.menu_popup(m, app.crumb_row)
+        ui.menu_popup(m, on)
     }
 }
 

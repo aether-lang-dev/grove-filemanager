@@ -1192,3 +1192,12 @@ name, and add to the selection or take from it, whatever the case. The matching
 had been written long since and had no command.
 
 Specs: `spec_selection` (3 more).
+
+## Right clicks on Linux do something (2026-12-24)
+
+Until aether-ui `aa7a11ee` a real click or Return on an item of a right click's
+menu did nothing on Linux: the specs choose through the driver, which goes
+round the menu. With the pin at `94a0ad0a` it was tried on an X server of its
+own with a mouse and keyboard that X takes for real: Return in a row's menu and
+a click in a path segment's both do what they say. A row's menu still opens in
+the wrong place there (`GAPS.md`).
