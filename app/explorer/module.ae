@@ -1253,6 +1253,10 @@ commit_name(app: *session.App, typed: string) {
         session.pick_save(app, typed)
     } else if app.shared.name_action == 7 {
         session.pick_forget(app, typed)
+    } else if app.shared.name_action == 9 {
+        session.select_matching(app, typed, 1)
+    } else if app.shared.name_action == 10 {
+        session.select_matching(app, typed, 0)
     } else if app.shared.name_action == 8 {
         session.bookmark_group(app, typed)
     }
@@ -1278,6 +1282,9 @@ fill_selection_menu(c: *Config, shell: *session.Shell) {
     ui.menu_clear(editm)
     add_item(editm, c, "edit.select_all")
     add_item(editm, c, "edit.invert")
+    add_item(editm, c, "selection.kind")
+    add_item(editm, c, "selection.like")
+    add_item(editm, c, "selection.unlike")
     add_item(editm, c, "edit.clear_selection")
     add_item(editm, c, "edit.tag")
     ui.menu_separator(editm)
@@ -1325,6 +1332,21 @@ begin_pick_name(app: *session.App, forget: int) {
     ui.set_text(app.shared.name_field, start)
     ui.set_hidden(app.shared.name_bar, 0)
     ui.focus(app.shared.name_field)
+}
+
+// Select, or let go of, what has a name like the one typed.
+begin_match(app: *session.App, on: int) {
+    s = app.shared
+    if s.name_bar == ui.NO_WIDGET { return }
+    s.name_action = 9
+    say = "Select all like"
+    if on == 0 { s.name_action = 10; say = "Deselect all like" }
+    s.name_row = -1
+    if s.name_label != ui.NO_WIDGET { ui.set_text(s.name_label, say) }
+    _s = ui.ui_set_s(s.name_state, "*.")
+    ui.set_text(s.name_field, "*.")
+    ui.set_hidden(s.name_bar, 0)
+    ui.focus(s.name_field)
 }
 
 // One set in the Tab menu, added after the menu was built.
@@ -2591,6 +2613,12 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("New Bookmark Group…", "", || { begin_group_name(session.shell_active(shell)) }))
     register(c, "nav.bookmark", "Bookmark This Folder", "Cmd+B", "Go",
         ui.command("Bookmark This Folder", "", || { session.bookmark_add(session.shell_active(shell)) }))
+    register(c, "selection.kind", "Select the Same Kind", "", "Selection",
+        ui.command("Select the Same Kind", "", || { session.select_same_kind(session.shell_active(shell)) }))
+    register(c, "selection.like", "Select by Name…", "", "Selection",
+        ui.command("Select by Name…", "", || { begin_match(session.shell_active(shell), 1) }))
+    register(c, "selection.unlike", "Deselect by Name…", "", "Selection",
+        ui.command("Deselect by Name…", "", || { begin_match(session.shell_active(shell), 0) }))
     register(c, "selection.save", "Save Selection…", "", "Selection",
         ui.command("Save Selection…", "", || { begin_pick_name(session.shell_active(shell), 0) }))
     register(c, "selection.forget", "Forget a Saved Selection…", "", "Selection",

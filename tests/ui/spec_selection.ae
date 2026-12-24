@@ -356,6 +356,46 @@ right_file_specs() {
     return spec.run_summary(fw)
 }
 
+like_specs() {
+    fw = spec.init()
+    spec.describe(fw, "selecting by what things are") {
+        spec.it("takes all of the same kind") callback {
+            press("grove-fixture")
+            pick("notes.txt")
+            uidriver.menu_activate_item("Select the Same Kind")
+            spec.assert_eq(shown("${ending(".txt")} selected"), 1, "every one that ends the same")
+        }
+        spec.it("lets go of those with a name like one") callback {
+            uidriver.menu_activate_item("Deselect by Name…")
+            commit(name_row_field("Deselect all like"), "FILE*")
+            spec.assert_eq(shown("${ending(".txt") - 3} selected"), 1, "file1, file2 and file10")
+        }
+        spec.it("and adds others to them") callback {
+            uidriver.menu_activate_item("Select by Name…")
+            commit(name_row_field("Select all like"), "*.py")
+            spec.assert_eq(shown("${ending(".txt") - 2} selected"), 1, "one more")
+            uidriver.menu_activate_item("Select by Name…")
+            commit(name_row_field("Select all like"), "file1")
+            spec.assert_eq(shown("${ending(".txt")} selected"), 1, "part of a name will do")
+            uidriver.menu_activate_item("Select by Name…")
+            commit(name_row_field("Select all like"), "nosuch")
+            spec.assert_eq(shown("Nothing more here is called nosuch"), 1, "and it says when there is none")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+// How many files here end like this.
+ending(ext: string) -> int {
+    l, _e = fs.list_dir(os_getenv("EXPLORER_START"))
+    n = 0
+    for (i = 0; i < fs.dir_list_count(l); i++) {
+        if string.ends_with(fs.dir_list_get(l, i), ext) == 1 { n = n + 1 }
+    }
+    fs.dir_list_free(l)
+    return n
+}
+
 saved_specs() {
     fw = spec.init()
     fs.write(at("Pictures/p1.txt"), "1")
@@ -446,5 +486,6 @@ go_to_top() {
 main() {
     rc = right_file_specs()
     rc = rc + saved_specs()
-    return rc + others_specs()
+    rc = rc + others_specs()
+    return rc + like_specs()
 }

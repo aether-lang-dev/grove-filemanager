@@ -167,6 +167,8 @@ struct Shared {
     on_right_tab: fn       // (pane, tab)
     name_action: int       // 1 rename the tab, 2 save a set of tabs,
                            // 3 save the search that last ran
+                           // 4 to 8 tag, bookmark, save and forget a selection,
+                           // bookmark group; 9 and 10 select and deselect by name
     name_row: int          // the tab being renamed, -1 for none
 
     // the search bar's widgets and states, one bar for both panes: it

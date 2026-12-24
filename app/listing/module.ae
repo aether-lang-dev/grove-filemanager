@@ -17,7 +17,7 @@ exports(
     apply_layout, layout_apply, toggle_tree, toggle_expand,
     tree_cycle_depth, tree_collapse, toggle_flat, toggle_hidden,
     set_filter, set_folders_first, set_fold_case, set_fuzzy, turn_filter,
-    toggle_selected, select_all, select_matching, invert_selection,
+    toggle_selected, select_all, select_matching, select_same_kind, invert_selection,
     selected_kind, all_selected_match, activate_row,
     open_cursor, reload, end_results, select_paths, take_due, reveal, look_again, watch_pane, left_parts, pick_below
 )
@@ -1036,12 +1036,36 @@ picked_words(n: int, of: int) -> string {
 }
 
 // Select every row whose name matches a wildcard.
-select_matching(a: *App, pattern: string) {
-    clear_selection(a)
+// Add to the selection what is called this, or with `on` 0 take it out.
+// Without a `*` or a `?` it is part of a name.
+select_matching(a: *App, pattern: string, on: int) {
+    want = string.to_lower(string.trim(pattern))
+    if string.length(want) == 0 { return }
+    if string.contains(want, "*") == 0 && string.contains(want, "?") == 0 { want = "*${want}*" }
+    n = 0
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY || is_selected(a, i) == on { continue }
+        if model.glob_match(want, string.to_lower(entry_at(a, i).name)) == 0 { continue }
+        set_selected(a, i, on)
+        n = n + 1
+    }
+    refresh(a)
+    set_status(a, status_text(a))
+    if n == 0 { set_message(a, "Nothing more here is called ${pattern}") }
+}
+
+// And everything here of the kinds that are selected, as Kind has them.
+select_same_kind(a: *App) {
+    kinds = "\n"
+    for (i = 0; i < a.nrows; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY || is_selected(a, i) == 0 { continue }
+        k = model.kind_label(entry_at(a, i))
+        if string.contains(kinds, "\n${k}\n") == 0 { kinds = "${kinds}${k}\n" }
+    }
+    if string.length(kinds) == 1 { set_message(a, "Select something of the kind first"); return }
     for (i = 0; i < a.nrows; i++) {
         if a.rows[i].kind != model.ROW_ENTRY { continue }
-        e = entry_at(a, i)
-        if model.glob_match(pattern, e.name) == 1 { set_selected(a, i, 1) }
+        if string.contains(kinds, "\n${model.kind_label(entry_at(a, i))}\n") == 1 { set_selected(a, i, 1) }
     }
     refresh(a)
     set_status(a, status_text(a))

@@ -1183,3 +1183,12 @@ folder as somewhere it had been, so Back stopped one short of it. It does now,
 and a tab's name follows Back and Forward as it does any other way of going.
 
 Specs: `spec_rightclick` (1 more).
+
+## Selecting by kind and by name (2026-12-24)
+
+Selection > Select the Same Kind adds everything here of the kinds that are
+selected. Select by Name… and Deselect by Name… ask for a pattern, or part of a
+name, and add to the selection or take from it, whatever the case. The matching
+had been written long since and had no command.
+
+Specs: `spec_selection` (3 more).

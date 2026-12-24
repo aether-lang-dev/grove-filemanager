@@ -29,7 +29,7 @@ exports(
     set_fold_case, set_fuzzy, turn_filter, row_at, sheet_show, sheet_close, entry_at, selected_count,
     selection_size, selected_kind, all_selected_match, is_selected,
     set_selected, toggle_selected, clear_selection, select_all, select_paths,
-    select_matching, invert_selection, cursor_row,
+    select_matching, select_same_kind, invert_selection, cursor_row,
     open_cursor, activate_row, status_text, set_status, set_message,
     go_in_history, history_name, history_label, selected_paths, entry_of, copy_selected, cut_selected, paste,
     rename_at, rename_path, tag_selection, new_folder, new_file, duplicate_selected, link_selected,
@@ -77,7 +77,7 @@ import listing (
     apply_layout, layout_apply, toggle_tree, toggle_expand,
     tree_cycle_depth, tree_collapse, toggle_flat, toggle_hidden,
     set_filter, set_folders_first, set_fold_case, set_fuzzy, turn_filter,
-    toggle_selected, select_all, select_paths, select_matching, invert_selection,
+    toggle_selected, select_all, select_paths, select_matching, select_same_kind, invert_selection,
     selected_kind, all_selected_match, activate_row,
     open_cursor, reload, look_again, watch_pane, reveal, pick_below
 )
