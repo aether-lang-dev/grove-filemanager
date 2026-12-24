@@ -247,7 +247,7 @@ main() {
             uidriver.menu_activate_item("Pause or resume the job")
             spec.assert_eq(job_over(), 1, "the job ends")
             uidriver.post_ok("/window/1/close", "once it is done")
-            sleep(1000)
+            for (i = 0; i < 50 && string.contains(uidriver.get_body("/windows"), "\"live\":true") == 1; i++) { sleep(100) }
             spec.assert_eq(string.contains(uidriver.get_body("/windows"), "\"live\":true"), 0, "it closes without a word")
         }
     }

@@ -203,10 +203,10 @@ main() {
             y = of(cell("Documents"), "y")
             spec.assert_eq(of(cell("app.py"), "y"), y, "on the first line")
             uidriver.window_key("Primary+backslash")
-            sleep(1000)
+            for (i = 0; i < 50 && of(cell("app.py"), "y") <= y; i++) { sleep(100) }
             spec.assert_true(of(cell("app.py"), "y") > y, "no room for it now")
             uidriver.window_key("Primary+backslash")
-            sleep(1000)
+            for (i = 0; i < 50 && of(cell("app.py"), "y") != y; i++) { sleep(100) }
             spec.assert_eq(of(cell("app.py"), "y"), y, "and there is again")
         }
         spec.it("have a heading over each group") callback {

@@ -176,35 +176,35 @@ undo_specs() {
             spec.assert_str_eq(body_of(at("notes.txt")), "hello", "the original is itself")
         }
         spec.it("takes back the trash, then the thing before it") callback {
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("New Folder  ${keynames.here("Cmd+Shift+N")}")
             spec.assert_eq(settled(at("New Folder"), 1), 1, "a folder was made")
-            sleep(400)
+            quiet()
             pick("data.log")
             uidriver.menu_activate_item("Move to Trash  ${keynames.here("Cmd+Backspace")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "the file went")
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("data.log"), 1), 1, "the file is back")
             spec.assert_eq(fs.exists(at("New Folder")), 1, "the folder is still there")
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("New Folder"), 0), 1, "until its own turn")
         }
         spec.it("is not stuck behind a step something else already took back") callback {
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("New Folder  ${keynames.here("Cmd+Shift+N")}")
             spec.assert_eq(settled(at("New Folder"), 1), 1, "a folder was made")
-            sleep(400)
+            quiet()
             pick("data.log")
             uidriver.menu_activate_item("Move to Trash  ${keynames.here("Cmd+Backspace")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "the file went")
-            sleep(400)
+            quiet()
             // By somebody else, so that there is nothing for Undo to do.
             trash = os_getenv("GROVE_TRASH")
             _m = fs.rename("${trash}/data.log", at("data.log"))
             uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
-            sleep(400)
+            quiet()
             spec.assert_eq(fs.exists(at("data.log")), 1, "the spent step does no harm")
             uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("New Folder"), 0), 1, "and the one before it is reached")
@@ -212,39 +212,39 @@ undo_specs() {
         spec.it("does again what was taken back, and takes back a Put Back") callback {
             uidriver.menu_activate_item("Redo  ${keynames.here("Cmd+Shift+Z")}")
             spec.assert_eq(settled(at("New Folder"), 1), 1, "the folder is there again")
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("New Folder"), 0), 1, "and not")
-            sleep(400)
+            quiet()
             pick("data.log")
             uidriver.menu_activate_item("Move to Trash  ${keynames.here("Cmd+Backspace")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "the file went")
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("Put Back")
             spec.assert_eq(settled(at("data.log"), 1), 1, "Put Back brought it back")
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "it is in the trash again")
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("Put Back")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Nothing to put back", 5), 1, "the last batch was put back already")
             uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("data.log"), 1), 1, "and out of it")
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("Redo  ${keynames.here("Cmd+Shift+Z")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "a redo after that")
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("New Folder  ${keynames.here("Cmd+Shift+N")}")
             spec.assert_eq(settled(at("New Folder"), 1), 1, "something new")
-            sleep(400)
+            quiet()
             uidriver.menu_activate_item("Redo  ${keynames.here("Cmd+Shift+Z")}")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Nothing to redo", 20), 1, "ends what can be done again")
             for (i = 0; i < 2; i++) { uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}"); sleep(500) }
             spec.assert_eq(settled(at("data.log"), 1), 1, "back as it was")
         }
         spec.it("with nothing left, says so") callback {
-            sleep(400)
-            for (i = 0; i < 6; i++) { uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}"); sleep(400) }
+            quiet()
+            for (i = 0; i < 6; i++) { uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}"); quiet() }
             uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Nothing to undo", 20), 1, "it says so")
         }
@@ -276,7 +276,7 @@ queue_specs() {
             // None yet, on a busy machine: it was still being planned.
             spec.assert_true(one < MANY, "not all of the way (${one})")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Paused. ", 20), 1, "and says it is paused")
-            sleep(400)
+            quiet()
             spec.assert_eq(count_in(to), one, "nothing is written while it is paused")
         }
         spec.it("goes on from where it was") callback {
@@ -292,7 +292,7 @@ queue_specs() {
                 // Longer each time: a busy machine does nothing in none.
                 sleep(i * 5)
                 uidriver.click_widget(on)
-                sleep(400)
+                quiet()
                 two = count_in(to)
             }
             spec.assert_true(two >= one + 2 && two < MANY, "some more (${one}, then ${two})")
@@ -313,6 +313,13 @@ queue_specs() {
         }
     }
     return spec.run_summary(fw)
+}
+
+// Until nothing is being written: an Undo before then is told to wait. The panel
+// goes when the last job is over, and is up a moment after one begins.
+quiet() {
+    sleep(400)
+    _p = panel(0)
 }
 
 main() {

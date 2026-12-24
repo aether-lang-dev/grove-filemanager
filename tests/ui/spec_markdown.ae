@@ -106,9 +106,11 @@ md_specs() {
             was = long_wide()
             divide(-120)
             more = long_wide()
+            for (i = 0; i < 40 && more <= was + 90; i++) { sleep(100); more = long_wide() }
             spec.assert_true(more > was + 90, "${was} wide, then ${more}")
             divide(160)
             less = long_wide()
+            for (i = 0; i < 40 && less >= more - 90; i++) { sleep(100); less = long_wide() }
             spec.assert_true(less < more - 90, "then ${less}")
             spec.assert_eq(shows("bold words"), 1, "with everything still there")
         }
