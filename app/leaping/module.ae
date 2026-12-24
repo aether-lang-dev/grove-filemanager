@@ -1,0 +1,84 @@
+// leaping — to a name, by typing the start of it. No window in it.
+//
+// Letters that follow each other quickly are one word. The same letter over and
+// over goes through the names that begin with it, one at a time.
+
+exports(Leap, leap_new, leap_key, leap_find, PAUSE_MS)
+
+import std.string
+import model
+
+const PAUSE_MS = 1000      // how long after a letter the next begins a new word
+
+struct Leap {
+    typed: string
+    at: long               // when the last letter came
+}
+
+leap_new() -> *Leap {
+    l = heap.new(Leap)
+    l.typed = ""
+    l.at = 0
+    return l
+}
+
+// Another letter. Returns 1 when it goes on with the word there was.
+leap_key(l: *Leap, letter: string, now: long) -> int {
+    went_on = 1
+    if now - l.at > PAUSE_MS { l.typed = ""; went_on = 0 }
+    if string.length(l.typed) == 0 { went_on = 0 }
+    l.typed = "${l.typed}${letter}"
+    l.at = now
+    return went_on
+}
+
+begins(name: string, with: string) -> int {
+    n = string.length(with)
+    if n > string.length(name) { return 0 }
+    for (i = 0; i < n; i++) {
+        if model.fold_case_char(string.char_at(name, i)) != model.fold_case_char(string.char_at(with, i)) { return 0 }
+    }
+    return 1
+}
+
+// Is it one letter, again and again? How long that letter is, or 0.
+one_letter(t: string) -> int {
+    n = string.length(t)
+    w = 1
+    // The bytes after a letter's first, in UTF-8.
+    while w < n && (string.char_at(t, w) & 192) == 128 { w = w + 1 }
+    for (i = w; i < n; i++) {
+        if model.fold_case_char(string.char_at(t, i)) != model.fold_case_char(string.char_at(t, i - w)) { return 0 }
+    }
+    if n % w != 0 { return 0 }
+    return w
+}
+
+name_of(names: fn, r: int) -> string { return names(r) }
+
+// The row to go to, or -1. `from` is the row the keys are on, or -1; a word that
+// goes on may stay there, and a new one looks further down first. `names` says what a
+// row is called.
+leap_find(l: *Leap, rows: model.Row[], n: int, names: fn, from: int, went_on: int) -> int {
+    first = from
+    if went_on == 0 { first = from + 1 }
+    got = look(l.typed, rows, n, names, first)
+    if got >= 0 { return got }
+    w = one_letter(l.typed)
+    if w > 0 && w < string.length(l.typed) {
+        return look(string.substring(l.typed, 0, w), rows, n, names, from + 1)
+    }
+    return -1
+}
+
+// From a row on, and round to the top again.
+look(with: string, rows: model.Row[], n: int, names: fn, first: int) -> int {
+    if n == 0 { return -1 }
+    if first < 0 { first = 0 }
+    for (k = 0; k < n; k++) {
+        r = (first + k) % n
+        if rows[r].kind != model.ROW_ENTRY { continue }
+        if begins(name_of(names, r), with) == 1 { return r }
+    }
+    return -1
+}

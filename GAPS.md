@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-24, against aether-ui `49ea31a7` and Aether 0.1027.0.
+Looked at again on 2026-12-24, against aether-ui `49ea31a7` and Aether 0.1029.0.
 
 ## Aether
 
@@ -44,7 +44,7 @@ Looked at again on 2026-12-24, against aether-ui `49ea31a7` and Aether 0.1027.0.
   modules do not show it. Hence `undo_last`, `put_back_picked` and `go_to_file`.
 - **A closure cannot use a `_e` or `_env` of the function round it**: the C made for a
   closure has locals of those names. A string `_e` crashes, a number reads back wrong,
-  and `_env` does not compile. (0.1025.0 and 0.1027.0; mended in Aether, not yet
+  and `_env` does not compile. (To 0.1029.0; mended in Aether, not yet
   released.) Grove gives the inner one another name.
 
 - **A closure is taken where a plain `ptr` is wanted**, without a word: `register(c, ...,

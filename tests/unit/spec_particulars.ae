@@ -1,0 +1,90 @@
+// spec_particulars — what Get Info adds up, and permissions changed and put back.
+
+import std.spec
+import std.string
+import std.fs
+import pathname
+import particulars
+import fsops
+
+mode(path: string) -> int {
+    st, _k, _e = fs.stat(path, 0)
+    return st.mode & 511
+}
+
+main() {
+    fw = spec.init()
+    dir, _e = pathname.temp_dir("", "grove-particulars")
+    a = "${dir}/a.txt"
+    b = "${dir}/b.sh"
+    fs.write(a, "123")
+    fs.write(b, "1234567")
+    _d = fs.mkdir_p("${dir}/in/deeper")
+    fs.write("${dir}/in/one", "12345")
+    fs.write("${dir}/in/deeper/two", "12")
+    unix = 1 - pathname.windows()
+    spec.describe(fw, "permissions") {
+        spec.it_when(unix, "some have it and some do not", "Windows keeps them another way") callback {
+            _a = fs.chmod(a, 420)     // rw-r--r--
+            _b = fs.chmod(b, 493)     // rwxr-xr-x
+            p = particulars.particulars_of([a, b])
+            spec.assert_eq(particulars.permission(p, 0), 1, "both are read by the owner")
+            spec.assert_eq(particulars.permission(p, 2), particulars.MIXED, "one is run")
+            spec.assert_eq(particulars.permission(p, 4), 0, "neither is changed by the group")
+            spec.assert_eq(particulars.permissions_changed(p), 0, "as they were")
+        }
+        spec.it_when(unix, "a change leaves alone what is mixed, and undo puts each back", "Windows keeps them another way") callback {
+            p = particulars.particulars_of([a, b])
+            particulars.permission_turn(p, 6)
+            spec.assert_eq(particulars.permissions_changed(p), 2, "both")
+            q = particulars.permissions_plan(p)
+            n, err = fsops.apply(q, null)
+            spec.assert_str_eq(err, "", "done")
+            spec.assert_eq(n, 2, "two")
+            spec.assert_eq(mode(a), 416, "rw-r-----")
+            spec.assert_eq(mode(b), 489, "rwxr-x--x")
+            back = fsops.inverse(q)
+            _n, _err = fsops.apply(back, null)
+            spec.assert_eq(mode(a), 420, "as it was")
+            spec.assert_eq(mode(b), 493, "and as it was")
+            again = fsops.inverse(back)
+            _n2, _err2 = fsops.apply(again, null)
+            spec.assert_eq(mode(b), 489, "and done again")
+            _b = fs.chmod(b, 493)
+            _a = fs.chmod(a, 420)
+        }
+        spec.it_when(unix, "one that some have is given to all first", "Windows keeps them another way") callback {
+            p = particulars.particulars_of([a, b])
+            particulars.permission_turn(p, 2)
+            spec.assert_eq(particulars.permission(p, 2), 1, "all")
+            spec.assert_eq(particulars.permissions_changed(p), 1, "and one had it")
+        }
+        spec.it_when(unix, "never through a link", "Windows keeps them another way") callback {
+            l = "${dir}/link"
+            spec.assert_str_eq(fs.symlink(a, l), "", "a link")
+            spec.assert_eq(particulars.particulars_of([l]).n, 0, "it has none of its own")
+            q = fsops.plan_new()
+            fsops.plan_mode(q, l, 420, 511)
+            _n, err = fsops.apply(q, null)
+            spec.assert_true(string.length(err) > 0, "refused")
+            spec.assert_eq(mode(a), 420, "and what it leads to is as it was")
+        }
+    }
+    spec.describe(fw, "sizes") {
+        spec.it("says a number so that it can be read") callback {
+            spec.assert_str_eq(particulars.digits(1234567), "1,234,567", "in threes")
+            spec.assert_str_eq(particulars.digits(999), "999", "not a short one")
+            spec.assert_str_eq(particulars.exactly(3145728, 1024), "3.0 MB (3,145,728 bytes)", "both ways")
+        }
+        spec.it("adds up what is in the folders") callback {
+            w = particulars.weigh_new(["${dir}/in"])
+            for (i = 0; i < 100 && w.over == 0; i++) { particulars.weigh_step(w, 50) }
+            spec.assert_eq(w.over, 1, "all of it")
+            spec.assert_eq(w.bytes as int, 7, "seven bytes")
+            spec.assert_eq(w.items, 3, "in three")
+            particulars.weigh_free(w)
+        }
+    }
+    _r = fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

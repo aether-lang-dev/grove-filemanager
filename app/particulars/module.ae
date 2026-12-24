@@ -1,0 +1,162 @@
+// particulars — what Get Info says of some files, and how their permissions are
+// changed. No window in it.
+//
+// A permission is one of nine: read, change and run, for the owner, the group and
+// everyone else. Of several files, one that only some of them have is MIXED, and is
+// left as it is on each unless somebody says otherwise.
+
+exports(
+    Particulars, particulars_of, permission, permission_turn, permissions_changed,
+    permissions_plan, permissions_free, exactly, digits, MIXED,
+    Weigh, weigh_new, weigh_step, weigh_stop, weigh_free
+)
+
+import std.string
+import std.fs
+import pathname
+import model
+import fsops
+import weighing
+
+const MIXED = -1
+const BITS = 9
+
+struct Particulars {
+    paths: string[]
+    modes: int[]           // as they are now
+    n: int                 // of those that have permissions of their own
+    was: int[]             // for each of the nine: 1, 0 or MIXED
+    now: int[]
+    folders: int
+}
+
+// A link has none that count: they are those of what it leads to.
+particulars_of(paths: string[]) -> *Particulars {
+    p = heap.new(Particulars)
+    p.paths = make([]string, paths.len + 1)
+    p.modes = make([]int, paths.len + 1)
+    p.n = 0
+    p.folders = 0
+    for (i = 0; i < paths.len; i++) {
+        st, k, _err = fs.stat(paths[i], 0)
+        if k != fs.KIND_OK || st.kind == model.KIND_SYMLINK { continue }
+        p.paths[p.n] = string.concat(paths[i], "")
+        p.modes[p.n] = st.mode & 4095
+        if st.kind == model.KIND_DIR { p.folders = p.folders + 1 }
+        p.n = p.n + 1
+    }
+    p.was = make([]int, BITS)
+    p.now = make([]int, BITS)
+    for (b = 0; b < BITS; b++) {
+        yes = 0
+        for (i = 0; i < p.n; i++) { yes = yes + ((p.modes[i] >> (BITS - 1 - b)) & 1) }
+        p.was[b] = MIXED
+        if yes == 0 { p.was[b] = 0 }
+        if yes == p.n && p.n > 0 { p.was[b] = 1 }
+        p.now[b] = p.was[b]
+    }
+    return p
+}
+
+permissions_free(p: *Particulars) { heap.free(p) }
+
+// b: 0, 1, 2 are the owner's read, change and run; then the group's; then the rest's.
+permission(p: *Particulars, b: int) -> int { return p.now[b] }
+
+// The other way; and one that only some have, for all of them first.
+permission_turn(p: *Particulars, b: int) {
+    if p.now[b] == 1 { p.now[b] = 0 } else { p.now[b] = 1 }
+}
+
+mode_after(p: *Particulars, i: int) -> int {
+    m = p.modes[i]
+    for (b = 0; b < BITS; b++) {
+        bit = 1 << (BITS - 1 - b)
+        if p.now[b] == 1 { m = m | bit }
+        if p.now[b] == 0 && (m & bit) != 0 { m = m - bit }
+    }
+    return m
+}
+
+// How many of them would be other than they are.
+permissions_changed(p: *Particulars) -> int {
+    n = 0
+    for (i = 0; i < p.n; i++) { if mode_after(p, i) != p.modes[i] { n = n + 1 } }
+    return n
+}
+
+permissions_plan(p: *Particulars) -> *fsops.Plan {
+    q = fsops.plan_new()
+    for (i = 0; i < p.n; i++) {
+        want = mode_after(p, i)
+        if want != p.modes[i] { fsops.plan_mode(q, p.paths[i], p.modes[i], want) }
+    }
+    return q
+}
+
+// 1234567 as "1,234,567".
+digits(n: long) -> string {
+    s = "${n}"
+    out = ""
+    len = string.length(s)
+    for (i = 0; i < len; i++) {
+        if i > 0 && (len - i) % 3 == 0 { out = "${out}," }
+        out = "${out}${string.substring(s, i, i + 1)}"
+    }
+    return out
+}
+
+// "3.0 MB (3,145,728 bytes)".
+exactly(n: long, units: int) -> string {
+    if n == 1 { return "1 byte" }
+    if n < 1000 { return "${n} bytes" }
+    return "${model.format_size(n, units)} (${digits(n)} bytes)"
+}
+
+// ── What is in the folders ───────────────────────────────────────────
+//
+// Added up on a worker, a slice at a time.
+
+struct Weigh {
+    paths: string[]
+    at: int                // the one in hand
+    tree: ptr
+    bytes: long            // of those that are done
+    items: int
+    over: int              // 1 when all of it is added up
+    halt: int              // 1 when nobody wants to know any more
+}
+
+weigh_new(paths: string[]) -> *Weigh {
+    w = heap.new(Weigh)
+    w.paths = make([]string, paths.len)
+    for (i = 0; i < paths.len; i++) { w.paths[i] = string.concat(paths[i], "") }
+    w.at = 0
+    w.tree = null
+    w.bytes = 0
+    w.items = 0
+    w.over = 0
+    w.halt = 0
+    if paths.len == 0 { w.over = 1 }
+    return w
+}
+
+weigh_step(w: *Weigh, ms: int) {
+    if w.over == 1 || w.halt == 1 { return }
+    if w.tree == null { w.tree = weighing.tree_new(w.paths[w.at]) as ptr }
+    t = w.tree as *weighing.Tree
+    if weighing.tree_walk(t, ms) == 1 { return }
+    w.bytes = w.bytes + t.bytes
+    w.items = w.items + t.items
+    weighing.tree_free(t)
+    w.tree = null
+    w.at = w.at + 1
+    if w.at >= w.paths.len { w.over = 1 }
+}
+
+weigh_stop(w: *Weigh) { w.halt = 1 }
+
+weigh_free(w: *Weigh) {
+    if w.tree != null { weighing.tree_free(w.tree as *weighing.Tree) }
+    heap.free(w)
+}

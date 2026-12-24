@@ -13,7 +13,7 @@
 // cell_style, and the grid's rectangle is left to be the keyboard cursor.
 
 exports(columns_apply, columns_toggle, columns_reset, columns_changed, column_title,
-    details_grid, icon_wall, apply_selection_painting, follow_key,
+    details_grid, icon_wall, apply_selection_painting, follow_key, leap_to,
     preview_pane, refresh_preview, preview_follow, toggle_preview, looks_like_text,
     build_gallery, fill_gallery)
 
@@ -22,6 +22,7 @@ import std.fs
 import std.encoding
 import std.bytes
 import std.map
+import std.time
 import pathname
 import ui
 // The in-block words, bare: a dotted `ui.width(320)` inside a block
@@ -39,6 +40,7 @@ import typed
 import icons
 import wall
 import flowing
+import leaping
 
 // ── The gallery ──────────────────────────────────────────────────────
 //
@@ -478,6 +480,21 @@ follow_key(app: *session.App, k: string, mods: int) {
         _s = ui.datagrid_select(app.grid, r, 0)
     }
     if r != app.cursel || session.is_selected(app, r) == 0 || session.selected_count(app) > 1 { select_to(app, r, mods) }
+}
+
+// Letters typed at the list go to the name they begin. Returns 1 when it was one.
+leap_to(app: *session.App, k: string, mods: int) -> int {
+    if app.grid == null || app.nrows == 0 || mods > 1 { return 0 }
+    letter = ui.key_text(k)
+    if string.length(letter) == 0 || string.char_at(letter, 0) == 27 { return 0 }
+    if app.leap == null { app.leap = leaping.leap_new() as ptr }
+    l = app.leap as *leaping.Leap
+    went_on = leaping.leap_key(l, letter, time.now_ms())
+    r = leaping.leap_find(l, app.rows, app.nrows, |i: int| { return session.entry_at(app, i).name }, app.cursel, went_on)
+    if r < 0 { return 1 }
+    wall.cursor_to(app, r)
+    if r != app.cursel || session.is_selected(app, r) == 0 || session.selected_count(app) > 1 { select_to(app, r, 0) }
+    return 1
 }
 
 // A header click sorts by that column; with Shift held it ADDS a key

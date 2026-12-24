@@ -167,7 +167,7 @@ main() {
         spec.it("on a file offers what can be done with one") callback {
             session.set_selected(a, row_named(a, "a.txt"), 1)
             spec.assert_str_eq(offered(c, sh, a, "file", 0),
-                "file.open file.show_there | edit.cut edit.copy edit.duplicate file.link edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url | edit.rename edit.tag stash.add | tools.zip tools.targz tools.checksums | my.one | file.trash",
+                "file.open file.show_there file.info | edit.cut edit.copy edit.duplicate file.link edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url | edit.rename edit.tag stash.add | tools.zip tools.targz tools.checksums | my.one | file.trash",
                 "no tab, no extracting, and one line between")
         }
         spec.it("offers more with a key held") callback {
@@ -188,10 +188,10 @@ main() {
         }
         spec.it("knows a folder, a picture and an archive") callback {
             session.set_selected(a, row_named(a, "sub"), 1)
-            spec.assert_true(string.starts_with(offered(c, sh, a, "file", 0), "file.open file.open_tab file.show_there |") == 1, "a folder")
+            spec.assert_true(string.starts_with(offered(c, sh, a, "file", 0), "file.open file.open_tab file.show_there file.info |") == 1, "a folder")
             session.clear_selection(a)
             session.set_selected(a, row_named(a, "pic.png"), 1)
-            spec.assert_true(string.starts_with(offered(c, sh, a, "file", 0), "file.open view.picture file.show_there |") == 1, "a picture")
+            spec.assert_true(string.starts_with(offered(c, sh, a, "file", 0), "file.open view.picture file.show_there file.info |") == 1, "a picture")
             session.clear_selection(a)
             session.set_selected(a, row_named(a, "z.zip"), 1)
             spec.assert_eq(string.contains(offered(c, sh, a, "file", 0), "tools.unpack tools.zip"), 1, "an archive")
@@ -199,7 +199,7 @@ main() {
         }
         spec.it("on nothing is about the folder, with Paste grey until there is something") callback {
             spec.assert_str_eq(offered(c, sh, a, "folder", 0),
-                "file.new_folder file.new_file (edit.paste) | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path file.show_there", "the folder's")
+                "file.new_folder file.new_file (edit.paste) | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path file.show_there file.info", "the folder's")
             list.list_add(shared.clipboard, "/tmp/x")
             spec.assert_true(string.starts_with(offered(c, sh, a, "folder", 0), "file.new_folder file.new_file edit.paste |") == 1, "and now")
         }

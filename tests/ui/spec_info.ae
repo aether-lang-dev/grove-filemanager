@@ -1,0 +1,77 @@
+// spec_info — Get Info: what it says of a file and of a folder, and the
+// permissions changed from it.
+
+import std.spec
+import std.string
+import std.fs
+import std.os (os_getenv, platform)
+import uidriver
+
+at(name: string) -> string { return "${os_getenv("EXPLORER_START")}/${name}" }
+
+says(t: string) -> int { return uidriver.wait_body_contains("/widgets", t, 40) }
+
+pick(name: string) {
+    for (i = 0; i < 40 && uidriver.widget_id_by_text(name) == 0; i++) { sleep(100) }
+    uidriver.click_widget(uidriver.widget_id_by_text(name))
+    sleep(300)
+}
+
+info() { _r = uidriver.window_key("Primary+I") }
+
+press(label: string) -> int {
+    for (i = 0; i < 40; i++) {
+        id = uidriver.widget_id_last_of("button", label)
+        if id != 0 { uidriver.click_widget(id); return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+mode(name: string) -> int {
+    st, _k, _e = fs.stat(at(name), 0)
+    return st.mode & 511
+}
+
+becomes(name: string, want: int) -> int {
+    for (i = 0; i < 60; i++) {
+        if mode(name) == want { return want }
+        sleep(50)
+    }
+    return mode(name)
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    unix = 1
+    if string.equals(platform(), "windows") == 1 { unix = 0 }
+    if unix == 1 { _c = fs.chmod(at("notes.txt"), 420) }
+    spec.describe(fw, "Get Info") {
+        spec.it("says how big a folder is, with what is in it") callback {
+            pick("Pictures")
+            info()
+            spec.assert_eq(says(" inside"), 1, "added up")
+            for (i = 0; i < 40 && string.contains(uidriver.get_body("/widgets"), "so far") == 1; i++) { sleep(100) }
+            spec.assert_eq(string.contains(uidriver.get_body("/widgets"), "so far"), 0, "to the end")
+            spec.assert_eq(press("Close"), 1, "away")
+            sleep(400)
+        }
+        spec.it_when(unix, "changes who may do what, and undo puts it back", "Windows keeps permissions another way") callback {
+            pick("notes.txt")
+            info()
+            spec.assert_eq(says("Everyone else"), 1, "the sheet")
+            // The last of the three: everyone else's.
+            spec.assert_eq(press("✓ Read"), 1, "read, by everyone else")
+            spec.assert_eq(says("✗ Read"), 1, "not now")
+            spec.assert_eq(mode("notes.txt"), 420, "nothing is changed yet")
+            spec.assert_eq(press("Change Permissions"), 1, "done")
+            spec.assert_eq(becomes("notes.txt", 416), 416, "rw-r-----")
+            spec.assert_eq(says("Permissions changed on 1 item"), 1, "and said")
+            sleep(400)
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(becomes("notes.txt", 420), 420, "as it was")
+        }
+    }
+    return spec.run_summary(fw)
+}

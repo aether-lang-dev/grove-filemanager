@@ -336,6 +336,7 @@ struct App {
     sel: int[]
     nsel: int
     cursel: int
+    leap: ptr              // the letters typed to go to a name: a *leaping.Leap
     anchor: int
     actions_dirty: int     // 1 once the selection has moved since the
                            // Actions menu was last refilled (the explorer's
@@ -610,6 +611,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.sel = make([]int, 0)
     a.nsel = 0
     a.cursel = -1
+    a.leap = null
     a.anchor = -1
     a.actions_dirty = 0
     a.notice = ""

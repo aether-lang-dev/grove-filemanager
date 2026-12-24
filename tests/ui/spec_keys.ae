@@ -116,6 +116,22 @@ main() {
             spec.assert_eq(says("1 selected"), 1, "never on a heading")
         }
     }
+    spec.describe(fw, "typing at the list") {
+        spec.it("goes to the name that begins so") callback {
+            _k = uidriver.window_key("Primary+Shift+G")
+            sleep(300)
+            pick("file1.txt")
+            key("n")
+            key("o")
+            spec.assert_eq(says("1 selected"), 1, "one")
+            spec.assert_str_eq(on_row(), "notes.txt", "notes")
+            sleep(1200)
+            pick("notes.txt")
+            key("c")
+            key("o")
+            spec.assert_str_eq(on_row(), "config.json", "and after a pause another")
+        }
+    }
     // Not as Grove writes a key but as a keyboard has it: Ctrl off a Mac.
     spec.describe(fw, "a command's own key") {
         spec.it("is heard from a keyboard") callback {

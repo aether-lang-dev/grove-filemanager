@@ -23,7 +23,7 @@
 
 exports(
     CLASH_NONE, CLASH_REPLACE, CLASH_SKIP, CLASH_KEEP,
-    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_HARD_LINK, OP_DELETE, OP_TAG, ASIDE,
+    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_HARD_LINK, OP_DELETE, OP_TAG, OP_MODE, plan_mode, ASIDE,
     OP_PACK, OP_UNPACK, plan_pack,
     Change, change_new,
     Clash, clash_new,
@@ -62,7 +62,8 @@ const ASIDE = ".renaming-"
 
 const OP_PACK = 8          // `more` into an archive, dst
 const OP_UNPACK = 9        // an archive, src, into a new folder, dst
-const OP_TAG = 10          // other tags on src: `more` is those before and after. Not a job's
+const OP_TAG = 11          // other tags on src: `more` is those before and after. Not a job's
+const OP_MODE = 12         // other permissions on src: `more` is those before and after
 const OP_DELETE = 7        // for good: there is no way back from this one
 
 const CLASH_NONE = 0       // nothing there: just write it
@@ -221,6 +222,20 @@ plan_add(p: *Plan, op: int, src: string, dst: string, on_clash: int) {
     if string.length(dst) > 0 { map.map_put(p.going, dst, "1") }
 }
 
+// Other permissions on `path`: `was` is what it has now, for the way back.
+plan_mode(p: *Plan, path: string, was: int, now: int) {
+    plan_add(p, OP_MODE, path, "", CLASH_NONE)
+    both = make([]string, 2)
+    both[0] = "${was}"
+    both[1] = "${now}"
+    p.changes[p.n - 1].more = both
+}
+
+mode_of(text: string) -> int {
+    m, _err = string.to_int(text)
+    return m
+}
+
 // Is something in this batch already going to `dst`?
 planned(p: *Plan, dst: string) -> int {
     if string.length(dst) == 0 { return 0 }
@@ -275,10 +290,10 @@ touch_of(p: *Plan) -> *Touch {
     for (i = 0; i < p.n; i++) {
         c = p.changes[i]
         takes = 0
-        if c.op == OP_MOVE || c.op == OP_RENAME || c.op == OP_TRASH || c.op == OP_DELETE { takes = 1 }
+        if c.op == OP_MOVE || c.op == OP_RENAME || c.op == OP_TRASH || c.op == OP_DELETE || c.op == OP_MODE { takes = 1 }
         note_path(t, c.src, takes)
         note_path(t, c.dst, 1)
-        for (k = 0; k < c.more.len; k++) { note_path(t, c.more[k], 0) }
+        for (k = 0; k < c.more.len && c.op != OP_MODE; k++) { note_path(t, c.more[k], 0) }
         dir = ""
         if string.length(c.dst) > 0 { dir = pathname.parent(c.dst) }
         if c.op == OP_TRASH { dir = trash_dir() }
@@ -587,6 +602,16 @@ apply_one(p: *Plan, i: int) -> string {
         return te
     }
     if c.op == OP_DELETE { return delete_one(c.src) }
+    if c.op == OP_MODE {
+        // Never through a link: it is what the link leads to that would change.
+        k, _s, _m, gone = pathname.look(c.src)
+        if string.length(gone) != 0 { return "${pathname.leaf(c.src)} is not there now" }
+        if k == model.KIND_SYMLINK { return "${pathname.leaf(c.src)} is a link now, and was left alone" }
+        _n, got, why = fs.chmod(c.src, mode_of(c.more[1]))
+        if got == fs.KIND_OK { return "" }
+        if got == fs.KIND_PERMISSION_DENIED { return "${pathname.leaf(c.src)} is not yours to change" }
+        return "The permissions of ${pathname.leaf(c.src)} could not be changed: ${why}"
+    }
     if c.op == OP_PACK { err = packing.pack(c.more, dst) }
     else if c.op == OP_UNPACK { err = packing.unpack(c.src, dst) }
     else if c.op == OP_NEW_DIR { err = fs.mkdir_p(dst) }
@@ -671,6 +696,7 @@ inverse(p: *Plan) -> *Plan {
         replaced = 0
         if c.clashed == 1 && c.clash == CLASH_REPLACE { replaced = 1 }
         if c.op == OP_DELETE { q.lost = q.lost + 1; continue }
+        if c.op == OP_MODE { plan_mode(q, c.src, mode_of(c.more[1]), mode_of(c.more[0])); continue }
         if replaced == 1 { q.lost = q.lost + 1 }
         if c.op == OP_MOVE || c.op == OP_TRASH {
             plan_add(q, OP_MOVE, c.dst, c.src, CLASH_NONE)
@@ -706,6 +732,7 @@ plan_rest(p: *Plan) -> *Plan {
         _k, _sz, _mt, gone = pathname.look(c.src)
         if string.length(gone) != 0 && inside.is_inside(c.src) == 0 { continue }
         plan_add(q, c.op, c.src, c.dst, c.clash)
+        q.changes[q.n - 1].more = c.more
     }
     return q
 }
@@ -729,6 +756,7 @@ op_word(op: int) -> string {
     if op == OP_TRASH { return "Trash" }
     if op == OP_DELETE { return "Delete" }
     if op == OP_HARD_LINK { return "Hard link" }
+    if op == OP_MODE { return "Permissions of" }
     return "Link"
 }
 

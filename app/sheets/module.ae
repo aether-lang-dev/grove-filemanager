@@ -5,7 +5,7 @@
 // step to undo. The working-out is in a module of its own beside this one,
 // with no window in it, which is where its rules are tested.
 
-exports(columns_sheet, rename_sheet, sync_sheet, pack_selected, unpack_selected,
+exports(info_sheet, columns_sheet, rename_sheet, sync_sheet, pack_selected, unpack_selected,
     dups_sheet, sums_sheet, verify_sheet, compare_sheet, compare_step)
 
 import std.string
@@ -17,6 +17,9 @@ import ui
 import ui (vstack, hstack, text, btn, spacer, textfield, height, width, weight)
 import session
 import renaming
+import particulars
+import summing
+import weighing
 import formula
 import views
 import syncing
@@ -29,6 +32,209 @@ import fsops
 import model
 import keynames
 import looks
+
+// ── Get Info ─────────────────────────────────────────────────────────
+
+struct InfoSheet {
+    app: *session.App
+    p: *particulars.Particulars
+    size: ui.Widget
+    line: ui.Widget
+    bits: ui.Widget[]      // the nine buttons
+    files: long            // what the files among them come to
+    closed: int
+}
+
+const WHO = "Owner|Group|Everyone else"
+const MAY = "Read|Change|Run"
+
+// What is selected, or the folder on the screen when nothing is.
+info_sheet(app: *session.App) {
+    paths = paths_array(session.selected_paths(app))
+    if paths.len == 0 { paths = [string.concat(app.path, "")] }
+    if session.in_archive(app) == 1 {
+        session.set_message(app, "Get Info is for files outside an archive: copy it out first")
+        return
+    }
+    s = heap.new(InfoSheet)
+    s.app = app
+    s.p = particulars.particulars_of(paths)
+    s.size = ui.NO_WIDGET
+    s.line = ui.NO_WIDGET
+    s.bits = make([]ui.Widget, 9)
+    s.files = 0
+    s.closed = 0
+    units = app.shared.size_units
+    sum = summing.sum_new()
+    folders = 0
+    alone = model.entry_blank()
+    long names = 1
+    for (i = 0; i < paths.len; i++) {
+        e = model.entry_blank()
+        e.path = paths[i]
+        e.name = pathname.leaf(paths[i])
+        st, k, _err = fs.stat(paths[i], 0)
+        if k != fs.KIND_OK { continue }
+        e.kind = st.kind
+        e.mtime = st.mtime_ns / 1000000000
+        e.mode = st.mode
+        folder = 0
+        if e.kind == model.KIND_DIR { folder = 1; folders = folders + 1 } else { e.size = st.size; s.files = s.files + st.size }
+        summing.sum_add(sum, model.kind_label(e), folder, e.size, e.mtime)
+        if i == 0 { alone = e; names = st.nlink }
+    }
+    // The folders among them, to be added up.
+    inside_of = make([]string, folders)
+    at = 0
+    for (i = 0; i < paths.len && at < folders; i++) {
+        k, _z, _m, _err = pathname.look(paths[i])
+        if k == model.KIND_DIR { inside_of[at] = paths[i]; at = at + 1 }
+    }
+    w = particulars.weigh_new(inside_of)
+
+    sh = ui.sheet_create("Info", 560, 430)
+    body = vstack(6) {
+        if paths.len == 1 {
+            text(alone.name) { ui.font_bold() }
+            info_line("Kind", model.kind_label(alone))
+            info_line("Where", pathname.parent(paths[0]))
+            if alone.kind == model.KIND_SYMLINK {
+                to, _err = fs.readlink(paths[0])
+                info_line("Leads to", to)
+            }
+            info_line("Changed", exact_date(alone.mtime))
+            if alone.kind == model.KIND_FILE && names > 1 { info_line("Names", "${names}, all for this one file") }
+            tags = session.tags_for(app, paths[0])
+            if string.length(tags) > 0 { info_line("Tags", tags) }
+        } else {
+            text("${paths.len} items") { ui.font_bold() }
+            info_line("Kinds", summing.sum_counts(sum))
+            if sum.newest != 0 {
+                info_line("Changed", "from ${exact_date(sum.oldest)} to ${exact_date(sum.newest)}")
+            }
+        }
+        s.size = info_line("Size", particulars.exactly(s.files, units))
+        ui.divider()
+        text("Permissions") { ui.font_bold() }
+        if pathname.windows() == 1 {
+            text("Windows keeps these another way: see Properties in its own Explorer.")
+        } else if s.p.n == 0 {
+            text("A link has those of what it leads to.")
+        } else {
+            who = string.string_split(WHO, "|")
+            may = string.string_split(MAY, "|")
+            for (g = 0; g < 3; g++) {
+                hstack(8) {
+                    height(30)
+                    ow = text(string.string_array_get(who, g))
+                    ui.width(ow as int, 110)
+                    for (m = 0; m < 3; m++) {
+                        what = string.string_array_get(may, m)
+                        if m == 2 && s.p.folders == s.p.n { what = "Go into" }
+                        s.bits[g * 3 + m] = info_bit(s, g * 3 + m, what)
+                    }
+                }
+            }
+            string.string_array_free(who)
+            string.string_array_free(may)
+        }
+        spacer()
+        hstack(8) {
+            height(34)
+            ln = text(" ")
+            s.line = ln
+            spacer()
+            btn("Close") callback { info_close(s, w, sh) }
+            if s.p.n > 0 && pathname.windows() == 0 {
+                btn("Change Permissions") callback {
+                    if particulars.permissions_changed(s.p) == 0 { ui.set_text(s.line, "They are as they were"); return }
+                    plan = particulars.permissions_plan(s.p)
+                    info_close(s, w, sh)
+                    session.queue_plan(app, plan, 0, 0)
+                }
+            }
+        }
+    }
+    summing.sum_free(sum)
+    _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(app.shared.look, body)
+    ui.sheet_set_body(sh, body)
+    session.sheet_show(app.shared, sh)
+    if folders > 0 {
+        info_weight(s, w)
+        weigh_post(s as ptr, w as ptr)
+    }
+}
+
+info_close(s: *InfoSheet, w: *particulars.Weigh, sh: int) {
+    s.closed = 1
+    particulars.weigh_stop(w)
+    session.sheet_close(s.app.shared, sh)
+}
+
+exact_date(t: long) -> string { return "${model.ymd(t)} ${model.hhmm(t)}" }
+
+info_line(name: string, says: string) -> ui.Widget {
+    out = ui.NO_WIDGET
+    hstack(8) {
+        height(20)
+        l = text(name)
+        ui.width(l as int, 80)
+        v = text(says)
+        out = v
+    }
+    return out
+}
+
+info_bit(s: *InfoSheet, b: int, what: string) -> ui.Widget {
+    me = btn(bit_label(s, b, what)) callback {
+        particulars.permission_turn(s.p, b)
+        ui.set_button_label(s.bits[b], bit_label(s, b, what))
+        n = particulars.permissions_changed(s.p)
+        if s.p.n > 1 { ui.set_text(s.line, "${n} of ${s.p.n} will be other than they are") }
+    }
+    ui.width(me as int, 110)
+    return me
+}
+
+bit_label(s: *InfoSheet, b: int, what: string) -> string {
+    now = particulars.permission(s.p, b)
+    if now == 1 { return "✓ ${what}" }
+    if now == 0 { return "✗ ${what}" }
+    return "some: ${what}"
+}
+
+// How big it all is, as far as it is known.
+info_weight(s: *InfoSheet, w: *particulars.Weigh) {
+    if s.size == ui.NO_WIDGET { return }
+    long bytes = s.files + w.bytes
+    items = w.items
+    if w.tree != null {
+        t = w.tree as *weighing.Tree
+        bytes = bytes + t.bytes
+        items = items + t.items
+    }
+    said = "${particulars.exactly(bytes, s.app.shared.size_units)}, ${particulars.digits(items as long)} inside"
+    if w.over == 0 { said = "${said} so far…" }
+    ui.set_text(s.size, said)
+}
+
+weigh_post(sp: @keep ptr, wp: @keep ptr) {
+    job = ui.background(|| {
+        particulars.weigh_step(wp as *particulars.Weigh, STEP_MS)
+        return null
+    }) callback |_r: ptr| { weighed(sp, wp) }
+    if job == 0 { ui.set_text((sp as *InfoSheet).size, "It could not be added up now") }
+}
+
+weighed(sp: @keep ptr, wp: @keep ptr) {
+    s = sp as *InfoSheet
+    w = wp as *particulars.Weigh
+    if s.closed == 1 { particulars.weigh_free(w); return }
+    info_weight(s, w)
+    if w.over == 0 { weigh_post(sp, wp) }
+}
 
 // The paths of a selection as an array: the list belongs to the session.
 paths_array(l: ptr) -> string[] {

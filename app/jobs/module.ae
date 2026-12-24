@@ -686,6 +686,7 @@ doing_word(op: int, undoing: int) -> string {
     if op == fsops.OP_UNPACK { return "Opening" }
     if op == fsops.OP_TRASH { return "Moving to the trash" }
     if op == fsops.OP_DELETE { return "Deleting" }
+    if op == fsops.OP_MODE { return "Changing permissions" }
     return "Copying"
 }
 
@@ -694,6 +695,7 @@ done_word(op: int) -> string {
     if op == fsops.OP_RENAME { return "Renamed" }
     if op == fsops.OP_TRASH { return "Moved to the trash" }
     if op == fsops.OP_DELETE { return "Deleted" }
+    if op == fsops.OP_MODE { return "Permissions changed on" }
     return "Copied"
 }
 

@@ -1,0 +1,69 @@
+// spec_leaping — to a name, by typing the start of it.
+
+import std.spec
+import std.string
+import leaping
+import model
+
+const NAMES = "apple.txt|banana.txt|Beta|berry.md|cherry|été.txt|édition|zoo"
+
+name(i: int) -> string {
+    parts = string.string_split(NAMES, "|")
+    out = string.concat(string.string_array_get(parts, i), "")
+    string.string_array_free(parts)
+    return out
+}
+
+rows() -> model.Row[] {
+    out = make([]model.Row, 9)
+    out[0] = model.row_new(model.ROW_GROUP, -1, "banner")
+    for (i = 0; i < 8; i++) { out[i + 1] = model.row_new(model.ROW_ENTRY, i, "") }
+    return out
+}
+
+// Type a word, a letter every 100 ms, from a row. What it ends on.
+typing(l: *leaping.Leap, word: string, from: int, at: long) -> string {
+    r = from
+    for (i = 0; i < string.length(word); i++) {
+        on = leaping.leap_key(l, string.substring(word, i, i + 1), at + i * 100)
+        got = leaping.leap_find(l, rows(), 9, |k: int| { return name(k - 1) }, r, on)
+        if got >= 0 { r = got }
+    }
+    if r < 1 { return "" }
+    return name(r - 1)
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "typing a name") {
+        spec.it("goes to what it begins, whatever the case, and never to a heading") callback {
+            spec.assert_str_eq(typing(leaping.leap_new(), "b", -1, 5000), "banana.txt", "the first")
+            spec.assert_str_eq(typing(leaping.leap_new(), "be", -1, 5000), "Beta", "two letters")
+            spec.assert_str_eq(typing(leaping.leap_new(), "BER", -1, 5000), "berry.md", "three")
+        }
+        spec.it("the same letter again goes to the next, and round") callback {
+            l = leaping.leap_new()
+            spec.assert_str_eq(typing(l, "bb", -1, 5000), "Beta", "the second")
+            spec.assert_str_eq(typing(leaping.leap_new(), "bbb", -1, 5000), "berry.md", "the third")
+            spec.assert_str_eq(typing(leaping.leap_new(), "bbbb", -1, 5000), "banana.txt", "the first again")
+        }
+        spec.it("after a pause it is a new word") callback {
+            l = leaping.leap_new()
+            spec.assert_str_eq(typing(l, "ch", -1, 5000), "cherry", "one word")
+            spec.assert_str_eq(typing(l, "z", 5, 9000), "zoo", "and another")
+        }
+        spec.it("nothing of that name leaves it where it was") callback {
+            spec.assert_str_eq(typing(leaping.leap_new(), "x", 4, 5000), "berry.md", "no x")
+        }
+        spec.it("a letter of two bytes is one letter") callback {
+            l = leaping.leap_new()
+            on = leaping.leap_key(l, "é", 5000)
+            a = leaping.leap_find(l, rows(), 9, |k: int| { return name(k - 1) }, -1, on)
+            spec.assert_str_eq(name(a - 1), "été.txt", "the first")
+            on2 = leaping.leap_key(l, "é", 5100)
+            b = leaping.leap_find(l, rows(), 9, |k: int| { return name(k - 1) }, a, on2)
+            spec.assert_str_eq(name(b - 1), "édition", "the next")
+        }
+    }
+    return spec.run_summary(fw)
+}

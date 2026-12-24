@@ -1442,3 +1442,23 @@ Specs: `spec_formula`, `spec_reckoning`, and more in `spec_renaming`, `spec_colu
   said which it was, and copy, paste, a new tab and the rest go by it.
 - **Go to Other Pane** (Cmd+Shift+\, in the Pane menu) goes to the other one, and the
   arrow keys, the status line and the preview go with it.
+
+## Get Info, and a name by typing it (2026-12-24)
+
+- **Get Info…** (Cmd+I, in the File menu and the right click): what a file is, where,
+  its size to the byte, when it was changed, where a link leads, how many names it has.
+  A folder's size is added up while the sheet is open. Of several files it says what
+  they come to.
+- **Permissions can be changed** there: read, change and run, for the owner, the group
+  and everyone else. One that only some of the files have is left as it is on each
+  unless it is pressed. It is a job like the others, and undo puts each file's own back.
+  A link is left alone. Not on Windows, which keeps permissions another way.
+- **Letters typed at the list go to the name they begin**; the same letter again goes to
+  the next one.
+- **Dates were Greenwich's, not the clocks' here.** "today 14:02" was an hour out in a
+  British summer, and "yesterday" began at the wrong midnight. Now they are local, the
+  groups Today and Yesterday go by midnight and not by 24 hours, and This year is this
+  year. `spec_dates` runs with Tokyo's clocks.
+
+Specs: `spec_info`, `spec_particulars`, `spec_leaping`, `spec_dates`, and one more in
+`spec_keys`.

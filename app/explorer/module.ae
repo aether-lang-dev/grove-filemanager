@@ -1962,7 +1962,7 @@ listen(c: *Config, shell: *session.Shell) {
             }
             // The grids heard it first, having been made first.
             if app.grid != null && focused_widget() == ui.datagrid_widget(wall.grid_now(app)) {
-                views.follow_key(app, k, m)
+                if views.leap_to(app, k, m) == 1 { ui.key_claim() } else { views.follow_key(app, k, m) }
                 return
             }
         }
@@ -2518,6 +2518,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "file.new_file")
     add_item(filem, c, "file.open")
     add_item(filem, c, "file.open_tab")
+    add_item(filem, c, "file.info")
     add_item(filem, c, "file.show_there")
     ui.menu_separator(filem)
     add_item(filem, c, "edit.rename")
@@ -2918,6 +2919,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
 
     register(c, "file.open", "Open", "", "File",
         ui.command("Open", "", || { open_picked(session.shell_active(shell)) }))
+    register(c, "file.info", "Get Info…", "Cmd+I", "File",
+        ui.command("Get Info…", "", || { sheets.info_sheet(session.shell_active(shell)) }))
     register(c, "file.open_tab", "Open in New Tab", "", "File",
         ui.command("Open in New Tab", "", || {
             a = session.shell_active(shell)
@@ -3313,8 +3316,8 @@ register_user_actions(c: *Config, shell: *session.Shell) {
 
 // ── The right click ──────────────────────────────────────────────────
 
-const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal file.show_there pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url | edit.rename tools.rename edit.tag edit.untag stash.add stash.take | tools.unpack tools.zip tools.targz tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
-const RIGHT_FOLDER = "file.new_folder file.new_file edit.paste | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path file.show_there | actions"
+const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal file.show_there file.info pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url | edit.rename tools.rename edit.tag edit.untag stash.add stash.take | tools.unpack tools.zip tools.targz tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
+const RIGHT_FOLDER = "file.new_folder file.new_file edit.paste | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path file.show_there file.info | actions"
 const RIGHT_TAB = "tab.new tab.duplicate | tab.rename tab.pin tab.lock tab.freeze | tab.close tab.close_others tab.reopen"
 
 // Could this do anything, with what is selected and where we are? 0 leaves it
