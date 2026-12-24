@@ -46,6 +46,7 @@ exports(
 import std.string
 import std.fs
 import std.list
+import std.map
 import std.time
 import std.os
 import std.os (os_getenv)
@@ -84,6 +85,7 @@ import viewer
 import drives
 import diskmap
 import keynames
+import keying
 import theming
 import wall
 import typed
@@ -163,6 +165,10 @@ struct Config {
     nmods: int
     keys: string[]       // "combo<TAB>id"
     nkeys: int
+    keymap: ptr        // the keys, and under them the commands: build_keymap
+    by_name: ptr
+    heard: ptr         // the keys already listened for
+    tools_up: ptr      // each tool's button, by its command
     rules: model.ColourRule[]
     nrules: int
     places: string[]     // "label<TAB>path"
@@ -228,6 +234,10 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.handles = list.list_new()
     c.keys = make([]string, 0)
     c.nkeys = 0
+    c.keymap = null
+    c.by_name = null
+    c.heard = map.map_new()
+    c.tools_up = map.map_new()
     c.rules = make([]model.ColourRule, 0)
     c.nrules = 0
     c.places = make([]string, 0)
@@ -990,7 +1000,7 @@ run_explorer(c: *Config) {
 
         build_menu_bar(c, shell)
         build_keymap(c, shell)
-        listen(shell)
+        listen(c, shell)
 
         port = os_getenv("AETHER_UI_TEST_PORT")
         if string.length(port) > 0 { enable_test_server(9222) }
@@ -1445,6 +1455,8 @@ open_palette(c: *Config, shell: *session.Shell) {
     ui.set_hidden(s.palette_bar, 0)
     ui.set_hidden(s.palette_list, 0)
     s.palette_open = 1
+    s.palette_for_key = 0
+    s.key_for = -1
     s.palette_last = ""
     ui.clear_children(s.palette_list)
     _t = text(s.palette_list as int, "Type part of a command's name")
@@ -1499,6 +1511,11 @@ palette_refresh(c: *Config, app: *session.App) {
         label = cm.label
         if string.length(cm.accel) > 0 { label = "${label}   ${cm.accel}" }
         _b = btn(s.palette_list as int, label) callback {
+            if s.palette_for_key == 1 {
+                // This button goes with the list: once its click is over.
+                _l = ui.timer_once(1, || { ask_the_key(c, s.shell as *session.Shell, at) })
+                return
+            }
             ui.command_fire(cmd_handle(c, at))
             close_palette(s)
         }
@@ -1516,6 +1533,7 @@ palette_run_first(c: *Config, app: *session.App) {
     // The handle is checked, not assumed: firing a command whose handle
     // is not there is a segfault, and a palette that crashes the app on
     // Return is worse than one that does nothing.
+    if s.palette_for_key == 1 { ask_the_key(c, s.shell as *session.Shell, matches[0]); return }
     h = cmd_handle(c, matches[0])
     if h != null { ui.command_fire(h) }
     close_palette(s)
@@ -1726,8 +1744,9 @@ drive_says(v: drives.Drive) -> string {
 // A field with one line has no key hook of its own (GAPS.md), so one
 // listener hears them all and asks which field has the focus.
 
-listen(shell: *session.Shell) {
+listen(c: *Config, shell: *session.Shell) {
     ui.window_on_key(|k: string, m: int| {
+        if key_pressed(c, shell, k, m) == 1 { ui.key_claim(); return }
         if viewer.viewer_key(shell.shared, k, m) == 1 { ui.key_claim(); return }
         for (i = 0; i < 2; i++) {
             app = session.shell_pane(shell, i)
@@ -2242,6 +2261,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.group_date")
     add_item(viewm, c, "view.group_size")
     add_item(viewm, c, "view.group_ext")
+    add_item(viewm, c, "view.group_tag")
     ui.menu_bar_add(bar, viewm)
 
     // Which columns there are, each with a mark when it is shown.
@@ -2563,6 +2583,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Group by date", "", || { session.set_group(session.shell_active(shell), model.GROUP_DATE) }))
     register(c, "view.group_size", "Group by size", "", "View",
         ui.command("Group by size", "", || { session.set_group(session.shell_active(shell), model.GROUP_SIZE) }))
+    register(c, "view.group_tag", "Group by tag", "", "View",
+        ui.command("Group by tag", "", || { session.set_group(session.shell_active(shell), model.GROUP_TAG) }))
     register(c, "view.group_ext", "Group by extension", "", "View",
         ui.command("Group by extension", "", || { session.set_group(session.shell_active(shell), model.GROUP_EXT) }))
 
@@ -2681,6 +2703,13 @@ declare_commands(c: *Config, shell: *session.Shell) {
     register(c, "palette.open", "Command Palette…", "Cmd+Shift+P", "View",
         ui.command("Command Palette…", "", || {
             open_palette(c, shell)
+        }))
+    register(c, "keys.change", "Change a Key…", "", "Tools",
+        ui.command("Change a Key…", "", || { ask_whose_key(c, shell) }))
+    register(c, "keys.defaults", "Put All Keys Back", "", "Tools",
+        ui.command("Put All Keys Back", "", || {
+            keying.keys_defaults(shell.shared.keys)
+            keys_changed(c, shell, "Every command has the key it came with")
         }))
     register(c, "view.toggle_sidebar", "Sidebar", "Cmd+Option+S", "View",
         ui.command("Sidebar", "", || {
@@ -3247,8 +3276,6 @@ tool_button(c: *Config, s: *session.Shared, id: string) {
         if string.equals(cm.id, id) == 0 { continue }
         h = cmd_handle(c, i)
         if cm.hidden == 1 || h == null { return }
-        tip = cm.label
-        if string.length(cm.accel) > 0 { tip = "${tip}  ${cm.accel}" }
         b = ui.button(cm.label) {
             ui.onclick() callback { ui.command_fire(h) }
         }
@@ -3258,10 +3285,10 @@ tool_button(c: *Config, s: *session.Shared, id: string) {
         if string.equals(id, "nav.back") == 1 { way = -1 }
         if string.equals(id, "nav.forward") == 1 { way = 1 }
         if way != 0 {
-            tip = "${tip}  (right click: how far)"
             ui.on_secondary_click(b) callback |_x: float, _y: float| { history_menu(s, way, b) }
         }
-        _t = ui.style_tooltip(b, tip)
+        map.map_put(c.tools_up, id, "${b as int}")
+        tool_tip(c, i)
         // Greyed when the command is.
         ui.command_attach(h, b)
         if string.length(glyphs.glyph_path(id)) > 0 {
@@ -3271,6 +3298,20 @@ tool_button(c: *Config, s: *session.Shared, id: string) {
         }
         return
     }
+}
+
+// What a tool says it is, with the key it has now.
+tool_tip(c: *Config, i: int) {
+    cm = c.cmds[i]
+    if map.map_has(c.tools_up, cm.id) == 0 { return }
+    at, _e = map.get_string(c.tools_up, cm.id)
+    b, _b = string.to_int(at)
+    tip = cm.label
+    if string.length(cm.accel) > 0 { tip = "${tip}  ${cm.accel}" }
+    if string.equals(cm.id, "nav.back") == 1 || string.equals(cm.id, "nav.forward") == 1 {
+        tip = "${tip}  (right click: how far)"
+    }
+    _t = ui.style_tooltip(b as ui.Widget, tip)
 }
 
 // Where Back or Forward would go, the nearest first, and further.
@@ -3429,15 +3470,16 @@ watch_tick(shell: *session.Shell) {
 // it is Grove that listens, below, and it can leave a key alone when it is
 // not the pane's to have.
 build_keymap(c: *Config, shell: *session.Shell) {
-    keys = ui.keymap(null)
-    km = ui.keymap(keys)
+    c.keymap = ui.keymap(null)
+    c.by_name = ui.keymap(c.keymap)
+    k = shell.shared.keys
     for (i = 0; i < c.ncmds; i++) {
-        cm = c.cmds[i]
         h = cmd_handle(c, i)
         if h == null { continue }
-        // With no key of its own too, as the config may have one for it.
-        ui.keymap_register(km, cm.id, h)
-        if string.length(cm.accel) > 0 { ui.keymap_bind(keys, cm.accel, cm.id) }
+        // With no key of its own too, as it may be given one.
+        ui.keymap_register(c.by_name, c.cmds[i].id, h)
+        keying.keys_add(k, c.cmds[i].id)
+        keying.keys_give(k, c.cmds[i].id, c.cmds[i].accel)
     }
     // A key the config binds to one of those ids.
     for (i = 0; i < c.nkeys; i++) {
@@ -3445,14 +3487,125 @@ build_keymap(c: *Config, shell: *session.Shell) {
         tab = model.index_of_last(binding, "\t")
         combo = string.substring(binding, 0, tab)
         id = string.substring(binding, tab + 1, string.length(binding))
-        ui.keymap_bind(keys, combo, id)
+        keying.keys_give(k, id, combo)
     }
-    ui.keymap_attach(keys)
-    ui.keymap_attach(km)
-    for (i = 0; i < ui.keymap_count(keys); i++) {
-        key = string.concat(ui.keymap_key_at(keys, i), "")
-        hear(shell, km, key)
+    // And then what a person changed.
+    for (i = 0; i < shell.shared.kept_keys.len; i++) { keying.keys_take(k, shell.shared.kept_keys[i]) }
+    ui.keymap_attach(c.keymap)
+    ui.keymap_attach(c.by_name)
+    put_keys(c, shell)
+}
+
+// The toolkit's keys made those of shared.keys, at the start and after each
+// change. A key that has gone from one stays listened for and does nothing.
+put_keys(c: *Config, shell: *session.Shell) {
+    k = shell.shared.keys
+    for (i = ui.keymap_count(c.keymap) - 1; i >= 0; i--) {
+        combo = string.concat(ui.keymap_key_at(c.keymap, i), "")
+        at = keying.keys_at(k, ui.keymap_name_at(c.keymap, i))
+        if at >= 0 && keying.has_key(k.now[at], combo) == 1 { continue }
+        _u = ui.keymap_unbind(c.keymap, combo)
     }
+    for (i = 0; i < k.n; i++) {
+        all = string.string_split(k.now[i], "\t")
+        for (j = 0; j < string.string_array_size(all); j++) {
+            combo = string.concat(string.string_array_get(all, j), "")
+            if string.length(combo) == 0 { continue }
+            if string.length(ui.keymap_lookup(c.keymap, combo)) > 0 { continue }
+            ui.keymap_bind(c.keymap, combo, k.ids[i])
+            if map.map_has(c.heard, combo) == 1 { continue }
+            map.map_put(c.heard, combo, "1")
+            hear(shell, c.by_name, combo)
+        }
+        string.string_array_free(all)
+        at = cmd_index(c, k.ids[i])
+        if at < 0 { continue }
+        c.cmds[at].accel = keying.keys_first(k, i)
+        tool_tip(c, at)
+        // Its menu item says the new one.
+        ui.keymap_register(c.by_name, k.ids[i], cmd_handle(c, at))
+    }
+}
+
+// ── Changing a key ───────────────────────────────────────────────────
+//
+// In the palette: which command, and then the key itself, pressed. Not in a
+// sheet, which on Linux is a window of its own and is told of no keys.
+
+ask_whose_key(c: *Config, shell: *session.Shell) {
+    open_palette(c, shell)
+    s = shell.shared
+    s.palette_for_key = 1
+    ui.clear_children(s.palette_list)
+    _t = text(s.palette_list as int, "Whose key? Type part of a command's name")
+}
+
+ask_the_key(c: *Config, shell: *session.Shell, at: int) {
+    s = shell.shared
+    k = keying.keys_at(s.keys, c.cmds[at].id)
+    if k < 0 { return }
+    ui.set_hidden(s.palette_bar, 1)
+    s.palette_open = 0
+    s.key_for = at
+    // The field would take Cmd+A for itself.
+    if s.idle != ui.NO_WIDGET { ui.set_focusable(s.idle, 1); ui.focus(s.idle) }
+    ui.clear_children(s.palette_list)
+    list_at = s.palette_list as int
+    now = c.cmds[at].accel
+    if string.length(now) == 0 { now = "none" }
+    say = text(list_at, "Press the new key for ${c.cmds[at].label} (now ${now}), or Escape to leave it")
+    s.key_line = say
+    _n = btn(list_at, "No key") callback { key_chosen(c, shell, "") }
+    _d = btn(list_at, "The key it came with") callback {
+        keying.keys_default(s.keys, k)
+        keys_changed(c, shell, "${c.cmds[at].label} has ${key_or_none(c, at)}")
+    }
+}
+
+key_or_none(c: *Config, at: int) -> string {
+    if string.length(c.cmds[at].accel) == 0 { return "no key" }
+    return string.concat(c.cmds[at].accel, "")
+}
+
+// A key while one is awaited: 1 when it was.
+key_pressed(c: *Config, shell: *session.Shell, name: string, mods: int) -> int {
+    s = shell.shared
+    if s.key_for < 0 { return 0 }
+    if string.equals(name, "Escape") == 1 && mods == 0 { key_done(s); return 1 }
+    combo, why = keying.pressed(name, ui.key_text(name), mods, pathname.mac())
+    if string.length(why) > 0 { ui.set_text(s.key_line, why); return 1 }
+    if string.length(combo) > 0 { key_chosen(c, shell, combo) }
+    return 1
+}
+
+key_chosen(c: *Config, shell: *session.Shell, combo: string) {
+    s = shell.shared
+    at = s.key_for
+    if at < 0 { return }
+    lost = keying.keys_set(s.keys, keying.keys_at(s.keys, c.cmds[at].id), combo)
+    said = "${c.cmds[at].label} has no key"
+    if string.length(combo) > 0 { said = "${c.cmds[at].label} has ${combo}" }
+    if lost >= 0 {
+        was = cmd_index(c, s.keys.ids[lost])
+        if was >= 0 { said = "${said}, taken from ${c.cmds[was].label}" }
+    }
+    keys_changed(c, shell, said)
+}
+
+keys_changed(c: *Config, shell: *session.Shell, said: string) {
+    s = shell.shared
+    put_keys(c, shell)
+    s.kept_keys = keying.keys_mine(s.keys)
+    a = session.shell_active(shell)
+    session.tab_save(a)
+    if s.key_for >= 0 { key_done(s) }
+    session.set_message(a, said)
+}
+
+key_done(s: *session.Shared) {
+    s.key_for = -1
+    if s.idle != ui.NO_WIDGET { ui.set_focusable(s.idle, 0) }
+    close_palette(s)
 }
 
 // By itself, as each closure needs a `key` of its own.
@@ -3469,6 +3622,7 @@ hear(shell: *session.Shell, km: ptr, key: string) {
 // alone goes on to do what the system has it do.
 key_is_ours(shell: *session.Shell, key: string, id: string) -> int {
     s = shell.shared
+    if s.key_for >= 0 { return 0 }
     if s.sheet != 0 {
         if s.compare != null && string.starts_with(id, "compare.") == 1 { return 1 }
         return 0

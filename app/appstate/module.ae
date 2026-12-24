@@ -78,6 +78,7 @@ struct Saved {
     // config's `saved_search` writes: label, pattern, content, min bytes,
     // max bytes, newer days, older days — tab-separated
     searches: string[]
+    keys: string[]         // the keys a person changed: keying.keys_mine
 
     // the multi-rename's presets, each a recipe as one line
     renames: string[]
@@ -124,6 +125,7 @@ saved_new() -> *Saved {
     s.tags = make([]string, 0)
     s.trashed = make([]string, 0)
     s.searches = make([]string, 0)
+    s.keys = make([]string, 0)
     s.renames = make([]string, 0)
     s.encodings = make([]string, 0)
     s.bookmarks = make([]string, 0)
@@ -323,6 +325,14 @@ state_read(path: string) -> *Saved {
     if tnv != null { s.thumbnails = json.json_get_int(tnv) }
     sbv, _sbv = json.object_get(doc, "sidebar")
     if sbv != null { s.sidebar = json.json_get_int(sbv) }
+    kv, _kv = json.object_get(doc, "keys")
+    if kv != null {
+        for (i = 0; i < json.json_array_size(kv); i++) {
+            one, _o = json.array_get(kv, i)
+            ks, _ks = json.get_string(one)
+            s.keys = push_str(s.keys, ks)
+        }
+    }
     sv, _v = json.object_get(doc, "searches")
     if sv != null {
         n = json.json_array_size(sv)
@@ -437,6 +447,9 @@ state_write(path: string, s: *Saved) -> string {
     trashed = json.arr()
     for (i = 0; i < s.trashed.len; i++) { _tr = json.push(trashed, json.str(s.trashed[i])) }
     _trs = json.set(root, "trashed", trashed)
+    keys = json.arr()
+    for (i = 0; i < s.keys.len; i++) { _kv = json.push(keys, json.str(s.keys[i])) }
+    _kvs = json.set(root, "keys", keys)
     searches = json.arr()
     for (i = 0; i < s.searches.len; i++) {
         _sv = json.push(searches, json.str(s.searches[i]))

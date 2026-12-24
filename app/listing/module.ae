@@ -11,7 +11,7 @@
 
 exports(
     load, refresh, navigate, go_up, can_back, can_forward, go_back,
-    go_forward, go_in_history, history_name, history_label, rebuild, set_sort, add_sort, clear_sort,
+    tags_for, go_forward, go_in_history, history_name, history_label, rebuild, set_sort, add_sort, clear_sort,
     set_group, set_view_mode, set_icons, view_mode_name, gallery_px,
     cycle_gallery_size, apply_view_columns, cycle_view, layout_record,
     apply_layout, layout_apply, toggle_tree, toggle_expand,
@@ -425,12 +425,34 @@ left_parts(a: *App) -> ptr {
     return out
 }
 
+// A file's tags, "red,work", or "". Read once per listing: the grid asks
+// for every cell it draws, every time it draws it.
+tags_for(a: *App, path: string) -> string {
+    if map.map_has(a.shared.tag_cache, path) == 1 {
+        c, _ce = map.get_string(a.shared.tag_cache, path)
+        return c
+    }
+    t = model.tag_read(path)
+    if string.length(t) == 0 {
+        k, _ke = map.get_string(a.shared.tags, path)
+        t = k
+    }
+    map.map_put(a.shared.tag_cache, path, t)
+    return t
+}
+
 rebuild(a: *App) {
     if a.folder == null { return }
     wall.wall_ready(a)
     hold(a)
     a.now = time.now_ms() / 1000
     a.opts.show_hidden = a.show_hidden
+    if a.opts.group == model.GROUP_TAG && a.opts.quick == 0 {
+        a.opts.tags = make([]string, a.folder.count)
+        for (i = 0; i < a.folder.count; i++) {
+            a.opts.tags[i] = string.concat(model.tag_first(tags_for(a, a.folder.entries[i].path)), "")
+        }
+    }
     // A tree goes down the window, not across it.
     if a.tree == 1 && wall.wall_up(a) == 0 {
         a.rows = model.build_tree_rows(a.folder.entries, a.folder.count, a.opts,

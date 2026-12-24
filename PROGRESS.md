@@ -1222,3 +1222,28 @@ is in, is refused and says why. Before, the first said it had worked and the
 second gave the system's error; neither lost anything.
 
 Specs: `spec_pathname` (1 more), `spec_fsops` (1 more), `spec_tools` (4).
+
+## Grouping by tag (2026-12-24)
+
+View > Group by tag. A file with several is under its first, and those with none
+come last.
+
+Specs: `spec_model` (1 more), `spec_safety` (1 more).
+
+## Changing a key while Grove runs (2026-12-24)
+
+Tools > Change a Key… asks in the command palette whose key, and then for the key
+itself, pressed. "No key" and "The key it came with" are beside it, and Escape
+leaves it. A key that another command had is taken from it, and the message says
+which. The menus, the palette and the tooltips say the new one at once, and it is
+there the next time. Put All Keys Back undoes every change.
+
+A key needs Cmd, Ctrl or Option with it, or to be F1 to F24: a plain letter would
+get in the way of typing to filter.
+
+It is not in a sheet since on Linux a sheet hears no keys (`GAPS.md`). Who has
+which key is worked out in `app/keying`, which knows nothing of the window. Tried
+on Linux with a real keyboard too: Ctrl+A is heard and not taken by a field, and a
+command does not run while its key is being given away.
+
+Specs: `spec_keying` (7), `spec_rebinding` (4).

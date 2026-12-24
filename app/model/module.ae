@@ -28,7 +28,7 @@ exports(
     SortKey, sort_key_new, cmp_entries, cmp_by, sort_indices, sort_by_keys,
     composite_key, composite_covers, num_component, str_component,
     fuzzy_match, plain, glob_match, sort_strings_natural,
-    GROUP_NONE, GROUP_KIND, GROUP_DATE, GROUP_SIZE, GROUP_EXT,
+    GROUP_NONE, GROUP_KIND, GROUP_DATE, GROUP_SIZE, GROUP_EXT, GROUP_TAG,
     size_band, size_band_index, size_band_name, date_rank, group_of, kind_label,
     Row, row_new, ViewOpts, view_opts_new, passes_filter, build_rows,
     ColourRule, colour_rule_new, colour_for,
@@ -980,6 +980,8 @@ const GROUP_KIND = 1
 const GROUP_DATE = 2
 const GROUP_SIZE = 3
 const GROUP_EXT = 4
+const GROUP_TAG = 5
+const NO_TAGS = "No tags"
 
 // The band a size falls in, as a person would name it, and the band's
 // place in the order. The name is what the header says; the index is what
@@ -1090,6 +1092,8 @@ struct ViewOpts {
     fold: int
     group: int
     now: long
+    tags: string[]     // each entry's first tag, for grouping by it; the
+                       // model does not read them itself
     quick: int         // 1 for the first paint of a huge folder: the order
                        // off the disk, no keys and no sort yet
 }
@@ -1109,6 +1113,7 @@ view_opts_new() -> *ViewOpts {
     o.folders_first = 1
     o.fold = 1
     o.group = GROUP_NONE
+    o.tags = make([]string, 0)
     o.now = 0
     o.quick = 0
     return o
@@ -1200,12 +1205,18 @@ plain(s: string) -> string {
 build_rows(entries: Entry[], n: int, o: *ViewOpts) -> Row[] {
     // Pass one: what survives.
     kept = make([]Entry, n)
+    tag = make([]string, 0)
+    if o.group == GROUP_TAG { tag = make([]string, n) }
     kn = 0
     for (i = 0; i < n; i++) {
         e = entries[i]
         if o.show_hidden == 0 && e.hidden == 1 { continue }
         if passes_filter(e, o) == 0 { continue }
         kept[kn] = e
+        if tag.len > 0 {
+            tag[kn] = NO_TAGS
+            if i < o.tags.len && string.length(o.tags[i]) > 0 { tag[kn] = o.tags[i] }
+        }
         kn = kn + 1
     }
 
@@ -1221,7 +1232,8 @@ build_rows(entries: Entry[], n: int, o: *ViewOpts) -> Row[] {
         distinct = make([]string, kn)
         nd = 0
         for (i = 0; i < kn; i++) {
-            g = group_of(kept[i], o.group, o.now)
+            g = ""
+            if o.group == GROUP_TAG { g = tag[i] } else { g = group_of(kept[i], o.group, o.now) }
             gof[i] = g
             if o.group == GROUP_SIZE {
                 rank[i] = size_band_index(kept[i].size)
@@ -1242,7 +1254,7 @@ build_rows(entries: Entry[], n: int, o: *ViewOpts) -> Row[] {
                 }
             }
         }
-        if o.group == GROUP_KIND || o.group == GROUP_EXT {
+        if o.group == GROUP_KIND || o.group == GROUP_EXT || o.group == GROUP_TAG {
             // The rank is the name's alphabetical place, not the order the
             // names were first met in.
             dn = make([]string, nd)
@@ -1253,6 +1265,7 @@ build_rows(entries: Entry[], n: int, o: *ViewOpts) -> Row[] {
                 for (d = 0; d < nd; d++) {
                     if string.equals(dn[d], gof[i]) == 1 { pos = d }
                 }
+                if o.group == GROUP_TAG && string.equals(gof[i], NO_TAGS) == 1 { pos = nd }
                 rank[i] = pos
             }
         }

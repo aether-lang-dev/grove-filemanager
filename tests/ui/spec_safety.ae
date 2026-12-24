@@ -201,6 +201,13 @@ safety_specs() {
             sleep(500)
             got, _k, err = fs.getxattr(at("notes.txt"), "dev.aether-lang.grove.tags")
             spec.assert_str_eq(got, "keepsake", "written on it (${err})")
+        }
+        spec.it("files can be grouped by it") callback {
+            uidriver.menu_activate_item("Group by tag")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "No tags", 20), 1, "what has none")
+            uidriver.window_key("Primary+Shift+G")
+            sleep(300)
+            spec.assert_eq(string.contains(uidriver.get_body("/widgets"), "No tags"), 0, "and no more")
             _n, _k2, _e2 = fs.removexattr(at("notes.txt"), "dev.aether-lang.grove.tags")
         }
     }

@@ -1,0 +1,289 @@
+// keying — which command has which key, and what a person changed.
+//
+// A key is a combination as it is written on this system: "Cmd+Shift+N" on a
+// Mac, "Ctrl+Shift+N" elsewhere. No two commands have the same one: whoever
+// takes it last has it, and the other goes without. What a person changed is
+// kept apart from what Grove and its config said, so that it can be put back.
+//
+// Nothing here knows about the window; see explorer's build_keymap.
+
+exports(Keys, keys_new, keys_add, keys_give, keys_set, keys_default, keys_defaults,
+    keys_mine, keys_take, keys_holder, keys_at, keys_first, has_key, same_key, pressed)
+
+import std.string
+
+struct Keys {
+    n: int
+    ids: string[]
+    first: string[]     // what Grove and the config say, several with a tab between
+    now: string[]
+    changed: int[]      // 1 when a person did
+}
+
+keys_new() -> *Keys {
+    k = heap.new(Keys)
+    k.n = 0
+    k.ids = make([]string, 0)
+    k.first = make([]string, 0)
+    k.now = make([]string, 0)
+    k.changed = make([]int, 0)
+    return k
+}
+
+keys_add(k: *Keys, id: string) {
+    ids = make([]string, k.n + 1)
+    first = make([]string, k.n + 1)
+    now = make([]string, k.n + 1)
+    changed = make([]int, k.n + 1)
+    for (i = 0; i < k.n; i++) {
+        ids[i] = k.ids[i]
+        first[i] = k.first[i]
+        now[i] = k.now[i]
+        changed[i] = k.changed[i]
+    }
+    ids[k.n] = string.concat(id, "")
+    first[k.n] = ""
+    now[k.n] = ""
+    changed[k.n] = 0
+    k.ids = ids
+    k.first = first
+    k.now = now
+    k.changed = changed
+    k.n = k.n + 1
+}
+
+keys_at(k: *Keys, id: string) -> int {
+    for (i = 0; i < k.n; i++) { if string.equals(k.ids[i], id) == 1 { return i } }
+    return -1
+}
+
+// ── Several in one string ────────────────────────────────────────────
+
+part(all: string, i: int) -> string {
+    from = 0
+    at = 0
+    n = string.length(all)
+    for (j = 0; j <= n; j++) {
+        if j < n && string.char_at(all, j) != 9 { continue }
+        if at == i { return string.substring(all, from, j) }
+        at = at + 1
+        from = j + 1
+    }
+    return ""
+}
+
+parts(all: string) -> int {
+    if string.length(all) == 0 { return 0 }
+    n = 1
+    for (j = 0; j < string.length(all); j++) { if string.char_at(all, j) == 9 { n = n + 1 } }
+    return n
+}
+
+with_key(all: string, combo: string) -> string {
+    if string.length(combo) == 0 { return string.concat(all, "") }
+    if string.length(all) == 0 { return string.concat(combo, "") }
+    return "${all}\t${combo}"
+}
+
+without_key(all: string, combo: string) -> string {
+    out = ""
+    for (i = 0; i < parts(all); i++) {
+        p = part(all, i)
+        if same_key(p, combo) == 0 { out = with_key(out, p) }
+    }
+    return out
+}
+
+has_key(all: string, combo: string) -> int {
+    for (i = 0; i < parts(all); i++) { if same_key(part(all, i), combo) == 1 { return 1 } }
+    return 0
+}
+
+// The one to show for a command: "" for none.
+keys_first(k: *Keys, i: int) -> string {
+    if i < 0 || i >= k.n { return "" }
+    return part(k.now[i], 0)
+}
+
+// ── One key, however it is written ───────────────────────────────────
+
+// Its modifiers as bits (1 shift, 2 ctrl, 4 alt, 8 cmd) and the key itself.
+taken_apart(combo: string) -> (int, string) {
+    mods = 0
+    from = 0
+    n = string.length(combo)
+    for (i = 0; i < n; i++) {
+        // The last "+" may be the key: "Cmd++".
+        if string.char_at(combo, i) != 43 || i == n - 1 || i == from { continue }
+        m = string.to_lower(string.substring(combo, from, i))
+        if string.equals(m, "shift") == 1 { mods = mods | 1 }
+        if string.equals(m, "ctrl") == 1 || string.equals(m, "control") == 1 { mods = mods | 2 }
+        if string.equals(m, "alt") == 1 || string.equals(m, "option") == 1 { mods = mods | 4 }
+        if string.equals(m, "cmd") == 1 || string.equals(m, "command") == 1 { mods = mods | 8 }
+        from = i + 1
+    }
+    return mods, one_name(string.to_lower(string.substring(combo, from, n)))
+}
+
+// A key with more than one name, by one of them.
+one_name(key: string) -> string {
+    names = "↑ up ↓ down ← left → right backslash \\ comma , period . slash / space space enter return page_up pageup page_down pagedown esc escape"
+    word = string.string_split(names, " ")
+    for (i = 0; i + 1 < string.string_array_size(word); i += 2) {
+        if string.equals(string.string_array_get(word, i), key) == 1 {
+            out = string.concat(string.string_array_get(word, i + 1), "")
+            string.string_array_free(word)
+            return out
+        }
+    }
+    string.string_array_free(word)
+    return string.concat(key, "")
+}
+
+same_key(a: string, b: string) -> int {
+    ma, ka = taken_apart(a)
+    mb, kb = taken_apart(b)
+    if ma != mb { return 0 }
+    return string.equals(ka, kb)
+}
+
+// ── Who has what ─────────────────────────────────────────────────────
+
+// The command that has this key, or -1.
+keys_holder(k: *Keys, combo: string) -> int {
+    for (i = 0; i < k.n; i++) { if has_key(k.now[i], combo) == 1 { return i } }
+    return -1
+}
+
+// Grove's own, or the config's, which may give a command more than one.
+keys_give(k: *Keys, id: string, combo: string) {
+    at = keys_at(k, id)
+    if at < 0 || string.length(combo) == 0 { return }
+    for (i = 0; i < k.n; i++) {
+        k.first[i] = without_key(k.first[i], combo)
+        k.now[i] = without_key(k.now[i], combo)
+    }
+    k.first[at] = with_key(k.first[at], combo)
+    k.now[at] = with_key(k.now[at], combo)
+}
+
+// A person's: this one key and no other, or none for "". Says who had it.
+keys_set(k: *Keys, at: int, combo: string) -> int {
+    if at < 0 || at >= k.n { return -1 }
+    lost = -1
+    if string.length(combo) > 0 { lost = keys_holder(k, combo) }
+    if lost == at { lost = -1 }
+    if lost >= 0 {
+        k.now[lost] = without_key(k.now[lost], combo)
+        k.changed[lost] = 1
+    }
+    k.now[at] = string.concat(combo, "")
+    k.changed[at] = 1
+    return lost
+}
+
+// Back to what it was, but for a key a person has since given to another.
+keys_default(k: *Keys, at: int) {
+    if at < 0 || at >= k.n { return }
+    k.now[at] = ""
+    k.changed[at] = 0
+    back = ""
+    for (i = 0; i < parts(k.first[at]); i++) {
+        p = part(k.first[at], i)
+        if keys_holder(k, p) >= 0 { k.changed[at] = 1; continue }
+        back = with_key(back, p)
+    }
+    k.now[at] = back
+}
+
+keys_defaults(k: *Keys) {
+    for (i = 0; i < k.n; i++) {
+        k.now[i] = string.concat(k.first[i], "")
+        k.changed[i] = 0
+    }
+}
+
+// ── Kept for next time ───────────────────────────────────────────────
+
+// "id", then each key it has, with tabs between.
+keys_mine(k: *Keys) -> string[] {
+    n = 0
+    for (i = 0; i < k.n; i++) { n = n + k.changed[i] }
+    out = make([]string, n)
+    j = 0
+    for (i = 0; i < k.n; i++) {
+        if k.changed[i] == 0 { continue }
+        out[j] = "${k.ids[i]}\t${k.now[i]}"
+        j = j + 1
+    }
+    return out
+}
+
+// One of those again. A command there no longer is, is left out.
+keys_take(k: *Keys, kept: string) {
+    at = keys_at(k, part(kept, 0))
+    if at < 0 { return }
+    all = ""
+    for (i = 1; i < parts(kept); i++) {
+        p = part(kept, i)
+        if string.length(p) == 0 { continue }
+        had = keys_holder(k, p)
+        if had >= 0 && had != at {
+            k.now[had] = without_key(k.now[had], p)
+            k.changed[had] = 1
+        }
+        all = with_key(all, p)
+    }
+    k.now[at] = all
+    k.changed[at] = 1
+}
+
+// ── A key as it is pressed ───────────────────────────────────────────
+
+const SHIFTED = "~!@#$%^&*()_+{}|:\"<>?"
+const PLAIN = "`1234567890-=[]\\;',./"
+
+// What was pressed, written as a combination, and why it cannot be one: ""
+// and "" while only Shift and its like are down. `name` is the toolkit's name
+// for the key, `typed` what it types.
+pressed(name: string, typed: string, mods: int, mac: int) -> (string, string) {
+    alone = " shift_l shift_r control_l control_r alt_l alt_r meta_l meta_r super_l super_r caps_lock iso_level3_shift num_lock "
+    if string.length(name) == 0 || string.contains(alone, " ${string.to_lower(name)} ") == 1 { return "", "" }
+    key = string.concat(name, "")
+    if string.length(typed) == 1 && string.char_at(typed, 0) > 32 {
+        key = string.to_upper(typed)
+        if (mods & 1) == 1 {
+            // With Shift the key is what it is without: "Cmd+Shift+]".
+            for (i = 0; i < string.length(SHIFTED); i++) {
+                if string.char_at(SHIFTED, i) == string.char_at(typed, 0) { key = string.substring(PLAIN, i, i + 1) }
+            }
+        }
+    }
+    if string.equals(key, "\\") == 1 { key = "backslash" }
+    low = string.to_lower(name)
+    if string.equals(low, "backspace") == 1 { key = "Backspace" }
+    if string.equals(low, "space") == 1 { key = "Space" }
+    if string.equals(low, "return") == 1 || string.equals(low, "kp_enter") == 1 { key = "Return" }
+    if string.equals(low, "page_up") == 1 { key = "PageUp" }
+    if string.equals(low, "page_down") == 1 { key = "PageDown" }
+    if (mods & 14) == 0 && is_function_key(key) == 0 {
+        if mac == 1 { return "", "A key needs Cmd, Ctrl or Option with it, or to be one of F1 to F24" }
+        return "", "A key needs Ctrl or Alt with it, or to be one of F1 to F24"
+    }
+    out = ""
+    if (mods & 8) != 0 { if mac == 1 { out = "Cmd+" } else { return "", "The Windows key is the system's" } }
+    if (mods & 2) != 0 { out = "${out}Ctrl+" }
+    if (mods & 4) != 0 { if mac == 1 { out = "${out}Option+" } else { out = "${out}Alt+" } }
+    if (mods & 1) != 0 { out = "${out}Shift+" }
+    return "${out}${key}", ""
+}
+
+is_function_key(key: string) -> int {
+    n = string.length(key)
+    if n < 2 || n > 3 || string.char_at(key, 0) != 70 { return 0 }
+    for (i = 1; i < n; i++) {
+        c = string.char_at(key, i)
+        if c < 48 || c > 57 { return 0 }
+    }
+    return 1
+}

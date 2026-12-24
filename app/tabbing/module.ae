@@ -581,6 +581,7 @@ tab_save(a: *App) {
     s.file_icons = a.shared.file_icons
     s.thumbnails = a.shared.thumbnails
     s.sidebar = a.shared.sidebar
+    s.keys = a.shared.kept_keys
     if a.shared.look.chosen == 1 {
         s.appearance = looks.mode_name(a.shared.look.mode)
         s.accent = a.shared.look.accent
@@ -665,6 +666,7 @@ memory_restore(a: *App) {
     if saved.folder_sizes >= 0 { a.shared.folder_sizes = saved.folder_sizes }
     if saved.file_icons >= 0 { a.shared.file_icons = saved.file_icons }
     if saved.thumbnails >= 0 { a.shared.thumbnails = saved.thumbnails }
+    a.shared.kept_keys = saved.keys
     if saved.sidebar >= 0 { a.shared.sidebar = saved.sidebar }
     pairs_into(a.shared.tags, saved.tags)
     pairs_into(a.shared.trashed, saved.trashed)

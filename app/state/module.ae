@@ -25,6 +25,7 @@ import std.map
 import pathname
 import ui
 import model
+import keying
 import search
 import tabs
 import appstate
@@ -127,6 +128,11 @@ struct Shared {
     folder_sizes: int      // 1 to add up what is in every folder shown
     file_icons: int        // 1 for an icon in front of every name
     thumbnails: int        // 1 for pictures as themselves among the icons
+    keys: *keying.Keys     // which command has which key
+    kept_keys: string[]    // what a person changed, as the settings had it
+    palette_for_key: int   // 1 when it is asking whose key to change
+    key_line: ui.Widget    // what it says while it waits
+    key_for: int           // the command whose new key is awaited, or -1
     sent_to: string        // the folder last picked to copy or move to
     sidebar: int           // 1 when it is shown
     side_box: ui.Widget
@@ -447,6 +453,11 @@ shared_new() -> *Shared {
     s.folder_sizes = 0
     s.file_icons = 1
     s.thumbnails = 1
+    s.keys = keying.keys_new()
+    s.kept_keys = make([]string, 0)
+    s.palette_for_key = 0
+    s.key_for = -1
+    s.key_line = ui.NO_WIDGET
     s.sent_to = ""
     s.sidebar = 1
     s.side_box = ui.NO_WIDGET

@@ -1,0 +1,99 @@
+// spec_keying — who has which key, and what a person changed.
+
+import std.spec
+import std.string
+import keying
+
+const MAC = 1
+const OTHER = 0
+
+three() -> *keying.Keys {
+    k = keying.keys_new()
+    keying.keys_add(k, "a")
+    keying.keys_add(k, "b")
+    keying.keys_add(k, "c")
+    keying.keys_give(k, "a", "Cmd+A")
+    keying.keys_give(k, "b", "Cmd+B")
+    return k
+}
+
+said(name: string, typed: string, mods: int, mac: int) -> string {
+    combo, why = keying.pressed(name, typed, mods, mac)
+    if string.length(why) > 0 { return "no" }
+    return combo
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "who has which key") {
+        spec.it("knows a key however it is written") callback {
+            spec.assert_eq(keying.same_key("Cmd+Shift+N", "shift+command+n"), 1, "order and case")
+            spec.assert_eq(keying.same_key("Alt+↑", "Option+Up"), 1, "an arrow")
+            spec.assert_eq(keying.same_key("Cmd+backslash", "Cmd+\\"), 1, "a name for a sign")
+            spec.assert_eq(keying.same_key("Cmd++", "Cmd++"), 1, "plus itself")
+            spec.assert_eq(keying.same_key("Cmd+N", "Ctrl+N"), 0, "not the same one held")
+            spec.assert_eq(keying.same_key("Cmd+N", "Cmd+Shift+N"), 0, "nor one more")
+        }
+        spec.it("a config may give a second, and take one") callback {
+            k = three()
+            keying.keys_give(k, "a", "F5")
+            spec.assert_eq(keying.keys_holder(k, "Cmd+A"), 0, "the first stays")
+            spec.assert_eq(keying.keys_holder(k, "F5"), 0, "with the second")
+            keying.keys_give(k, "c", "Cmd+A")
+            spec.assert_eq(keying.keys_holder(k, "Cmd+A"), 2, "the last to ask has it")
+            spec.assert_eq(keying.keys_mine(k).len, 0, "none of it is a person's doing")
+        }
+        spec.it("a person's takes the place of what was there") callback {
+            k = three()
+            spec.assert_eq(keying.keys_set(k, 0, "Cmd+J"), -1, "nobody lost it")
+            spec.assert_eq(keying.keys_holder(k, "Cmd+A"), -1, "the old one is free")
+            spec.assert_eq(keying.keys_set(k, 2, "Cmd+B"), 1, "b lost its")
+            spec.assert_str_eq(keying.keys_first(k, 1), "", "and has none")
+            _n = keying.keys_set(k, 0, "")
+            spec.assert_str_eq(keying.keys_first(k, 0), "", "none at all, if asked")
+        }
+        spec.it("comes back the same the next time") callback {
+            k = three()
+            _s = keying.keys_set(k, 2, "Cmd+B")
+            _s2 = keying.keys_set(k, 0, "")
+            kept = keying.keys_mine(k)
+            again = three()
+            for (i = 0; i < kept.len; i++) { keying.keys_take(again, kept[i]) }
+            keying.keys_take(again, "gone\tCmd+Q")
+            for (i = 0; i < 3; i++) { spec.assert_str_eq(again.now[i], k.now[i], "command ${i}") }
+        }
+        spec.it("can be put back, but not over another's") callback {
+            k = three()
+            _s = keying.keys_set(k, 2, "Cmd+B")
+            keying.keys_default(k, 1)
+            spec.assert_eq(keying.keys_holder(k, "Cmd+B"), 2, "still the one a person chose")
+            keying.keys_default(k, 2)
+            keying.keys_default(k, 1)
+            spec.assert_eq(keying.keys_holder(k, "Cmd+B"), 1, "free, and back")
+            spec.assert_eq(keying.keys_mine(k).len, 0, "nothing left to keep")
+            _s3 = keying.keys_set(k, 0, "Cmd+B")
+            keying.keys_defaults(k)
+            spec.assert_eq(keying.keys_holder(k, "Cmd+A"), 0, "all of them")
+            spec.assert_eq(keying.keys_holder(k, "Cmd+B"), 1, "at once")
+        }
+    }
+    spec.describe(fw, "a key as it is pressed") {
+        spec.it("is written the way it is here") callback {
+            spec.assert_str_eq(said("n", "n", 9, MAC), "Cmd+Shift+N", "a letter")
+            spec.assert_str_eq(said("n", "n", 6, OTHER), "Ctrl+Alt+N", "off a Mac")
+            spec.assert_str_eq(said("braceright", "}", 9, MAC), "Cmd+Shift+]", "a sign, by what it is without Shift")
+            spec.assert_str_eq(said("backslash", "\\", 8, MAC), "Cmd+backslash", "one with a name")
+            spec.assert_str_eq(said("Up", "", 4, OTHER), "Alt+Up", "an arrow")
+            spec.assert_str_eq(said("BackSpace", "", 8, MAC), "Cmd+Backspace", "Backspace")
+            spec.assert_str_eq(said("F5", "", 0, MAC), "F5", "one that needs nothing held")
+        }
+        spec.it("and not when it would get in the way of typing") callback {
+            spec.assert_str_eq(said("n", "n", 0, MAC), "no", "a letter")
+            spec.assert_str_eq(said("N", "N", 1, MAC), "no", "a capital")
+            spec.assert_str_eq(said("Return", "", 0, MAC), "no", "Return")
+            spec.assert_str_eq(said("n", "n", 8, OTHER), "no", "the Windows key is not ours")
+            spec.assert_str_eq(said("Shift_L", "", 1, MAC), "", "Shift by itself is only the start of one")
+        }
+    }
+    return spec.run_summary(fw)
+}

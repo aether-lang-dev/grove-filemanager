@@ -1,0 +1,107 @@
+// spec_rebinding — changing a command's key while Grove runs, through the
+// real window.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+at(name: string) -> string { return "${os_getenv("EXPLORER_START")}/${name}" }
+
+shown(t: string) -> int { return uidriver.wait_body_contains("/widgets", t, 20) }
+
+// The widget of a type with this text, or this at its start, that is drawn.
+one(kind: string, field: string, t: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), kind) == 0 { continue }
+        if string.starts_with(uidriver.field_str(w, field), t) == 0 { continue }
+        if uidriver.field_int(w, "w") > 0 { found = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return found
+}
+
+// The command's place in "Change a Key…", up to where the key is awaited.
+ask(name: string, encoded: string) {
+    uidriver.menu_activate_item("Change a Key…")
+    spec.assert_eq(shown("Whose key?"), 1, "it asks whose")
+    f = one("textfield", "placeholder", "Run a command")
+    uidriver.post_ok("/widget/${f}/set_text?v=${encoded}", "type")
+    b = 0
+    for (i = 0; i < 20 && b == 0; i++) { sleep(100); b = one("button", "text", name) }
+    spec.assert_true(b != 0, "${name} is offered")
+    uidriver.post_ok("/widget/${b}/click", "choose it")
+    spec.assert_eq(shown("Press the new key for ${name}"), 1, "and then for the key")
+}
+
+// Is this on the screen? What is in a hidden box is still among the widgets.
+up(t: string) -> int {
+    id = one("text", "text", t)
+    if id == 0 { return 0 }
+    box = uidriver.widget_int_field_by_id(id, "parent")
+    if uidriver.widget_int_field_by_id(box, "w") > 0 { return 1 }
+    return 0
+}
+
+there(name: string, want: int) -> int {
+    for (i = 0; i < 40; i++) {
+        if fs.exists(at(name)) == want { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+kept(part: string) -> int {
+    for (i = 0; i < 20; i++) {
+        t, _e = fs.read(os_getenv("GROVE_STATE"))
+        if string.contains(t, part) == 1 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+rebinding_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+    spec.describe(fw, "changing a key") {
+        spec.it("a command with none is given one, and does as it is told") callback {
+            ask("New File", "New%20File")
+            uidriver.window_key("Primary+Shift+J")
+            spec.assert_eq(shown("New File has "), 1, "it says so")
+            spec.assert_eq(kept("file.new_file"), 1, "and keeps it")
+            uidriver.window_key("Primary+Shift+J")
+            spec.assert_eq(there("New File.txt", 1), 1, "the key does it")
+        }
+        spec.it("a plain letter is not one, and Escape leaves it as it was") callback {
+            ask("New File", "New%20File")
+            uidriver.window_key("j")
+            spec.assert_eq(shown("A key needs "), 1, "it says why")
+            uidriver.window_key("Escape")
+            sleep(300)
+            spec.assert_eq(up("A key needs "), 0, "and goes")
+            uidriver.window_key("Primary+Shift+J")
+            spec.assert_eq(there("New File 2.txt", 1) | there("New File (1).txt", 1), 1, "the key is as it was")
+        }
+        spec.it("one that is taken goes to the last to ask, and is not pressed in the asking") callback {
+            ask("New File", "New%20File")
+            uidriver.window_key("Primary+Shift+N")
+            spec.assert_eq(shown("taken from New Folder"), 1, "it says whose it was")
+            spec.assert_eq(fs.exists(at("New Folder")), 0, "and no folder was made")
+        }
+        spec.it("all of them can be put back") callback {
+            uidriver.menu_activate_item("Put All Keys Back")
+            spec.assert_eq(shown("Every command has the key it came with"), 1, "done")
+            uidriver.window_key("Primary+Shift+N")
+            spec.assert_eq(there("New Folder", 1), 1, "New Folder has its key")
+            spec.assert_eq(kept("\"keys\":[]"), 1, "and nothing is kept")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() { return rebinding_specs() }

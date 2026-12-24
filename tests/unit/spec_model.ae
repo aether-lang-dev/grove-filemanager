@@ -313,6 +313,22 @@ views() {
             spec.assert_true(headers >= 3, "at least three groups, got ${headers}")
             spec.assert_eq(rows.len, f.count - 1 + headers, "headers plus the visible entries")
         }
+        spec.it("grouping by tag puts what has none last") callback {
+            o = model.view_opts_new()
+            o.group = model.GROUP_TAG
+            o.tags = make([]string, f.count)
+            for (i = 0; i < f.count; i++) {
+                o.tags[i] = ""
+                if string.equals(f.entries[i].name, "Zebra") == 1 { o.tags[i] = "red" }
+                if string.equals(f.entries[i].name, "file2.txt") == 1 { o.tags[i] = "blue" }
+            }
+            rows = model.build_rows(f.entries, f.count, o)
+            spec.assert_str_eq(rows[0].group, "blue", "by name")
+            spec.assert_str_eq(f.entries[rows[1].index].name, "file2.txt", "with what has it")
+            spec.assert_str_eq(rows[2].group, "red", "then the next")
+            spec.assert_str_eq(rows[4].group, "No tags", "and the rest")
+            spec.assert_eq(rows.len, f.count - 1 + 3, "every visible entry is somewhere")
+        }
         spec.it("grouping by date, size and extension has room for its headers too") callback {
             for (g = 1; g < 5; g++) {
                 o = model.view_opts_new()
