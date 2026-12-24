@@ -1,7 +1,7 @@
 // drives — the disks a person would go to, and how full each is. No window
 // in it; what the machine has mounted is read here and drawn by the explorer.
 
-exports(Drive, drive_wanted, drives_among, drives_now, drives_same)
+exports(Drive, drive_wanted, drives_among, drives_now, drives_same, drive_name)
 
 import std.string
 import std.fs
@@ -9,6 +9,7 @@ import pathname
 
 struct Drive {
     path: string
+    name: string       // what a person calls it
     total: long        // in kilobytes
     free: long
 }
@@ -25,13 +26,46 @@ drive_wanted(path: string) -> int {
     return 0
 }
 
+// A Mac's own: the recovery disk, what an update leaves mounted, and the half
+// of a system disk that has its data, where the other half is there. Finder
+// shows none of them. The mount table marks them, but std.fs does not say so.
+drive_hidden(points: string[], path: string) -> int {
+    if string.starts_with(path, "/Volumes/") == 0 { return 0 }
+    name = pathname.leaf(path)
+    if string.equals(name, "Recovery") == 1 || string.starts_with(name, "tmp-mount-") == 1 { return 1 }
+    if string.ends_with(name, " - Data") == 0 { return 0 }
+    half = string.substring(path, 0, string.length(path) - 7)
+    for (i = 0; i < points.len; i++) { if string.equals(points[i], half) == 1 { return 1 } }
+    return 0
+}
+
+// What to call one. On a Mac the disk it started from has a link of its name
+// in /Volumes.
+drive_name(path: string) -> string {
+    if string.equals(path, "/") == 0 {
+        if pathname.is_root(path) == 1 { return path }
+        return pathname.leaf(path)
+    }
+    l, _e = fs.list_dir("/Volumes")
+    name = "/"
+    if l != null {
+        for (i = 0; i < fs.dir_list_count(l); i++) {
+            one = fs.dir_list_get(l, i)
+            real, k, _w = pathname.real("/Volumes/${one}")
+            if string.equals(real, "/") == 1 { name = string.concat(one, "") }
+        }
+        fs.dir_list_free(l)
+    }
+    return name
+}
+
 // The ones worth showing, in the order they are in. One mounted inside
 // another is not a place of its own, and one mounted twice is shown once.
 drives_among(points: string[]) -> string[] {
     keep = make([]int, points.len)
     n = 0
     for (i = 0; i < points.len; i++) {
-        if drive_wanted(points[i]) == 0 { continue }
+        if drive_wanted(points[i]) == 0 || drive_hidden(points, points[i]) == 1 { continue }
         ok = 1
         for (j = 0; j < points.len; j++) {
             if j < i && string.equals(points[i], points[j]) == 1 { ok = 0 }
@@ -67,7 +101,7 @@ drives_now() -> Drive[] {
             tot = 0
             fr = 0
         }
-        all[k] = Drive { path: want[i], total: tot, free: fr }
+        all[k] = Drive { path: want[i], name: drive_name(want[i]), total: tot, free: fr }
         k = k + 1
     }
     out = make([]Drive, k)

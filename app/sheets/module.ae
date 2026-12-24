@@ -25,6 +25,7 @@ import checksums
 import comparing
 import fsops
 import model
+import keynames
 import looks
 
 // The paths of a selection as an array: the list belongs to the session.
@@ -1038,8 +1039,8 @@ compare_sheet(shell: *session.Shell) {
     body = vstack(8) {
         hstack(8) {
             height(30)
-            btn("Previous  ⌥↑") callback { step(s, -1) }
-            btn("Next  ⌥↓") callback { step(s, 1) }
+            btn("Previous  ${keynames.here("Option+↑")}") callback { step(s, -1) }
+            btn("Next  ${keynames.here("Option+↓")}") callback { step(s, 1) }
             b = btn("Spaces count") callback {
                 s.spaces = 1 - s.spaces
                 label = "Spaces count"
@@ -1156,7 +1157,13 @@ compare_cell(s: *CompareSheet, r: int, c: int) -> string {
     if r < 0 || r >= comparing.compare_rows(s.cmp) { return "" }
     right = 0
     if c >= 2 { right = 1 }
-    if c == 0 || c == 2 { return comparing.compare_number(s.cmp, r, right) }
+    if c == 0 || c == 2 {
+        no = comparing.compare_number(s.cmp, r, right)
+        if string.length(no) == 0 { return "" }
+        // Spaces that are not dropped at the end of a line: it is up against
+        // the text beside it otherwise.
+        return "${no}\u00a0\u00a0"
+    }
     return comparing.compare_text(s.cmp, r, right)
 }
 

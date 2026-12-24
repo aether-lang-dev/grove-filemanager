@@ -193,7 +193,7 @@ compare_specs() {
         spec.it("steps by key and by button, and stops at the ends") callback {
             alt("Down")
             spec.assert_eq(shown("Difference 2 of 2"), 1, "the next")
-            press("Next  ⌥↓")
+            press("Next  ${keynames.here("Option+↓")}")
             spec.assert_eq(shown("Difference 2 of 2"), 1, "there is no third")
             alt("Up")
             spec.assert_eq(shown("Difference 1 of 2"), 1, "and back")

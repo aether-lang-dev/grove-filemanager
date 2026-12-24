@@ -340,6 +340,9 @@ struct App {
                            // older one is dropped, not painted
     loading: int
     load_err: string
+    tab_plus: ui.Widget    // the button that opens one more
+    heads: int             // a bit for each column whose header the grid has asked for
+    heads_new: int         // 1 when one of them is new, and has not our colours yet
     held: ptr              // while the rows change: what was selected, by path
     drop_row: int          // the folder's row files would be dropped on, or -1
     due: string[]          // to be selected once the folder is listed
@@ -597,6 +600,9 @@ app_new(path: string, shared: *Shared) -> *App {
     a.loading = 0
     a.load_err = ""
     a.held = null
+    a.tab_plus = ui.NO_WIDGET
+    a.heads = 0
+    a.heads_new = 0
     a.drop_row = -1
     a.due = make([]string, 0)
     a.due_quiet = 0

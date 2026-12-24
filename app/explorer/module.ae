@@ -975,7 +975,10 @@ run_explorer(c: *Config) {
         // a closure made here captures the locals that outlive it, where
         // one made inside a function would capture its own parameters.
         _atick = ui.timer(150, || { actions_tick(c, shell) })
-        _otick = ui.timer(150, || { ops_tick(shell.shared) })
+        _otick = ui.timer(150, || {
+            ops_tick(shell.shared)
+            heads_tick(shell)
+        })
         _wtick = ui.timer(1000, || { watch_tick(shell) })
         ui.on_file_drop(|paths: ptr, n: int| {
             got = list.list_new()
@@ -988,6 +991,10 @@ run_explorer(c: *Config) {
         build_menu_bar(c, shell)
         build_keymap(c, shell)
         listen(c, shell)
+
+        // A look that was kept was put on after the toolbar and the grids had
+        // their own colours.
+        if app.shared.look.chosen == 1 { redraw_all(shell) }
 
         port = os_getenv("AETHER_UI_TEST_PORT")
         if string.length(port) > 0 { enable_test_server(9222) }
@@ -1015,6 +1022,9 @@ show_panes(shell: *session.Shell) {
     rebuild_crumb(session.shell_pane(shell, 0))
     rebuild_tabs(session.shell_pane(shell, 1))
     rebuild_crumb(session.shell_pane(shell, 1))
+    // Its + was measured while there was no room for it.
+    plus = session.shell_pane(shell, 1).tab_plus
+    _p = ui.timer_once(50, || { ui.set_button_label(plus, "＋") })
     a = session.shell_active(shell)
     session.refresh(a)
     session.set_status(a, session.status_text(a))
@@ -1050,6 +1060,7 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
             app.tab_strip = strip
             nb = btn("＋") callback { new_tab_here(app) }
             tooltip(nb as int, "New tab")
+            app.tab_plus = nb
             spacer()
         }
         looks.dress(tabbar, "strip")
@@ -1698,7 +1709,7 @@ drives_draw(shell: *session.Shell, d: *Shown, now: drives.Drive[]) {
         ui.clear_children(d.box)
         d.notes = make([]ui.Widget, now.len)
         for (i = 0; i < now.len; i++) {
-            place_row(shell, d.box as int, now[i].path, now[i].path, session.SPOT_DRIVE)
+            place_row(shell, d.box as int, short_name(now[i].name), now[i].path, session.SPOT_DRIVE)
             d.notes[i] = ui.text(d.box as int, drive_says(now[i]))
             _s = ui.style_font_size(d.notes[i], 11.0)
         }
@@ -1806,7 +1817,18 @@ rebuild_crumb(app: *session.App) {
     // not inside a builder block, so there is no ambient receiver for a
     // bare `btn(…)` to attach to, and without the handle the buttons would
     // be made and left floating at the end of the window.
-    crumb_to(app, box, root, root)
+    // In the home folder it begins there: what is above it is the same always.
+    home, _k, _e = pathname.real(pathname.home())
+    // A tab that was kept may have it as it is written, links and all.
+    if pathname.under(path, pathname.home()) == 1 { home = pathname.home() }
+    if string.length(home) > 1 && pathname.under(path, home) == 1 {
+        crumb_to(app, box, "Home", home)
+        above = string.string_split(string.substring(home, string.length(root), string.length(home)), "/")
+        first = string.string_array_size(above)
+        string.string_array_free(above)
+    } else {
+        crumb_to(app, box, root, root)
+    }
     shown_from = first
     if app.crumb_full == 0 && n - first > CRUMB_FIT {
         // The first segments, a fold, and the last few.
@@ -3367,13 +3389,29 @@ redraw_all(shell: *session.Shell) {
     for (i = 0; i < list.list_size(s.glyphs); i++) {
         glyphs.glyph_colour(list.get_raw(s.glyphs, i) as *glyphs.Glyph, looks.tool_ink(s.look))
     }
-    if shell.left.grid != null { _l = ui.datagrid_refresh(shell.left.grid) }
-    if shell.right.grid != null { _r = ui.datagrid_refresh(shell.right.grid) }
+    for (i = 0; i < 2; i++) {
+        g = session.shell_pane(shell, i).grid
+        if g == null { continue }
+        looks.look_refresh(s.look, ui.datagrid_widget(g))
+        _g = ui.datagrid_refresh(g)
+    }
     diskmap.map_look(shell.left)
     diskmap.map_look(shell.right)
     // A page has its colours put on as it is drawn.
     a = session.shell_active(shell)
     if a.show_preview == 1 { views.refresh_preview(a) }
+}
+
+// A grid makes its last headers once the window has its size, in the colours
+// they come with.
+heads_tick(shell: *session.Shell) {
+    for (i = 0; i < 2; i++) {
+        a = session.shell_pane(shell, i)
+        if a.heads_new == 0 || a.grid == null { continue }
+        a.heads_new = 0
+        looks.look_refresh(shell.shared.look, ui.datagrid_widget(a.grid))
+        _g = ui.datagrid_refresh(a.grid)
+    }
 }
 
 column_item(c: *Config, shell: *session.Shell, m: int, label: string, id: int) {

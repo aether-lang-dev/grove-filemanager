@@ -443,7 +443,8 @@ tabs_install_list(a: *App, paths: string[], names: string[],
         at = tabs.tabs_add(a.tabs, paths[i], names[i], 0)
         t = tabs.tabs_get(a.tabs, at)
         if t == null { continue }
-        t.renamed = 1
+        // One called what its folder is goes on being: nobody named it.
+        if string.equals(names[i], tabs.tab_default_name(paths[i])) == 0 { t.renamed = 1 }
         if i < pinned.len && pinned[i] == 1 { t.pinned = 1 }
         if i < locked.len && locked[i] == 1 { t.locked = 1 }
         if i < frozen.len && frozen[i] == 1 { tabs.tabs_freeze(a.tabs, at, 1) }

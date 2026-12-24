@@ -1290,3 +1290,25 @@ Specs: `spec_fsops` and `spec_queue` (one and two more), `spec_copying`.
   another's call. The Linux machine Grove is tested on has GCC 16.
 
 GAPS.md has lost what that mended.
+
+## Opened again by somebody who has used it (2026-12-24)
+
+Pictures for the README showed what no spec had looked at: every spec starts with
+no settings, and a person does so once.
+
+- **With a look that was chosen before, the toolbar's words were over its
+  pictures.** The look came back after the toolbar was made. It is drawn again now.
+- **The last two headers stayed light in the dark.** A grid makes them once the
+  window has its size; Grove hears of each new one and colours it.
+- **A path in the home folder begins with Home**, not with the root and what is
+  between.
+- **Disks go by their names**, and a Mac's own (Recovery, what an update leaves
+  mounted, the data half of a system disk) are left out, as in Finder.
+- **A tab brought back after a restart kept its old folder's name** wherever it went.
+  Only one a person named does now.
+- **The second pane's + was a sliver.** It was measured while the pane was hidden.
+- **The compare sheet showed a Mac's key signs everywhere**, and its line numbers
+  touched the text.
+
+Specs: `spec_home`, which starts at home with a dark look kept, and `spec_drives`
+(two more).

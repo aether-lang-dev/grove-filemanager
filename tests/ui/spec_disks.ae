@@ -110,16 +110,16 @@ main() {
             img = "${fixture()}/../${name}.dmg"
             made = os_system("hdiutil create -quiet -size 10m -fs HFS+ -volname ${name} '${img}' && hdiutil attach -quiet -nobrowse '${img}'")
             spec.assert_eq(made, 0, "a disk to plug in")
-            spec.assert_eq(says("/Volumes/${name}"), 1, "it is in the list")
-            spec.assert_eq(having("/Volumes/${name}") > 0, true, "as a row")
-            pick("/Volumes/${name}")
+            spec.assert_eq(says(name), 1, "it is in the list")
+            spec.assert_eq(having(name) > 0, true, "as a row")
+            pick(name)
             sleep(500)
             spec.assert_eq(uidriver.widget_id_of("button", name) > 0, true, "and can be gone to")
             _h = uidriver.window_key("Primary+[")
             sleep(500)
             out = os_system("hdiutil detach -quiet '/Volumes/${name}' || hdiutil detach -quiet -force '/Volumes/${name}'")
             spec.assert_eq(out, 0, "taken out")
-            spec.assert_eq(gone("/Volumes/${name}"), 1, "and it is gone from the list")
+            spec.assert_eq(gone(name), 1, "and it is gone from the list")
         }
     }
     return spec.run_summary(fw)

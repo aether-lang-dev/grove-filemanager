@@ -88,6 +88,15 @@ ui_one() {     # spec, name, index
         printf '{"version":1,"tabs":[],"bookmarks":["Kept from before","%s"]}' \
             "$own/grove-fixture/Documents" > "$own/state.json.prev"
     fi
+    # One that says "starts at home, in the dark" has the fixture for a home,
+    # and a look that was chosen before.
+    local home="$HOME" start="$EXPLORER_START"
+    if grep -q "starts at home, in the dark" "$ROOT/tests/ui/$name.ae"; then
+        home="$own/grove-fixture"
+        start=
+        printf '{"version":1,"tabs":[{"path":"%s","name":"Pictures"},{"path":"%s","name":"Mine"}],"active":0,"appearance":"dark","accent":"Blue"}' \
+            "$home/Pictures" "$home/Documents" > "$own/state.json"
+    fi
     # Another run, or anything else, may have it: its app would be the one that
     # was driven.
     while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 800)); done
@@ -109,7 +118,7 @@ ui_one() {     # spec, name, index
         if [ ! -s "$own/display" ]; then echo "   no screen for it"; kill "$screen"; return 1; fi
         shown=":$(cat "$own/display")"
     fi
-    DISPLAY="$shown" AETHER_UI_HEADLESS="$headless" "$run" > "$ROOT/build/.spec_$name.log" 2>&1 &
+    HOME="$home" EXPLORER_START="$start" DISPLAY="$shown" AETHER_UI_HEADLESS="$headless" "$run" > "$ROOT/build/.spec_$name.log" 2>&1 &
     app=$!
     # Wait for the driver to say it is listening, and no longer.
     for _ in $(seq 1 300); do

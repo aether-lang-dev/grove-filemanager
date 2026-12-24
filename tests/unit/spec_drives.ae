@@ -20,6 +20,14 @@ main() {
             nix = ["/proc", "/", "/boot", "/run/user/1000", "/run/media/ann/Stick", "/media/cd", "/mnt/nas", "/home"]
             spec.assert_str_eq(joined(drives.drives_among(nix)), "/ /run/media/ann/Stick /media/cd /mnt/nas ", "on Linux")
         }
+        spec.it("leave out the ones a Mac keeps for itself") callback {
+            l = ["/", "/Volumes/Recovery", "/Volumes/tmp-mount-xq", "/Volumes/Old", "/Volumes/Old - Data", "/Volumes/Tax - Data"]
+            spec.assert_str_eq(joined(drives.drives_among(l)), "/ /Volumes/Old /Volumes/Tax - Data ", "but not a disk that is only called so")
+        }
+        spec.it("have the name a person gave them") callback {
+            spec.assert_str_eq(drives.drive_name("/Volumes/My Stick"), "My Stick", "not the path")
+            spec.assert_true(string.length(drives.drive_name("/")) > 0, "and the root has something")
+        }
         spec.it("leave out one inside another, and one there twice") callback {
             l = ["/", "/Volumes/A", "/Volumes/A/inner", "/Volumes/AB", "/Volumes/A"]
             spec.assert_str_eq(joined(drives.drives_among(l)), "/ /Volumes/A /Volumes/AB ", "a name that only starts the same is its own")

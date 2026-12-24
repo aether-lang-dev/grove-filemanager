@@ -7,6 +7,7 @@
 exports(Glyph, glyph_path, glyph_new, glyph_colour)
 
 import std.string
+import pathname
 import ui
 import vg
 import vg (view_box, path, fill, stroke, linecap, linejoin, node_scene, scene_canvas, scene_present)
@@ -88,5 +89,7 @@ glyph_new(button: ui.Widget, id: string, size: int, colour: string) -> *Glyph {
 glyph_colour(g: *Glyph, colour: string) {
     stroke(g.line, colour, LINE)
     scene_present(node_scene(g.line))
-    _b = ui.button_set_content(g.button, g.face)
+    // Nobody else needs it, and GTK does not live through being given the
+    // face a button has already.
+    if pathname.mac() == 1 { _b = ui.button_set_content(g.button, g.face) }
 }

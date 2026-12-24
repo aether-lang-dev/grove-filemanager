@@ -136,6 +136,7 @@ details_grid(app: *session.App) -> ptr {
             return cell_text(app, r, c)
         }
         ui.headers() callback |c: int| {
+            if (app.heads & (1 << c)) == 0 { app.heads = app.heads | (1 << c); app.heads_new = 1 }
             if c == session.C_NAME {
                 app.icon_last = -1
                 if app.nrows == 0 { draw_icons(app) }

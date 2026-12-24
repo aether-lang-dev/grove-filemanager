@@ -25,6 +25,8 @@ which is not in a release yet.
   in **[4205]**.
 - **`fs.copy_tree` stumbles on links**: one to a file is copied as the file, and one
   to a folder stops the copy. Attributes stay behind. Grove has its own (`copying`).
+- **`fs.mount_options` leaves out `nobrowse`**, which is how a Mac marks the volumes
+  Finder does not show. Grove goes by their names.
 - **Nothing says a drive came or went.** Grove goes on asking `fs.mounts()`.
 - **`fs.watch_open` watches one folder**, so the disk map hears nothing of what others
   do further down until Reload.
@@ -121,7 +123,9 @@ which is not in a release yet.
 - **An app cannot choose the window's appearance.** With Dark chosen on a light desktop,
   scroll bars and a field's hint stay light.
 - **On a Mac a coloured button loses its padding, and colouring its words brings them
-  back over its picture.** `looks` and `glyphs` work round both.
+  back over its picture.** `looks` and `glyphs` work round both. On Linux
+  `button_set_content` with the face a button has already ends the app; `glyphs` does
+  it on a Mac only. Reported 2026-12-24.
 - **A button's words cannot be put to the left.** The sidebar's rows are a button and a
   space that is clicked for the same thing.
 - **A label has one kind of word in it.** `ui.markdown` makes one for each run, so the

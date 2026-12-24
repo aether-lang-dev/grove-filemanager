@@ -1,0 +1,59 @@
+// spec_home — how the window opens for somebody who has used it before.
+// (run_tests.sh reads this: starts at home, in the dark.)
+
+import std.spec
+import std.string
+import std.os (os_getenv)
+import std.json
+import uidriver
+
+wide(name: string) -> int {
+    id = uidriver.widget_id_of("button", name)
+    spec.assert_true(id != 0, name)
+    return uidriver.widget_int_field_by_id(id, "w")
+}
+
+// Is there a button of this name over the list, and seen? The other pane is
+// there too, hidden, with a Home and a tab of its own.
+over_list(label: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), label) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        if x > 225 && x < 1000 && uidriver.field_int(w, "w") > 0 { found = 1 }
+    }
+    json.json_free(v)
+    return found
+}
+
+home_specs() {
+    fw = spec.init()
+    uidriver.wait_server()
+    sleep(900)
+    spec.describe(fw, "a window opened again") {
+        spec.it("has pictures on its toolbar, in the look that was kept") callback {
+            // The words, when they were let back in, were wider than this.
+            spec.assert_true(wide("Move to Trash") < 60, "not the words over them")
+            spec.assert_true(wide("Up one folder") < 60, "nor here")
+        }
+        spec.it("begins a path in the home folder with Home") callback {
+            spec.assert_eq(over_list("Home"), 1, "over the list, and not only in the sidebar")
+        }
+        spec.it("names a tab by its folder still, unless a person named it") callback {
+            spec.assert_true(over_list("Mine") == 1, "both tabs are back")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Up one folder"))
+            sleep(700)
+            spec.assert_true(over_list("grove-fixture") == 1, "the first is called what it shows")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Mine"))
+            sleep(500)
+            uidriver.click_widget(uidriver.widget_id_of("button", "Up one folder"))
+            sleep(700)
+            spec.assert_true(over_list("Mine") == 1, "the second is not")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() { return home_specs() }
