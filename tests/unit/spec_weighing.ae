@@ -54,6 +54,19 @@ main() {
             spec.assert_eq(weighing.tree_under(t, er, deep), 1, "below")
             spec.assert_eq(weighing.tree_under(t, deep, er), 0, "and not the other way")
         }
+        spec.it("weighs a big file by the room it takes, when that is less") callback {
+            st, _sk, _se = fs.stat("${d}/big.JPG", 0)
+            st.size = 9000000
+            st.allocated = 4096
+            spec.assert_eq(weighing.weight(st), 4096, "one with holes in it")
+            st.allocated = 9001000
+            spec.assert_eq(weighing.weight(st), 9000000, "not more than its length")
+            st.allocated = 0
+            spec.assert_eq(weighing.weight(st), 9000000, "nor nothing, as one just written may say")
+            st.size = 500
+            st.allocated = 100
+            spec.assert_eq(weighing.weight(st), 500, "and a small one as it is")
+        }
         spec.it("sums the kinds, of all of it or of a part") callback {
             all = weighing.tree_kinds(t, 0)
             spec.assert_str_eq(t.kinds[all[0].kind], "Jpg", "however it is written")

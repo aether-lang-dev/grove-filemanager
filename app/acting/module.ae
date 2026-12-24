@@ -282,14 +282,10 @@ start_program(line: string) -> string {
     if string.length(line) > too_long() { return "that is too many for one command" }
     argv = list.list_new()
     if pathname.windows() == 1 {
-        // PowerShell does nothing at all without a console, and says nothing
-        // about it: this gives it one that is not shown.
-        list.list_add(argv, "--headless")
-        list.list_add(argv, "powershell.exe")
         list.list_add(argv, "-NoProfile")
         list.list_add(argv, "-EncodedCommand")
         list.list_add(argv, power_coded(line))
-        return let_go("conhost.exe", argv)
+        return let_go("powershell.exe", argv)
     }
     list.list_add(argv, "-c")
     list.list_add(argv, line)

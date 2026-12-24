@@ -1356,10 +1356,26 @@ the start is on, and passes.
   tagged or has seen tagged in a listing, follows them through a rename, a move and
   the trash, and asks the disk again before showing them. One that has gone is
   forgotten, unless its folder has gone too, which may be a disk that is unplugged.
-- **Each disk has a bar** of how full it is. One that will not say has none (all of
-  them on Windows, until **[4205]**).
+- **Each disk has a bar** of how full it is. One that will not say has none (on
+  Windows that was all of them, until Aether 0.1027.0).
 
 Undo and redo take a batch of tags back and put it on again, as one step.
 
 Specs: `spec_tagging`, and the parts without a window in `spec_model`, `spec_drives`
 and `spec_appstate`.
+
+## Aether 0.1027.0 (2026-12-24)
+
+Its [#4205](https://github.com/aether-lang-dev/aether/pull/4205) has most of what
+Grove had asked for.
+
+- **The settings file is kept by `std.recoverable`**, with a limit of 64 MB and a
+  damaged one set aside. Grove's own code for the same is gone. Taken away, it is
+  still a first run, though the copy before it is there.
+- Found on the way, and older: **a file whose name is not UTF-8 spoiled the whole
+  settings file**, if it was tagged or its folder open in a tab. Now only that name
+  is lost from it.
+- **The disk map weighs a big file by the room it takes** when that is less than its
+  length: one with holes, one the disk has compressed, one that is only in the cloud.
+- **Windows**: how full a disk is; PowerShell started without `conhost`; the manifest
+  taken from the release and not made here.

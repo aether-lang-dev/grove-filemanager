@@ -151,9 +151,8 @@ temp_dir(within: string, prefix: string) -> (string, string) {
     return ours(string.concat(d, "")), string.concat(err, "")
 }
 
-// What is there itself: (kind, size, when it changed, why not). fs.file_stat
-// says the same, except that on Windows it follows a link, and then what goes
-// down into folders goes down into links too.
+// What is there itself, a link and not what it leads to: (kind, size, when it
+// changed, why not).
 look(p: string) -> (int, long, long, string) {
     st, _k, err = fs.stat(p, 0)
     if string.length(err) != 0 { return 0, 0, 0, string.concat(err, "") }

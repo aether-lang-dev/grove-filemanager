@@ -255,10 +255,24 @@ where() {
             src = filled()
             back = appstate.state_read(p)
             spec.assert_eq(back.ok, 0, "not read")
-            spec.assert_str_eq(appstate.saved_error(back), "it is from a newer Grove", "and why")
+            spec.assert_true(string.contains(appstate.saved_error(back), "newer version") == 1, "and why")
             spec.assert_true(string.length(appstate.state_write(p, src)) > 0, "nor written over")
             was, _we = fs.read(p)
             spec.assert_str_eq(was, "{\"version\":99,\"tabs\":[]}", "it is as it was")
+        }
+        spec.it("a name that is no text spoils only itself") callback {
+            p = tmpfile("bytes.json")
+            src = filled()
+            src.tags = make([]string, 4)
+            src.tags[0] = "/tmp/a\xffb"
+            src.tags[1] = "red"
+            src.tags[2] = "/tmp/café"
+            src.tags[3] = "work"
+            spec.assert_str_eq(appstate.state_write(p, src), "", "it wrote")
+            back = appstate.state_read(p)
+            spec.assert_eq(back.ok, 1, "and it reads")
+            spec.assert_eq(back.tags.len, 4, "all of them")
+            if back.tags.len == 4 { spec.assert_str_eq(back.tags[2], "/tmp/café", "the others as they were") }
         }
         spec.it("taken away, it is a first run, whatever is beside it") callback {
             p = tmpfile("gone.json")

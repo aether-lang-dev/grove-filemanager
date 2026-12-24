@@ -89,7 +89,7 @@ Grove is young. Before you move in:
 ## Build and run
 
 You need git, a C compiler and [Aether](https://github.com/aether-lang-dev/aether)
-0.1025.0 or later (`ae version install v0.1025.0`, then `ae version use v0.1025.0`).
+0.1027.0 or later (`ae version install v0.1027.0`, then `ae version use v0.1027.0`).
 Linux needs GTK 4 as well, and Windows needs MSYS2, in whose shell these are typed.
 
 ```sh

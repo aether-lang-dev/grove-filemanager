@@ -21,10 +21,7 @@
 // Beside it is state.json.prev, the good one before it, which is read when
 // it is damaged. With no good one of either, the damaged file is moved
 // aside before the next is written, for what may be had out of it by hand.
-// (The shape is std.recoverable's. That one takes a file of 1 MiB at most,
-// and will not write at all while both are damaged; the tags of ten
-// thousand files are more than the first, and the second would leave
-// nothing saved until somebody mended it.)
+// All of that is std.recoverable's doing.
 //
 // A set's paths are held flat, one array for every set with a count each,
 // because Aether has no `make([][]string, n)` — and the accessors below
@@ -40,6 +37,8 @@ import std.string
 import std.fs
 import std.os (os_getenv)
 import std.json
+import std.encoding
+import std.recoverable
 import pathname
 
 // Bumped when the shape changes, so a file written by an older build can
@@ -222,52 +221,44 @@ saved_add_set(s: *Saved, name: string, paths: string[], active: int) {
 
 // ── Reading ──────────────────────────────────────────────────────────
 
-// What there is at a path.
-const ABSENT = 0
-const GOOD = 1
-const DAMAGED = 2
-const KEPT_OFF = 3     // it is there, and is not ours to read or write over
+// The tags of ten thousand files are a megabyte.
+const MOST = 67108864
 
 // Where the good one before `path` is kept.
-previous_path(path: string) -> string { return "${path}.prev" }
+previous_path(path: string) -> string { return recoverable.previous_path(path) }
 
-// What is at `path`, its text and its document when it is GOOD (the
-// caller's to free), and what is wrong with it when it is not.
-look(path: string) -> (int, string, ptr, string) {
-    if fs.exists(path) == 0 { return ABSENT, "", null, "" }
-    text, rerr = fs.read(path)
-    if string.length(rerr) != 0 { return KEPT_OFF, "", null, string.concat(rerr, "") }
-    doc, perr = json.parse(text)
-    if doc == null { return DAMAGED, "", null, string.concat(perr, "") }
-    if json.json_type(doc) != json.JSON_OBJECT {
-        json.json_free(doc)
-        return DAMAGED, "", null, "it is not a state file"
+how() -> recoverable.Options {
+    o = recoverable.options()
+    o.limit = MOST
+    o.set_aside_damaged = true
+    return o
+}
+
+// Is this text a state file of ours?
+sound(text: string) -> int {
+    doc, _e = json.parse(text)
+    if doc == null { return recoverable.DAMAGED }
+    verdict = recoverable.GOOD
+    if json.json_type(doc) != json.JSON_OBJECT { verdict = recoverable.DAMAGED }
+    else {
+        v, _ve = json.object_get(doc, "version")
+        if v != null && json.json_get_int(v) > STATE_VERSION { verdict = recoverable.NEWER }
     }
-    v, _ve = json.object_get(doc, "version")
-    if v != null && json.json_get_int(v) > STATE_VERSION {
-        json.json_free(doc)
-        return KEPT_OFF, "", null, "it is from a newer Grove"
-    }
-    return GOOD, text, doc, ""
+    json.json_free(doc)
+    return verdict
 }
 
 // A file that is gone is a first run even with a copy beside it: taking it
 // away is how somebody starts afresh.
 state_read(path: string) -> *Saved {
     s = saved_new()
-    found, _text, doc, wrong = look(path)
-    if found == ABSENT { return s }
-    if found == DAMAGED {
-        before, _bt, bdoc, _bw = look(previous_path(path))
-        if before == GOOD {
-            doc = bdoc
-            s.recovered = 1
-        }
-    }
-    if doc == null {
-        s.error = wrong
-        return s
-    }
+    if fs.exists(path) == 0 { return s }
+    text, origin, wrong = recoverable.read_with(path, |t: string| { return sound(t) }, how())
+    if string.length(wrong) != 0 { s.error = string.concat(wrong, ""); return s }
+    if origin == recoverable.MISSING { return s }
+    if origin == recoverable.PREVIOUS { s.recovered = 1 }
+    doc, _de = json.parse(text)
+    if doc == null { return s }
     tabs, _t = json.object_get(doc, "tabs")
     if tabs != null {
         n = json.json_array_size(tabs)
@@ -512,30 +503,12 @@ state_write(path: string, s: *Saved) -> string {
     text, enc_err = json.encode(root)
     json.json_free(root)
     if string.length(enc_err) != 0 { return enc_err }
+    // A Unix lets a file's name be any bytes at all, and one that is no text
+    // would make all of this unreadable. It is that name that suffers.
+    clean, _ce = encoding.text_decode(string.bytes(text), "utf-8")
     dir = pathname.parent(path)
     if string.length(dir) > 0 { _m = fs.mkdir_p(dir) }
-    kerr = keep_before(path)
-    if string.length(kerr) != 0 { return kerr }
-    return fs.write_atomic(path, string.bytes(text))
-}
-
-// Make room at `path`: a good file is copied to be the one before, and a
-// damaged one with no good one behind it is moved aside.
-keep_before(path: string) -> string {
-    found, text, doc, wrong = look(path)
-    if doc != null { json.json_free(doc) }
-    if found == KEPT_OFF { return wrong }
-    if found == GOOD { return fs.write_atomic(previous_path(path), string.bytes(text)) }
-    if found == DAMAGED {
-        before, _bt, bdoc, _bw = look(previous_path(path))
-        if bdoc != null { json.json_free(bdoc) }
-        if before != GOOD {
-            aside = "${path}.damaged"
-            for (i = 2; fs.exists(aside) == 1; i++) { aside = "${path}.damaged-${i}" }
-            return fs.rename(path, aside)
-        }
-    }
-    return ""
+    return recoverable.write_with(path, clean, |t: string| { return sound(t) }, how())
 }
 
 // An element, or "" when the arrays disagree — a state file half-written

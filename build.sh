@@ -22,8 +22,9 @@ UI="$ROOT/ext/aether-ui"
 
 # The first release with fs.setxattr, encoding.text_decode and
 # os.spawn_detached was 0.1020.0. 0.1025.0 tells GCC 15 and 16 not to pass one
-# caller's constant to another's call (aether#4111), as they could at -O2.
-AETHER_PIN=0.1025.0
+# caller's constant to another's call (aether#4111), as they could at -O2. 0.1027.0
+# mends a good deal on Windows, and std.recoverable takes options.
+AETHER_PIN=0.1027.0
 have="$(ae version 2>/dev/null | sed -n '1s/^ae \([0-9.]*\).*/\1/p')"
 if [ "$(printf '%s\n' "$AETHER_PIN" "${have:-0}" | sort -V | head -1)" != "$AETHER_PIN" ]; then
     echo "error: Grove needs Aether $AETHER_PIN or later; ${have:-no ae} is on PATH. Try: ae version install v$AETHER_PIN" >&2
@@ -66,16 +67,13 @@ STAGED="$STAGE/$(basename "$SOURCE")"
 # so run it from here and the binary lands in this repo's build/ already.
 mkdir -p "$ROOT/build"
 
-# Windows reads a program's narrow strings in the machine's old code page
-# unless the program's manifest says UTF-8, and then a file called café.txt is
-# not found. Aether has that manifest, but neither its Windows release nor
-# aether-ui's build links it, so it is made here. EXTRA_INCLUDES is the one
-# thing aether-ui's build hands to gcc as it stands.
+# Windows reads a program's narrow strings in the machine's old code page unless
+# the program's manifest says UTF-8, and then a file called café.txt is not found.
+# `ae build` links that manifest and aether-ui's build does not (GAPS.md).
+# EXTRA_INCLUDES is the one thing it hands to gcc as it stands.
 case "$(uname -s)" in
     MINGW*|MSYS*)
-        rc="$(dirname "$(dirname "$(command -v ae)")")/share/aether/runtime/windows"
-        (cd "$rc" && windres aether.rc -O coff -o "$ROOT/build/manifest.o")
-        export EXTRA_INCLUDES="$ROOT/build/manifest.o" ;;
+        export EXTRA_INCLUDES="$(cygpath -m "$(dirname "$(dirname "$(command -v ae)")")/lib/aether_manifest.o")" ;;
 esac
 
 (cd "$ROOT" && "$UI/build.sh" "$STAGED" "$NAME") > "$ROOT/build/.last_build.log" 2>&1 || {

@@ -101,12 +101,7 @@ drives_now() -> Drive[] {
     k = 0
     for (i = 0; i < want.len; i++) {
         tot, fr, _av, serr = fs.statvfs(want[i])
-        // Aether cannot ask Windows how full a disk is, but it is there.
-        if string.length(serr) != 0 {
-            if pathname.windows() == 0 || fs.exists(want[i]) == 0 { continue }
-            tot = 0
-            fr = 0
-        }
+        if string.length(serr) != 0 { continue }
         all[k] = Drive { path: want[i], name: drive_name(want[i]), total: tot, free: fr }
         k = k + 1
     }

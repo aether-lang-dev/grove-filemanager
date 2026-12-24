@@ -4,9 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1025.0.
-**[4205]** is mended in [aether#4205](https://github.com/aether-lang-dev/aether/pull/4205),
-which is not in a release yet.
+Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1027.0.
 
 ## Aether
 
@@ -20,9 +18,7 @@ which is not in a release yet.
 - **A file's date cannot be set.** A copy, and what comes out of a tar that is being
   browsed, is dated now. Synchronise therefore reads two files of one size when their
   dates differ. Wanted: `fs.set_mtime(path, seconds)`, and `fs.copy` able to keep it.
-- **No size on the disk, and no date of making, in `fs.Stat`.** The disk map shows a
-  sparse file far bigger than it is, and there can be no Created column. The first is
-  in **[4205]**.
+- **No date of making in `fs.Stat`**, so there can be no Created column.
 - **`fs.copy_tree` stumbles on links**: one to a file is copied as the file, and one
   to a folder stops the copy. Attributes stay behind. Grove has its own (`copying`).
 - **`fs.mount_options` leaves out `nobrowse`**, which is how a Mac marks the volumes
@@ -41,28 +37,14 @@ which is not in a release yet.
   see that it is under a gigabyte. A file in several parts is refused. Wanted: a
   streaming inflate, or `gzip_inflate_max(data, max)`.
 
-### Windows
-
-- **[4205] Text is read in the machine's old code page**, so `café.txt` cannot be
-  opened: the release has no `aether_manifest.o`. Grove's `build.sh` makes it and links
-  it. For the unit specs it has to be copied into the toolchain, as
-  `lib/aether_manifest.o`, after each release and before the first `ae run`. aether-ui's
-  `build.sh` does not link it either.
-- **[4205] `fs.statvfs` always fails**, so how full a drive is, is not known.
-- **[4205] `fs.file_stat` follows a link.** Grove uses `fs.stat` (`pathname.look`).
-- **[4205] `os.spawn_detached` of PowerShell does nothing and says nothing.** Grove
-  starts it through `conhost.exe --headless`.
-- **[4205] `fs.path_dirname("C:/a")` is `C:`**; and on every system it and
-  `path_basename` cut at a backslash, which on a Unix is a letter. `app/pathname` has
-  its own.
-
 ### The language
 
-- **[4205] A variable called `linux` does not build on Linux**, where gcc has it defined
-  as 1. Tried again on 0.1025.0.
 - **A name passed on can be taken for another module's.** With an `undo` that `session`
   had imported and exported, `session.undo(a)` was compiled as `ui.undo`. Two small
   modules do not show it. Hence `undo_last` and `put_back_picked`.
+- **A closure that assigns to a `_name` its function has too crashes** when it runs, if
+  that is a string: `_e = one()` outside, and again in `|| { … }`. With `e` for `_e` it
+  works. (0.1025.0 and 0.1027.0.) Grove gives the inner one another name.
 - **Sorting 100,000 names downwards takes three times as long as upwards** (379 ms and
   121): the composite key cannot run down a column of text. It is on a worker. This
   one is Grove's own to mend.
@@ -102,8 +84,8 @@ which is not in a release yet.
 - **On Linux an icon in a cell is as big as its picture**, not the size `cell_icon`
   was given: 34 for 17. So Grove's are made at 17 there, and are soft on a sharp screen.
 - **A changed icon is a new picture each time**: jumping a screenful in a folder of
-  mixed kinds takes 11 ms on an M6 (1.3 with no icons), and about 400 on the Windows
-  lab machine (79). Wanted: the same bytes decoded once.
+  mixed kinds takes 11 ms on an M6 (1.3 with no icons), and 207 on the Windows
+  lab machine (36, and 40 with icons on a canvas). Wanted: the same bytes decoded once.
 - **Hiding `datagrid_widget(g)` does not give up its room.** Grove hides a box round it.
 - **`ui.tabs()` is fixed once built**: no adding, removing, renaming or moving. The tab
   strip is a row of `each`, with `reorderable` over it.
@@ -112,6 +94,9 @@ which is not in a release yet.
 
 ### Pictures and looks
 
+- **Its `build.sh` does not link the manifest that makes a Windows program read its
+  text as UTF-8**, as `ae build` does, and then `café.txt` cannot be opened. Grove's
+  own `build.sh` passes it in.
 - **The system's icon for a file only comes as a widget**, not a picture to draw, so
   the icons are Grove's own. Wanted: `file_icon_rgba(path, size)`.
 - **No thumbnail from the system.** Grove decodes the whole picture, which is slower for

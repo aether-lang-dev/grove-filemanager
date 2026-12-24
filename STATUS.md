@@ -10,7 +10,7 @@ dialogue.
 
 ## 1. Where the plan stands
 
-Steps 1–10 of PLAN.md §7 are done; each ended green, with screenshots
+The steps below were PLAN.md §7; each ended green, with screenshots
 looked at, a `PROGRESS.md` entry and a commit:
 
 1. The skeleton: one folder, one details view, the model behind it.
@@ -83,7 +83,7 @@ What is left, in the plan's order:
   on 2026-12-23. So did a theme editor. Not landed: the
   animations that explain something, the last 10%.
 
-Suite on 2026-12-24: **348 unit specs and 305 window specs**, on a Mac.
+Suite on 2026-12-24: **350 unit specs and 305 window specs**, on a Mac.
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
@@ -92,10 +92,8 @@ Windows: builds and runs, and its specs are green (`PROGRESS.md`, "Windows");
 not yet looked at on a screen. Use an MSYS2
 MINGW64 shell.
 
-Aether: 0.1025.0 or later, as released. What Grove calls has been there since
-0.1020.0, the first with
-[aether#4171](https://github.com/aether-lang-dev/aether/pull/4171); 0.1025.0
-mends programs built with GCC 15 and 16, as on Linux. `build.sh`
+Aether: 0.1027.0 or later, as released: it mends a good deal on Windows, and the
+settings file is `std.recoverable`'s to keep. `build.sh`
 uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was
 built here from its commit, before the release.)
 

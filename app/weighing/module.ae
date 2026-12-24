@@ -14,7 +14,7 @@
 exports(
     Tree, tree_new, tree_walk, tree_settle, tree_copy, tree_free, tree_again,
     tree_name, tree_path, tree_find, tree_near, tree_kinds, tree_under,
-    KindSum, NONE
+    KindSum, NONE, weight
 )
 
 import std.string
@@ -128,6 +128,18 @@ tree_free(t: *Tree) {
     if t.names != null { free(t.names) }
     if t.links != null { set.free(t.links) }
     heap.free(t)
+}
+
+// What a file weighs: its length, or the room it takes when that is less, as for
+// one with holes in it, one the disk has compressed, or one that is only in the
+// cloud. Not asked of a small one: some disks say 0 for those, and for one that
+// was only just written.
+const SMALL = 1048576
+
+weight(st: fs.Stat) -> long {
+    if st.size < 0 { return 0 }
+    if st.size > SMALL && st.allocated > 0 && st.allocated < st.size { return st.allocated }
+    return st.size
 }
 
 put(t: *Tree, parent: int, name: string, dir: int, size: long, kind: int) -> int {
@@ -254,7 +266,7 @@ read(t: *Tree, seen: ptr, d: int, known: ptr) {
             if t.dir[j] == isdir {
                 map.map_remove(known, name)
                 // One counted by another name stays at nothing.
-                if isdir == 0 && st.nlink <= 1 && t.size[j] != st.size { t.size[j] = st.size; t.changed = 1 }
+                if isdir == 0 && st.nlink <= 1 && t.size[j] != weight(st) { t.size[j] = weight(st); t.changed = 1 }
                 continue
             }
         }
@@ -271,8 +283,7 @@ read(t: *Tree, seen: ptr, d: int, known: ptr) {
         }
         link = 0
         if st.kind == model.KIND_SYMLINK { link = 1 }
-        size = st.size
-        if size < 0 { size = 0 }
+        size = weight(st)
         if st.nlink > 1 && !set.add(t.links, "${st.dev}:${st.ino}") { size = 0 }
         _f = put(t, d, name, 0, size, kind_of(t, seen, name, link))
         t.items = t.items + 1
