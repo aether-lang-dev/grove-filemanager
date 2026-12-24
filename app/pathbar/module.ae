@@ -176,7 +176,6 @@ row(b: *Bar, label: string, to: string, i: int) {
     _h = ui.style_height(r, ROW)
     w = btn(r as int, "${mark}${label}") callback { path_bar_go(b, to) }
     _f = ui.style_flat(w)
-    looks.dress(w, "place")
     rest = hstack(r as int, 0) { }
     _h2 = ui.style_height(rest, ROW)
     ui.style_weight(rest, 1)

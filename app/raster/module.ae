@@ -1,0 +1,199 @@
+// raster — a small drawing kept as pixels, and as a PNG to hand to the toolkit.
+//
+// Lines, corners and discs on a square that is clear to begin with, each edge
+// softened by looking at sixteen points in every pixel. It is for the icons in
+// a list, which a cell takes as a picture's bytes: drawn here they are the
+// same on every system, and clear where nothing is drawn.
+
+exports(
+    Raster, raster_new, raster_start, raster_line, raster_fill, raster_stroke,
+    raster_disc, raster_png, raster_at
+)
+
+import std.string
+import std.hash
+import std.zlib
+
+const POINTS = 32          // as many corners as any one shape has
+
+const INSIDE = 0           // what a shape is: all it goes round, its line, or
+const LINE = 1             // its line and the way back to the start
+const RING = 2
+
+struct Raster {
+    side: int
+    px: int[]              // red, green, blue and how solid, 0 to 255
+    xs: float[]
+    ys: float[]
+    n: int
+}
+
+raster_new(side: int) -> *Raster {
+    r = heap.new(Raster)
+    r.side = side
+    r.px = make([]int, side * side * 4)
+    for (i = 0; i < r.px.len; i++) { r.px[i] = 0 }
+    r.xs = make([]float, POINTS)
+    r.ys = make([]float, POINTS)
+    r.n = 0
+    return r
+}
+
+raster_start(r: *Raster, x: float, y: float) {
+    r.n = 0
+    raster_line(r, x, y)
+}
+
+raster_line(r: *Raster, x: float, y: float) {
+    if r.n >= POINTS { return }
+    r.xs[r.n] = x
+    r.ys[r.n] = y
+    r.n = r.n + 1
+}
+
+// What the line goes round.
+raster_fill(r: *Raster, rgb: int) {
+    paint(r, rgb, 0.0, INSIDE)
+}
+
+// The line itself, round at its ends and corners.
+raster_stroke(r: *Raster, rgb: int, thick: float, closed: int) {
+    if closed == 1 { paint(r, rgb, thick / 2.0, RING) } else { paint(r, rgb, thick / 2.0, LINE) }
+}
+
+raster_disc(r: *Raster, x: float, y: float, by: float, rgb: int) {
+    raster_start(r, x, y)
+    paint(r, rgb, by, LINE)
+}
+
+// Is the point inside? A line from it to the right crosses the edge an odd
+// number of times if it is.
+within(r: *Raster, x: float, y: float) -> int {
+    odd = 0
+    j = r.n - 1
+    for (i = 0; i < r.n; i++) {
+        if (r.ys[i] > y) != (r.ys[j] > y) {
+            if x < (r.xs[j] - r.xs[i]) * (y - r.ys[i]) / (r.ys[j] - r.ys[i]) + r.xs[i] { odd = 1 - odd }
+        }
+        j = i
+    }
+    return odd
+}
+
+hit(r: *Raster, how: int, most: float, x: float, y: float) -> int {
+    if how == INSIDE { return within(r, x, y) }
+    return near(r, x, y, most, how == RING)
+}
+
+near(r: *Raster, x: float, y: float, most: float, closed: int) -> int {
+    if r.n == 1 && off(r, 0, 0, x, y) <= most { return 1 }
+    for (i = 1; i < r.n; i++) { if off(r, i - 1, i, x, y) <= most { return 1 } }
+    if closed == 1 && off(r, r.n - 1, 0, x, y) <= most { return 1 }
+    return 0
+}
+
+// How far the point is from the line between two corners, squared.
+off(r: *Raster, a: int, b: int, x: float, y: float) -> float {
+    dx = r.xs[b] - r.xs[a]
+    dy = r.ys[b] - r.ys[a]
+    long2 = dx * dx + dy * dy
+    t = 0.0
+    if long2 > 0.0 { t = ((x - r.xs[a]) * dx + (y - r.ys[a]) * dy) / long2 }
+    if t < 0.0 { t = 0.0 }
+    if t > 1.0 { t = 1.0 }
+    ex = x - r.xs[a] - t * dx
+    ey = y - r.ys[a] - t * dy
+    return ex * ex + ey * ey
+}
+
+// The colour over what is there, where it is hit, and by how much of the
+// pixel. Only looked at round the corners it has, and `more` beyond them.
+paint(r: *Raster, rgb: int, more: float, how: int) {
+    if r.n == 0 { return }
+    x0 = r.xs[0]; x1 = r.xs[0]; y0 = r.ys[0]; y1 = r.ys[0]
+    for (i = 1; i < r.n; i++) {
+        if r.xs[i] < x0 { x0 = r.xs[i] }
+        if r.xs[i] > x1 { x1 = r.xs[i] }
+        if r.ys[i] < y0 { y0 = r.ys[i] }
+        if r.ys[i] > y1 { y1 = r.ys[i] }
+    }
+    left = kept((x0 - more) as int - 1, r.side)
+    right = kept((x1 + more) as int + 2, r.side)
+    top = kept((y0 - more) as int - 1, r.side)
+    foot = kept((y1 + more) as int + 2, r.side)
+    for (y = top; y < foot; y++) {
+        for (x = left; x < right; x++) {
+            n = 0
+            for (k = 0; k < 16; k++) {
+                got = hit(r, how, more * more, (x as float) + ((k % 4) as float) * 0.25 + 0.125, (y as float) + ((k / 4) as float) * 0.25 + 0.125)
+                n = n + got
+            }
+            if n > 0 { over(r, (y * r.side + x) * 4, rgb, n * 255 / 16) }
+        }
+    }
+}
+
+kept(v: int, most: int) -> int {
+    if v < 0 { return 0 }
+    if v > most { return most }
+    return v
+}
+
+over(r: *Raster, at: int, rgb: int, a: int) {
+    under = r.px[at + 3] * (255 - a) / 255
+    all = a + under
+    r.px[at] = (((rgb >> 16) & 255) * a + r.px[at] * under) / all
+    r.px[at + 1] = (((rgb >> 8) & 255) * a + r.px[at + 1] * under) / all
+    r.px[at + 2] = ((rgb & 255) * a + r.px[at + 2] * under) / all
+    r.px[at + 3] = all
+}
+
+// A pixel, as 0xAARRGGBB in a long.
+raster_at(r: *Raster, x: int, y: int) -> long {
+    at = (y * r.side + x) * 4
+    return ((r.px[at + 3] as long) << 24) | ((r.px[at] << 16) | (r.px[at + 1] << 8) | r.px[at + 2]) as long
+}
+
+// ── The PNG ──────────────────────────────────────────────────────────
+
+// Its bytes and how many, or none and what went wrong.
+raster_png(r: *Raster) -> (byte[], int, string) {
+    row = r.side * 4 + 1
+    raw = make([]byte, row * r.side)
+    for (y = 0; y < r.side; y++) {
+        raw[y * row] = 0 as byte
+        for (i = 0; i < r.side * 4; i++) { raw[y * row + 1 + i] = r.px[y * r.side * 4 + i] as byte }
+    }
+    packed, n, err = zlib.deflate(raw[0..row * r.side], 9)
+    if string.length(err) > 0 { return make([]byte, 0), 0, err }
+    out = make([]byte, n + 57)
+    mark = [137, 80, 78, 71, 13, 10, 26, 10]
+    for (i = 0; i < 8; i++) { out[i] = mark[i] as byte }
+    head = make([]byte, 13)
+    number(head, 0, r.side)
+    number(head, 4, r.side)
+    head[8] = 8 as byte
+    head[9] = 6 as byte
+    head[10] = 0 as byte
+    head[11] = 0 as byte
+    head[12] = 0 as byte
+    at = chunk(out, 8, "IHDR", head[0..13], 13)
+    at = chunk(out, at, "IDAT", string.bytes(packed)[0..n], n)
+    at = chunk(out, at, "IEND", head[0..0], 0)
+    return out, at, ""
+}
+
+number(b: byte[], at: int, v: int) {
+    b[at] = ((v >> 24) & 255) as byte
+    b[at + 1] = ((v >> 16) & 255) as byte
+    b[at + 2] = ((v >> 8) & 255) as byte
+    b[at + 3] = (v & 255) as byte
+}
+
+chunk(b: byte[], at: int, name: string, what: byte[], n: int) -> int {
+    number(b, at, n)
+    for (i = 0; i < 4; i++) { b[at + 4 + i] = string.char_at(name, i) as byte }
+    for (i = 0; i < n; i++) { b[at + 8 + i] = what[i] }
+    number(b, at + 8 + n, (hash.crc32(b[at + 4..at + 8 + n]) & 0xffffffff) as int)
+    return at + 12 + n
+}

@@ -169,6 +169,8 @@ struct Shared {
     tag_cache: ptr         // path -> tags as read; emptied by every load
     folder_sizes: int      // 1 to add up what is in every folder shown
     file_icons: int        // 1 for an icon in front of every name
+    icon_pics: string[]    // each kind of icon as a cell takes it, "" until wanted
+    icon_accent: int       // the colour their folders are
     thumbnails: int        // 1 for pictures as themselves among the icons
     keys: *keying.Keys     // which command has which key
     kept_keys: string[]    // what a person changed, as the settings had it
@@ -341,8 +343,6 @@ struct App {
     loading: int
     load_err: string
     tab_plus: ui.Widget    // the button that opens one more
-    heads: int             // a bit for each column whose header the grid has asked for
-    heads_new: int         // 1 when one of them is new, and has not our colours yet
     held: ptr              // while the rows change: what was selected, by path
     drop_row: int          // the folder's row files would be dropped on, or -1
     due: string[]          // to be selected once the folder is listed
@@ -425,12 +425,6 @@ struct App {
     flow_w: int            // what it was laid out for
     flow_look: int
     grid_box: ui.Widget    // what the rows are in, to hide it by
-    icon_float: ui.Widget  // what the icons are drawn in, over the names, and
-    icon_canvas: int       // its canvas: see iconstrip
-    icon_top: int          // the row it starts at, and its size
-    icon_last: int         // the last row the grid has asked the name of
-    icon_w: int
-    icon_h: int
     map: ptr               // the *diskmap.Map the last draws, or null
     map_box: ui.Widget     // and what it is in
     listed: int            // how many times its folder has been read
@@ -485,6 +479,8 @@ shared_new() -> *Shared {
     s.tag_cache = map.map_new()
     s.folder_sizes = 0
     s.file_icons = 1
+    s.icon_pics = make([]string, 0)
+    s.icon_accent = 0
     s.thumbnails = 1
     s.keys = keying.keys_new()
     s.kept_keys = make([]string, 0)
@@ -601,8 +597,6 @@ app_new(path: string, shared: *Shared) -> *App {
     a.load_err = ""
     a.held = null
     a.tab_plus = ui.NO_WIDGET
-    a.heads = 0
-    a.heads_new = 0
     a.drop_row = -1
     a.due = make([]string, 0)
     a.due_quiet = 0
@@ -662,12 +656,6 @@ app_new(path: string, shared: *Shared) -> *App {
     a.flow_stale = 0
     a.flow_w = 0
     a.flow_look = -1
-    a.icon_float = ui.NO_WIDGET
-    a.icon_canvas = 0
-    a.icon_top = -1
-    a.icon_last = -1
-    a.icon_w = 0
-    a.icon_h = 0
     a.map = null
     a.grid_box = ui.NO_WIDGET
     a.map_box = ui.NO_WIDGET

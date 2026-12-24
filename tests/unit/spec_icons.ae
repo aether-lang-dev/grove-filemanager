@@ -1,6 +1,7 @@
 // spec_icons — which icon a file gets, by its name and what it is.
 
 import std.spec
+import std.string
 import model
 import icons
 
@@ -49,6 +50,18 @@ main() {
                     spec.assert_true(icons.icon_name(j) != icons.icon_name(k), "${icons.icon_name(k)} twice")
                 }
             }
+        }
+    }
+    spec.describe(fw, "the icon as a picture") {
+        spec.it("is one of its own for every kind, and the folder is in the accent") callback {
+            for (k = 0; k < icons.ICONS; k++) {
+                one = icons.icon_picture(k, 34, 0x3b82f6)
+                spec.assert_true(string.starts_with(one, "iVBORw0KGgo") == 1, "${icons.icon_name(k)} is a PNG")
+                for (j = 0; j < k; j++) {
+                    spec.assert_true(string.equals(one, icons.icon_picture(j, 34, 0x3b82f6)) == 0, "${icons.icon_name(k)} is not ${icons.icon_name(j)}")
+                }
+            }
+            spec.assert_true(string.equals(icons.icon_picture(icons.FOLDER, 34, 0x3b82f6), icons.icon_picture(icons.FOLDER, 34, 0xd6418a)) == 0, "a folder of another colour")
         }
     }
     return spec.run_summary(fw)

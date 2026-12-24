@@ -2,7 +2,7 @@
 //
 // A grid whose cells are the files: it scrolls, hears the pointer and the
 // keys, and holds the names for whoever reads the window without seeing it.
-// Over it lies one canvas, as iconstrip has, and that is what is seen: the
+// Over it lies one canvas, and that is what is seen: the
 // icons and names, two lines of each. The pointer goes through it.
 //
 // What asks a pane for "the grid" asks here, for it may be this one.

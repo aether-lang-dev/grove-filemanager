@@ -6,12 +6,14 @@
 // accent's colour. Nothing here knows about the app or the listing.
 
 exports(
-    icon_kind, icon_draw, icon_name, ICONS,
+    icon_kind, icon_draw, icon_picture, icon_name, ICONS,
     FOLDER, LINK, PAGE, TEXT, CODE, PDF, SHEET, SLIDES,
     PICTURE, SOUND, FILM, ARCHIVE, FONT, PROGRAM, DEVICE
 )
 
 import std.string
+import std.encoding
+import raster
 import ui
 import model
 
@@ -101,6 +103,7 @@ struct Pen {
     x: float
     y: float
     k: float
+    r: *raster.Raster      // null when it is the canvas that is drawn on
 }
 
 const WHITE = 0xffffff
@@ -109,7 +112,20 @@ const EDGE = 0x8a94a0
 
 // One, `size` across, its top left at x, y. `accent` colours the folders.
 icon_draw(c: int, kind: int, x: float, y: float, size: float, accent: int) {
-    p = Pen { c: c, x: x, y: y, k: size / 24.0 }
+    draw(Pen { c: c, x: x, y: y, k: size / 24.0, r: null }, kind, accent)
+}
+
+// The same as a PNG in base64, which is what a grid's cell takes. "" when it
+// cannot be made.
+icon_picture(kind: int, side: int, accent: int) -> string {
+    r = raster.raster_new(side)
+    draw(Pen { c: 0, x: 0.0, y: 0.0, k: side / 24.0, r: r }, kind, accent)
+    b, n, err = raster.raster_png(r)
+    if string.length(err) > 0 { return "" }
+    return encoding.base64_encode_padded(b[0..n])
+}
+
+draw(p: Pen, kind: int, accent: int) {
     if kind == FOLDER { folder(p, accent); return }
     if kind == PICTURE { tile(p, 0x2f9e78); hills(p); return }
     if kind == SOUND { tile(p, 0xd6418a); note(p); return }
@@ -166,8 +182,11 @@ page(p: Pen) {
     outline(p)
     full(p, 0xfbfcfd)
     outline(p)
-    ui.canvas_close_path(p.c)
-    ui.canvas_stroke_cj(p.c, red(EDGE), green(EDGE), blue(EDGE), 1.0, 1.2 * p.k, 0, 1)
+    if p.r != null { raster.raster_stroke(p.r, EDGE, 1.2 * p.k, 1) }
+    else {
+        ui.canvas_close_path(p.c)
+        ui.canvas_stroke_cj(p.c, red(EDGE), green(EDGE), blue(EDGE), 1.0, 1.2 * p.k, 0, 1)
+    }
     from(p, 14.5, 2.5); to(p, 14.5, 7.5); to(p, 19.5, 7.5)
     full(p, EDGE)
 }
@@ -214,22 +233,33 @@ prompt(p: Pen) {
 }
 
 from(p: Pen, x: float, y: float) {
+    if p.r != null { raster.raster_start(p.r, p.x + x * p.k, p.y + y * p.k); return }
     ui.canvas_begin_path(p.c)
     ui.canvas_move_to(p.c, p.x + x * p.k, p.y + y * p.k)
 }
 
-to(p: Pen, x: float, y: float) { ui.canvas_line_to(p.c, p.x + x * p.k, p.y + y * p.k) }
+to(p: Pen, x: float, y: float) {
+    if p.r != null { raster.raster_line(p.r, p.x + x * p.k, p.y + y * p.k); return }
+    ui.canvas_line_to(p.c, p.x + x * p.k, p.y + y * p.k)
+}
 
 full(p: Pen, rgb: int) {
+    if p.r != null { raster.raster_fill(p.r, rgb); return }
     ui.canvas_close_path(p.c)
     ui.canvas_fill(p.c, red(rgb), green(rgb), blue(rgb), 1.0, 0)
 }
 
 box(p: Pen, x: float, y: float, w: float, h: float, rgb: int) {
+    if p.r != null {
+        from(p, x, y); to(p, x + w, y); to(p, x + w, y + h); to(p, x, y + h)
+        full(p, rgb)
+        return
+    }
     ui.canvas_fill_rect(p.c, p.x + x * p.k, p.y + y * p.k, w * p.k, h * p.k, red(rgb), green(rgb), blue(rgb), 1.0)
 }
 
 round(p: Pen, x: float, y: float, r: float) {
+    if p.r != null { raster.raster_disc(p.r, p.x + x * p.k, p.y + y * p.k, r * p.k, WHITE); return }
     ui.canvas_begin_path(p.c)
     ui.canvas_arc(p.c, p.x + x * p.k, p.y + y * p.k, r * p.k, 0.0, 6.2831853)
     ui.canvas_fill(p.c, 1.0, 1.0, 1.0, 1.0, 0)
@@ -237,6 +267,7 @@ round(p: Pen, x: float, y: float, r: float) {
 
 line3(p: Pen, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float, rgb: int, thick: float) {
     from(p, x1, y1); to(p, x2, y2); to(p, x3, y3)
+    if p.r != null { raster.raster_stroke(p.r, rgb, thick * p.k, 0); return }
     ui.canvas_stroke_cj(p.c, red(rgb), green(rgb), blue(rgb), 1.0, thick * p.k, 1, 1)
 }
 

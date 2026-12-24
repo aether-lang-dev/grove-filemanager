@@ -36,7 +36,7 @@ import ui.markdown
 import viewer
 import summing
 import typed
-import iconstrip
+import icons
 import wall
 import flowing
 
@@ -124,29 +124,16 @@ row_style(app: *session.App, row: model.Row) -> string {
     return ""
 }
 
+const ICON = 17            // how big the icon in front of a name is
+
 // ── The grid ─────────────────────────────────────────────────────────
 
 details_grid(app: *session.App) -> ptr {
     g = ui.datagrid(0, session.NCOLS, 0, 0, 0) {
-        // The grid asks for its headings, then its words, then its styles,
-        // each time it is drawn. The icons are drawn on the last row's style,
-        // when it is known which rows it has; with no rows, on the headings.
-        ui.cells() callback |r: int, c: int| {
-            if c == session.C_NAME { app.icon_last = r }
-            return cell_text(app, r, c)
-        }
-        ui.headers() callback |c: int| {
-            if (app.heads & (1 << c)) == 0 { app.heads = app.heads | (1 << c); app.heads_new = 1 }
-            if c == session.C_NAME {
-                app.icon_last = -1
-                if app.nrows == 0 { draw_icons(app) }
-            }
-            return session.col_title(c)
-        }
-        ui.cell_style() callback |r: int, c: int| {
-            if c == session.C_NAME && r == app.icon_last { draw_icons(app) }
-            return cell_style(app, r, c)
-        }
+        ui.cells() callback |r: int, c: int| { return cell_text(app, r, c) }
+        ui.cell_icon(ICON) callback |r: int, c: int| { return cell_icon(app, r, c) }
+        ui.headers() callback |c: int| { return session.col_title(c) }
+        ui.cell_style() callback |r: int, c: int| { return cell_style(app, r, c) }
         ui.on_cell_click() callback |r: int, c: int| {
             click_cell(app, r, c)
         }
@@ -171,7 +158,6 @@ details_grid(app: *session.App) -> ptr {
     // The grid's own colours for its cursor are pale ones, over whatever a
     // cell says: ours are said by cell_style.
     _v = ui.datagrid_set_view_only(g, 1)
-    iconstrip.strip_make(app)
     columns_apply(app)
     _r = ui.datagrid_on_col_resize(g, |_c: int, _w: int| { columns_read(app) })
     _m = ui.datagrid_on_col_move(g, |_from: int, _to: int| { columns_read(app) })
@@ -249,8 +235,28 @@ draw_wall(app: *session.App) {
     })
 }
 
-draw_icons(app: *session.App) {
-    iconstrip.strip_draw(app, |r: int| { return cell_style(app, r, session.C_NAME) })
+// How big one is made: twice what is shown, for a sharp screen. GTK shows a
+// picture as big as it is, whatever it is told (GAPS.md).
+icon_made() -> int {
+    if pathname.mac() + pathname.windows() == 0 { return ICON }
+    return ICON * 2
+}
+
+// The icon in front of a name, as a cell takes it. Each is made once, and
+// again when the accent is another.
+cell_icon(app: *session.App, r: int, c: int) -> string {
+    s = app.shared
+    if c != session.C_NAME || s.file_icons == 0 { return "" }
+    if r < 0 || r >= app.nrows || app.rows[r].kind != model.ROW_ENTRY { return "" }
+    accent = looks.accent_rgb(s.look.accent)
+    if s.icon_pics.len == 0 || s.icon_accent != accent {
+        s.icon_accent = accent
+        s.icon_pics = make([]string, icons.ICONS)
+        for (i = 0; i < icons.ICONS; i++) { s.icon_pics[i] = "" }
+    }
+    k = icons.icon_kind(session.entry_at(app, r))
+    if string.length(s.icon_pics[k]) == 0 { s.icon_pics[k] = icons.icon_picture(k, icon_made(), accent) }
+    return s.icon_pics[k]
 }
 
 // ── The columns ──────────────────────────────────────────────────────
@@ -364,12 +370,7 @@ cell_text(app: *session.App, r: int, c: int) -> string {
 cell_style(app: *session.App, r: int, c: int) -> string {
     if r < 0 || r >= app.nrows { return "" }
     k = app.shared.look
-    // In the middle of its row, where the icon is.
-    plain = "${looks.cell_plain(k)}; vertical-align: middle"
-    if c == session.C_NAME && app.rows[r].kind == model.ROW_ENTRY {
-        by = iconstrip.strip_indent(app)
-        if by > 0 { plain = "${plain}; padding-left: ${by}px" }
-    }
+    plain = looks.cell_plain(k)
     // Files are being held over this folder.
     if r == app.drop_row { return "${plain}; ${looks.cell_drop(k)}" }
     style = plain

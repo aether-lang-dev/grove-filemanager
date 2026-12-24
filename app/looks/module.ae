@@ -38,7 +38,6 @@ struct Look {
     own: int[]             // the user's, by part: PARTS for light, then for dark; -1 is ours
     accent: string         // one of accent_name's, or "#rrggbb"
     dark: int              // what that comes to now
-    buttons: int           // 1 once the buttons had to be coloured
     chosen: int            // 1 once one was picked in the window
     gen: int               // goes up whenever the sheet is put on
     sheet: ptr
@@ -52,7 +51,6 @@ look_new() -> *Look {
     for (i = 0; i < PARTS * 2; i++) { k.own[i] = -1 }
     k.dark = 0
     k.chosen = 0
-    k.buttons = 0
     k.gen = 0
     k.sheet = null
     return k
@@ -331,35 +329,16 @@ make_sheet(k: *Look) -> ptr {
     ui.st_bg(s, "textarea", tint(k, 0xffffff, 0x16181a, 0))
     ui.st_bg(s, "rule", tint(k, 0xccd1db, 0x43484f, 20))
     ui.st_bg(s, "divider", tint(k, 0xd5d9e0, 0x3a3e44, 17))
-    if k.buttons == 1 { make_buttons(k, s) }
     return s
-}
-
-// Buttons are the system's own while it is as light or as dark as this is:
-// they look better than ours, which lose their padding on a Mac (GAPS.md).
-make_buttons(k: *Look, s: ptr) {
-    pair(k, s, "button", 0xdfe1e5, 0x3a3e44)
-    ui.st_radius(s, "button", 6.0)
-    // The sidebar's and the toolbar's have nothing drawn round them.
-    part(k, s, "place", 4)
-    part(k, s, "tool", 2)
-    if k.dark == 1 {
-        ui.st_hover(s, "button", 0x484d54)
-        ui.st_active(s, "button", 0x565c64)
-        return
-    }
-    ui.st_hover(s, "button", 0xd2d5da)
-    ui.st_active(s, "button", 0xc4c8cf)
 }
 
 // Work out what the look comes to and put it on everything there is, and on
 // everything made from now on. Grids are to be drawn again after.
 look_wear(k: *Look) {
+    // Buttons, fields and scroll bars are the system's own, and go with it.
+    want = mode_name(k.mode)
+    if string.equals(ui.chosen_appearance(), want) == 0 { _s = ui.set_appearance(want) }
     k.dark = ui.is_dark_mode()
-    if k.mode == LIGHT { k.dark = 0 }
-    if k.mode == DARK { k.dark = 1 }
-    // Once they have been coloured there is no taking it off.
-    if k.dark != ui.is_dark_mode() { k.buttons = 1 }
     was = k.sheet
     k.sheet = make_sheet(k)
     k.gen = k.gen + 1
@@ -373,8 +352,7 @@ look_set(k: *Look, mode: int, accent: string) {
     look_wear(k)
 }
 
-// A grid's headers colour themselves when they are made: once the columns
-// have changed, they are given ours again.
+// What was made after the sheet was put on is given it: a window of its own.
 look_refresh(k: *Look, w: ui.Widget) {
     if k.sheet == null || w == ui.NO_WIDGET { return }
     ui.apply_styles(w, k.sheet)

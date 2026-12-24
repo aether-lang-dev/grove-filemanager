@@ -1321,3 +1321,20 @@ beside the tabs that are there, so nothing is lost by it (a set in the Tab menu
 takes their place, as before); a folder that is open already is not opened twice,
 and one that is not there now is said and skipped. They follow a folder that is
 renamed or moved. Bookmarks were already put in order by dragging.
+
+## Icons in the rows, and a dark that is dark all over (2026-12-24)
+
+With aether-ui `4ef6c2d8`:
+
+- **The file icons are in the cells.** They were on a canvas floating over the
+  Name column, drawn again whenever the grid was; `iconstrip` is gone. A cell takes
+  a picture's bytes, so `raster` draws the same lines into pixels and `icons` makes
+  a PNG of them, once for each kind. It is all Aether, needs no window, and is clear
+  round the icon on every system.
+- **Dark and Light are the whole window's.** Buttons, scroll bars, fields and their
+  hints go with the look that was picked; on a light desktop they used to stay
+  light, and the buttons Grove coloured itself lost their padding on a Mac.
+- Gone with that: our own button colours, colouring the headers again, putting a
+  toolbar picture back after a change of look, and centring every cell by hand.
+
+Specs: `spec_raster`, and `spec_icons` in both places.

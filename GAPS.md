@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-24, against aether-ui `6ab7fbe0` and Aether 0.1025.0.
+Looked at again on 2026-12-24, against aether-ui `4ef6c2d8` and Aether 0.1025.0.
 **[4205]** is mended in [aether#4205](https://github.com/aether-lang-dev/aether/pull/4205),
 which is not in a release yet.
 
@@ -99,13 +99,15 @@ which is not in a release yet.
 
 ### Grids, tabs and panes
 
-- **A filling grid stays as tall as its rows** when its room is taller: 545 in 656, and
+- **A filling grid stays as tall as its rows** when its room is taller (mended, and not
+  on aether-ui's `main` yet): 545 in 656, and
   still 545 after the window grows by 100. `spec_window` has it as a skipped test,
   tried again today.
-- **A grid's selection and header colours are fixed, and light.** Grove says its own
-  through `cell_style`, and colours the headers again when the columns change.
-- **A picture in a cell is always in the middle**, so it cannot go before a name. The
-  file icons are on a canvas that floats over the column.
+- **On Linux an icon in a cell is as big as its picture**, not the size `cell_icon`
+  was given: 34 for 17. So Grove's are made at 17 there, and are soft on a sharp screen.
+- **A changed icon is a new picture each time**: jumping a screenful in a folder of
+  mixed kinds takes 11 ms on an M6, and 1.3 with no icons. Wanted: the same bytes
+  decoded once.
 - **Hiding `datagrid_widget(g)` does not give up its room.** Grove hides a box round it.
 - **`ui.tabs()` is fixed once built**: no adding, removing, renaming or moving. The tab
   strip is a row of `each`, with `reorderable` over it.
@@ -120,12 +122,6 @@ which is not in a release yet.
   a camera's, and may fetch one that is only in the cloud (not tried). Wanted:
   `image_thumbnail(path, max_px)`.
 - **There is no asking how many pixels a point has.** The disk map draws two.
-- **An app cannot choose the window's appearance.** With Dark chosen on a light desktop,
-  scroll bars and a field's hint stay light.
-- **On a Mac a coloured button loses its padding, and colouring its words brings them
-  back over its picture.** `looks` and `glyphs` work round both. On Linux
-  `button_set_content` with the face a button has already ends the app; `glyphs` does
-  it on a Mac only. Reported 2026-12-24.
 - **A button's words cannot be put to the left.** The sidebar's rows are a button and a
   space that is clicked for the same thing.
 - **A label has one kind of word in it.** `ui.markdown` makes one for each run, so the

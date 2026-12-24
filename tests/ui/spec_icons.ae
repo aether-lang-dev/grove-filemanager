@@ -11,31 +11,17 @@ import uidriver
 
 at(p: string) -> string { return "${os_getenv("GROVE_FIXTURE")}/${p}" }
 
-// The canvas they are on: its number, or its place or size.
-strip(f: string) -> int {
-    v, _e = json.parse(uidriver.get_body("/widgets"))
-    n = 0
-    for (i = 0; i < json.json_array_size(v) && n == 0; i++) {
-        w = json.json_array_get_raw(v, i)
-        if string.equals(uidriver.field_str(w, "a11y_name"), "icons") == 1 && uidriver.field_int(w, "h") > 60 {
-            n = uidriver.field_int(w, f)
-        }
-    }
-    json.json_free(v)
-    return n
-}
+of(id: int, f: string) -> int { return uidriver.widget_int_field_by_id(id, f) }
 
 // The cell a name is in: right of the sidebar and below the headings.
 cell(t: string) -> int {
-    x = strip("x")
-    y = strip("y")
     for (k = 0; k < 20; k++) {
         v, _e = json.parse(uidriver.get_body("/widgets"))
         n = 0
         for (i = 0; i < json.json_array_size(v); i++) {
             w = json.json_array_get_raw(v, i)
             if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
-            if uidriver.field_int(w, "x") >= x && uidriver.field_int(w, "y") >= y { n = uidriver.field_int(w, "id") }
+            if uidriver.field_int(w, "x") > 225 && uidriver.field_int(w, "y") > 150 && uidriver.field_int(w, "x") < 1200 { n = uidriver.field_int(w, "id") }
         }
         json.json_free(v)
         if n != 0 { return n }
@@ -44,46 +30,37 @@ cell(t: string) -> int {
     return 0
 }
 
-of(id: int, f: string) -> int { return uidriver.widget_int_field_by_id(id, f) }
-
-// What is drawn `x` pixels along, half way down that name's row: "blue",
-// "green", "grey" or "none".
-drawn(t: string, x: int) -> string {
-    id = cell(t)
-    if id == 0 { return "no ${t}" }
-    y = of(id, "y") + of(id, "h") / 2 - strip("y")
-    v, _e = json.parse(uidriver.get_body("/canvas/${strip("canvas")}/pixel?x=${x}&y=${y}&w=${strip("w")}&h=${strip("h")}"))
-    p = uidriver.field_int(v, "pixel")
+// The picture in the box of that cell, 0 for none.
+icon(t: string) -> int {
+    box = of(cell(t), "parent")
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "image") == 1 && uidriver.field_int(w, "parent") == box { n = uidriver.field_int(w, "id") }
+    }
     json.json_free(v)
-    b = p & 255
-    g = (p >> 8) & 255
-    r = (p >> 16) & 255
-    if b > r + 40 && b > g + 30 { return "blue" }
-    if g > r + 40 && g > b { return "green" }
-    if r + g + b == 0 || r + g + b > 740 { return "none" }
-    return "grey"
+    return n
 }
 
-// The same, given a moment to be drawn.
-soon(t: string, x: int, want: string) -> string {
-    got = ""
+// The same, given a moment: 1 when there is one, or none, as wanted.
+soon(t: string, want: int) -> int {
     for (i = 0; i < 20; i++) {
-        got = drawn(t, x)
-        if string.equals(got, want) == 1 { return got }
+        if (icon(t) != 0) == want { return 1 }
         sleep(100)
     }
-    return got
+    return 0
 }
 
 // The widget a real press on that row's icon would reach.
 under_icon(t: string) -> int {
-    id = cell(t)
-    x = strip("x") + 12
-    y = of(id, "y") + of(id, "h") / 2
+    n = icon(t)
+    x = of(n, "x") + of(n, "w") / 2
+    y = of(n, "y") + of(n, "h") / 2
     v, _e = json.parse(uidriver.get_body("/window/pick?x=${x}&y=${y}"))
-    n = uidriver.field_int(v, "handle")
+    got = uidriver.field_int(v, "handle")
     json.json_free(v)
-    return n
+    return got
 }
 
 state_has(t: string) -> int {
@@ -98,21 +75,24 @@ state_has(t: string) -> int {
 main() {
     fw = spec.init()
     uidriver.wait_server()
-    for (i = 0; i < 40 && strip("canvas") == 0; i++) { sleep(100) }
-
     spec.describe(fw, "the icons in front of the names") {
-        spec.it("are the folder's and the file's own") callback {
-            spec.assert_str_eq(soon("Documents", 8, "blue"), "blue", "a folder is the accent's colour")
-            spec.assert_str_eq(soon("photo.png", 8, "green"), "green", "a picture")
-            spec.assert_true(cell("README.md") != 0, "and a name is still only the name")
+        spec.it("are in every row, before the name and half way down") callback {
+            spec.assert_eq(soon("Documents", 1), 1, "a folder's")
+            spec.assert_eq(soon("photo.png", 1), 1, "a file's")
+            n = icon("photo.png")
+            c = cell("photo.png")
+            spec.assert_eq(of(n, "w"), 17, "as wide")
+            spec.assert_eq(of(n, "h"), 17, "as high")
+            spec.assert_true(of(n, "x") < of(c, "x") + 10, "at the left")
+            off = of(n, "y") + 8 - of(c, "y") - of(c, "h") / 2
+            spec.assert_true(off > -3 && off < 3, "in the middle: ${off} off")
         }
         spec.it("let the pointer through to the row") callback {
-            spec.assert_eq(under_icon("Documents"), cell("Documents"), "a press on the icon is one on the name")
-            spec.assert_eq(under_icon("notes.txt"), cell("notes.txt"), "and further down")
+            spec.assert_true(under_icon("Documents") != icon("Documents"), "a press on it is not its own")
+            spec.assert_eq(under_icon("notes.txt"), cell("notes.txt"), "it is the name's")
         }
-        spec.it("follow the rows when they are scrolled") callback {
+        spec.it("are there when the rows are scrolled, and back") callback {
             for (i = 10; i < 60; i++) { fs.write(at("many ${i}.txt"), "") }
-            fs.mkdir_p(at("Documents/in"))
             uidriver.window_key("Primary+R")
             sleep(800)
             uidriver.post_ok("/widget/${cell("Documents")}/click", "pick one")
@@ -121,31 +101,20 @@ main() {
             uidriver.window_key("Up")
             sleep(300)
             spec.assert_eq(uidriver.widget_id_by_text("app.py"), 0, "the top is out of sight")
-            spec.assert_str_eq(soon("photo.png", 8, "green"), "green", "the picture's went with it")
+            spec.assert_eq(soon("photo.png", 1), 1, "the picture's went with it")
             uidriver.window_key("Home")
             sleep(500)
-            spec.assert_str_eq(soon("Documents", 8, "blue"), "blue", "and back")
+            spec.assert_eq(soon("Documents", 1), 1, "and back")
         }
         spec.it("go when they are not wanted, and that is remembered") callback {
             uidriver.menu_activate_item("File Icons")
             spec.assert_eq(state_has("\"file_icons\":0"), 1, "off")
-            spec.assert_str_eq(soon("Documents", 8, "none"), "none", "nothing drawn")
+            spec.assert_eq(soon("Documents", 0), 1, "none")
         }
         spec.it("come back when they are") callback {
             uidriver.menu_activate_item("File Icons")
             spec.assert_eq(state_has("\"file_icons\":1"), 1, "on again")
-            spec.assert_str_eq(soon("Documents", 8, "blue"), "blue", "drawn again")
-        }
-        spec.it("are gone from a folder with nothing in it") callback {
-            uidriver.post_ok("/widget/${cell("Empty Folder")}/click", "pick it")
-            y = of(cell("Documents"), "y") + 12 - strip("y")
-            c = strip("canvas")
-            uidriver.window_key("Return")
-            sleep(800)
-            v, _e = json.parse(uidriver.get_body("/canvas/${c}/pixel?x=8&y=${y}&w=22&h=600"))
-            p = uidriver.field_int(v, "pixel") & 0xffffff
-            json.json_free(v)
-            spec.assert_true(p == 0 || p == 0xffffff, "none left behind")
+            spec.assert_eq(soon("Documents", 1), 1, "there again")
         }
     }
     return spec.run_summary(fw)

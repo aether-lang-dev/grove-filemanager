@@ -1,0 +1,79 @@
+// spec_raster — a drawing in pixels: what is inside, what is out, and the PNG.
+
+import std.spec
+import std.string
+import std.zlib
+import raster
+
+solid(r: *raster.Raster, x: int, y: int) -> int { return (raster.raster_at(r, x, y) >> 24) as int }
+
+square(r: *raster.Raster, a: float, b: float) {
+    raster.raster_start(r, a, a)
+    raster.raster_line(r, b, a)
+    raster.raster_line(r, b, b)
+    raster.raster_line(r, a, b)
+}
+
+number(b: byte[], at: int) -> int {
+    return ((b[at] & 255) << 24) | ((b[at + 1] & 255) << 16) | ((b[at + 2] & 255) << 8) | (b[at + 3] & 255)
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "a drawing in pixels") {
+        spec.it("is clear until something is drawn, and then only there") callback {
+            r = raster.raster_new(10)
+            square(r, 2.0, 7.5)
+            raster.raster_fill(r, 0x112233)
+            spec.assert_eq(solid(r, 1, 1), 0, "outside")
+            spec.assert_true(raster.raster_at(r, 4, 4) == 0xff112233, "inside")
+            half = solid(r, 7, 4)
+            spec.assert_true(half > 110 && half < 145, "the edge is half there: ${half}")
+        }
+        spec.it("has a line only as wide as it was asked for, and a disc that is round") callback {
+            r = raster.raster_new(20)
+            square(r, 4.0, 16.0)
+            raster.raster_stroke(r, 0xffffff, 2.0, 1)
+            spec.assert_eq(solid(r, 4, 10), 255, "on it")
+            spec.assert_eq(solid(r, 10, 10), 0, "in the middle of it")
+            spec.assert_eq(solid(r, 3, 10), 255, "to either side")
+            spec.assert_eq(solid(r, 1, 10), 0, "and no more")
+            d = raster.raster_new(20)
+            raster.raster_disc(d, 10.0, 10.0, 6.0, 0xffffff)
+            spec.assert_eq(solid(d, 10, 10), 255, "the middle")
+            spec.assert_eq(solid(d, 4, 4), 0, "no corners")
+        }
+        spec.it("puts one colour over another") callback {
+            r = raster.raster_new(4)
+            square(r, 0.0, 4.0)
+            raster.raster_fill(r, 0x000000)
+            square(r, 0.0, 1.5)
+            raster.raster_fill(r, 0xffffff)
+            spec.assert_true(raster.raster_at(r, 0, 0) == 0xffffffff, "over it")
+            spec.assert_true(raster.raster_at(r, 3, 3) == 0xff000000, "beside it")
+            spec.assert_eq(solid(r, 1, 0), 255, "still solid where the two meet")
+        }
+    }
+    spec.describe(fw, "its PNG") {
+        spec.it("holds the same pixels") callback {
+            r = raster.raster_new(6)
+            square(r, 1.0, 5.0)
+            raster.raster_fill(r, 0xff8000)
+            b, n, err = raster.raster_png(r)
+            spec.assert_str_eq(err, "", "made")
+            spec.assert_eq(number(b, 16), 6, "as wide")
+            spec.assert_eq(number(b, 20), 6, "and as high")
+            size = number(b, 33)
+            spec.assert_eq(n, size + 57, "three parts and no more")
+            raw, rn, zerr = zlib.inflate(b[41..41 + size])
+            spec.assert_str_eq(zerr, "", "unpacked")
+            spec.assert_eq(rn, 6 * 25, "all of it")
+            at = 2 * 25 + 1 + 2 * 4
+            spec.assert_eq(string.char_at(raw, at) & 255, 255, "red")
+            spec.assert_eq(string.char_at(raw, at + 1) & 255, 128, "green")
+            spec.assert_eq(string.char_at(raw, at + 3) & 255, 255, "solid")
+            spec.assert_eq(string.char_at(raw, 4) & 255, 0, "and the corner clear")
+        }
+    }
+    return spec.run_summary(fw)
+}

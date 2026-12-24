@@ -975,10 +975,7 @@ run_explorer(c: *Config) {
         // a closure made here captures the locals that outlive it, where
         // one made inside a function would capture its own parameters.
         _atick = ui.timer(150, || { actions_tick(c, shell) })
-        _otick = ui.timer(150, || {
-            ops_tick(shell.shared)
-            heads_tick(shell)
-        })
+        _otick = ui.timer(150, || { ops_tick(shell.shared) })
         _wtick = ui.timer(1000, || { watch_tick(shell) })
         ui.on_file_drop(|paths: ptr, n: int| {
             got = list.list_new()
@@ -1567,7 +1564,6 @@ const SIDE_ROW = 22
 
 side_button(b: Widget) {
     _f = ui.style_flat(b)
-    looks.dress(b, "place")
 }
 
 // A row that goes somewhere, and takes files dropped on it.
@@ -3287,7 +3283,6 @@ tool_button(c: *Config, s: *session.Shared, id: string) {
             ui.onclick() callback { ui.command_fire(h) }
         }
         _f = ui.style_flat(b)
-        looks.dress(b, "tool")
         way = 0
         if string.equals(id, "nav.back") == 1 { way = -1 }
         if string.equals(id, "nav.forward") == 1 { way = 1 }
@@ -3408,18 +3403,6 @@ redraw_all(shell: *session.Shell) {
     // A page has its colours put on as it is drawn.
     a = session.shell_active(shell)
     if a.show_preview == 1 { views.refresh_preview(a) }
-}
-
-// A grid makes its last headers once the window has its size, in the colours
-// they come with.
-heads_tick(shell: *session.Shell) {
-    for (i = 0; i < 2; i++) {
-        a = session.shell_pane(shell, i)
-        if a.heads_new == 0 || a.grid == null { continue }
-        a.heads_new = 0
-        looks.look_refresh(shell.shared.look, ui.datagrid_widget(a.grid))
-        _g = ui.datagrid_refresh(a.grid)
-    }
 }
 
 column_item(c: *Config, shell: *session.Shell, m: int, label: string, id: int) {
