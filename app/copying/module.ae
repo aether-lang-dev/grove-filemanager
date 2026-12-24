@@ -17,7 +17,7 @@
 
 exports(
     Copier, copier_new, copier_free, copier_run, copier_measure, copier_drop,
-    PART, is_part
+    PART, is_part, part_name
 )
 
 import std.string
@@ -60,6 +60,7 @@ struct Copier {
     from: ptr              // the file in hand, or null
     to: ptr
     part: string
+    lane: int              // from 0 to 9: no two at once have the same
     off: long
     buf: ptr
     odd: int               // how many were neither file, folder nor link
@@ -76,6 +77,7 @@ copier_new(src: string, dst: string, away: int) -> *Copier {
     c.ntodo = 0
     c.looked = 0
     c.away = away
+    c.lane = 0
     c.at = 0
     c.total = 0
     c.done = 0
@@ -251,7 +253,7 @@ link_step(c: *Copier, i: int) {
     target, terr = fs.readlink(s.src)
     if string.length(terr) != 0 { fail(c, fs_why(s.src, terr)); return }
     to = string.concat(target, "")
-    c.part = part_name(s.dst)
+    c.part = part_name(s.dst, c.lane)
     err = fs.symlink(to, c.part)
     if string.length(err) != 0 { fail(c, fs_why(s.dst, err)); c.part = ""; return }
     into_place(c, i)
@@ -275,14 +277,16 @@ is_part(name: string) -> int {
     return 0
 }
 
-part_name(dst: string) -> string {
+// The second number begins with the lane: another copier may be looking for a
+// name in this folder in this same millisecond.
+part_name(dst: string, lane: int) -> string {
     dir = pathname.parent(dst)
     for (i = 0; i < 1000; i++) {
-        p = model.join(dir, "${PART}${time.now_ms()}-${i}")
+        p = model.join(dir, "${PART}${time.now_ms()}-${lane}${i}")
         _st, k, _e = fs.stat(p, 0)
         if k != fs.KIND_OK { return p }
     }
-    return model.join(dir, "${PART}x")
+    return model.join(dir, "${PART}x${lane}")
 }
 
 // What was written beside its place, put in it.
@@ -303,7 +307,7 @@ into_place(c: *Copier, i: int) {
 file_step(c: *Copier, i: int) {
     s = c.steps[i]
     if s.size <= CHUNK {
-        c.part = part_name(s.dst)
+        c.part = part_name(s.dst, c.lane)
         _n, _k, err = fs.copy(s.src, c.part)
         if string.length(err) != 0 { fail(c, fs_why(s.src, err)); return }
         if sound(c, s) == 0 { return }
@@ -315,7 +319,7 @@ file_step(c: *Copier, i: int) {
         f, ferr = fs.open(s.src, "rb")
         if string.length(ferr) != 0 { fail(c, fs_why(s.src, ferr)); return }
         c.from = f
-        c.part = part_name(s.dst)
+        c.part = part_name(s.dst, c.lane)
         t, terr = fs.open(c.part, "wb")
         if string.length(terr) != 0 { fail(c, fs_why(s.dst, terr)); c.part = ""; return }
         c.to = t

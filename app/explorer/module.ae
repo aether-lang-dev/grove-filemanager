@@ -880,22 +880,9 @@ run_explorer(c: *Config) {
             }
             app.shared.wait_strip = waits
 
-            // The operations panel: the job that is writing now. Up only
-            // while one has gone on long enough to be worth a line.
-            obar = hstack(8) {
-                height(34)
-                oline = text("")
-                app.shared.ops_line = oline
-                obart = progressbar(0.0)
-                app.shared.ops_part = obart
-                spacer()
-                opause = btn("Pause") callback { session.job_pause(app.shared) }
-                app.shared.ops_pause = opause
-                btn("Stop job") callback { session.job_stop(app.shared) }
-            }
-            looks.dress(obar, "run")
-            ui.set_hidden(obar, 1)
-            app.shared.ops_bar = obar
+            // The operations panel: a line for each queue that is writing. Up
+            // only while a job has gone on long enough to be worth one.
+            for (q = 0; q < session.LANES; q++) { ops_line(app.shared, q) }
 
             // The status bar: what is here, what is picked, what is free.
             plainbar = hstack(8) {
@@ -2692,9 +2679,9 @@ declare_commands(c: *Config, shell: *session.Shell) {
     register(c, "edit.redo", "Redo", "Cmd+Shift+Z", "Edit",
         ui.command("Redo", "", || { session.redo_last(session.shell_active(shell)) }))
     register(c, "file.job_pause", "Pause or resume the job", "", "File",
-        ui.command("Pause or resume the job", "", || { session.job_pause(shell.shared) }))
+        ui.command("Pause or resume the job", "", || { session.jobs_pause(shell.shared) }))
     register(c, "file.job_stop", "Stop the job", "", "File",
-        ui.command("Stop the job", "", || { session.job_stop(shell.shared) }))
+        ui.command("Stop the job", "", || { session.jobs_stop(shell.shared) }))
     register(c, "file.put_back", "Put Back", "", "File",
         ui.command("Put Back", "", || { session.put_back_picked(session.shell_active(shell)) }))
     // The palette takes Cmd+Shift+P, as PROMPT.md asks, and Preview moves
@@ -3409,7 +3396,7 @@ column_item(c: *Config, shell: *session.Shell, m: int, label: string, id: int) {
 // The operations panel, brought up to date. It only reads what the session
 // wrote down between slices: the plan itself is the worker's.
 ops_tick(s: *session.Shared) {
-    if s.ops_bar == ui.NO_WIDGET { return }
+    if session.lane(s, 0).bar == ui.NO_WIDGET { return }
     if s.wait_rev != s.queue_rev && s.wait_strip != null {
         s.wait_rev = s.queue_rev
         rows = list.list_new()
@@ -3418,27 +3405,50 @@ ops_tick(s: *session.Shared) {
         for (i = 0; i < n; i++) { list.list_add(rows, s as ptr) }
         each_update(s.wait_strip, rows)
     }
-    busy = session.job_busy(s)
-    if busy != s.ops_up {
-        ui.set_hidden(s.ops_bar, 1 - busy)
-        s.ops_up = busy
+    for (q = 0; q < session.LANES; q++) {
+        l = session.lane(s, q)
+        busy = session.job_busy(s, q)
+        if busy != l.up {
+            ui.set_hidden(l.bar, 1 - busy)
+            l.up = busy
+        }
+        if busy == 0 { continue }
+        ui.set_text(l.say, session.job_text(s, q))
+        ui.set_progress(l.bit, session.job_fraction(s, q))
+        label = "Pause"
+        if session.job_paused(s, q) == 1 { label = "Resume" }
+        ui.set_button_label(l.hold, label)
     }
-    if busy == 0 { return }
-    ui.set_text(s.ops_line, session.job_text(s))
-    ui.set_progress(s.ops_part, session.job_fraction(s))
-    label = "Pause"
-    if session.job_paused(s) == 1 { label = "Resume" }
-    ui.set_button_label(s.ops_pause, label)
 }
 
-// One job that is waiting. The first of them is next: there is nothing for
-// it to go ahead of.
+ops_line(s: *session.Shared, q: int) {
+    l = session.lane(s, q)
+    obar = hstack(8) {
+        height(34)
+        oline = text("")
+        l.say = oline
+        obart = progressbar(0.0)
+        l.bit = obart
+        spacer()
+        opause = btn("Pause") callback { session.job_pause(s, q) }
+        l.hold = opause
+        btn("Stop job") callback { session.job_stop(s, q) }
+    }
+    looks.dress(obar, "run")
+    ui.set_hidden(obar, 1)
+    l.bar = obar
+}
+
+// One job that is waiting. The first in its queue is next: there is nothing
+// for it to go ahead of.
 render_waiting(s: *session.Shared, i: int, parent: Widget) {
     _row = hstack(parent as int, 8) {
         height(28)
-        text("Then: ${session.jobs_wait_text(s, i)}")
+        text(session.jobs_wait_text(s, i))
         spacer()
-        if i > 0 { btn("Sooner") callback { session.jobs_wait_up(s, i) } }
+        if session.jobs_wait_before(s, i) >= 0 { btn("Sooner") callback { session.jobs_wait_up(s, i) } }
+        to = session.jobs_wait_other(s, i)
+        if to >= 0 { btn("To queue ${to + 1}") callback { session.jobs_wait_move(s, i) } }
         btn("Cancel it") callback { session.jobs_wait_drop(s, i) }
     }
     looks.dress(_row, "run")
@@ -3450,7 +3460,7 @@ render_waiting(s: *session.Shared, i: int, parent: Widget) {
 watch_tick(shell: *session.Shell) {
     s = shell.shared
     busy = 0
-    if s.job != null || session.dragging(s) == 1 { busy = 1 }
+    if session.lanes_busy(s) > 0 || session.dragging(s) == 1 { busy = 1 }
     f = ui.focused_widget()
     if f != ui.NO_WIDGET {
         if f == shell.left.rename_field || f == shell.right.rename_field { busy = 1 }

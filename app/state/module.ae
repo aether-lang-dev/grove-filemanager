@@ -7,6 +7,7 @@
 // what lets every module above depend on it.
 
 exports(
+    LANES, Lane, lane, lanes_busy,
     NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
     Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
@@ -68,6 +69,60 @@ col_sort_of(c: int) -> int {
     if c == C_MODE { return model.COL_MODE }
     return model.COL_NAME
 }
+const LANES = 3
+
+// One of the numbered queues, and the job that is running in it.
+struct Lane {
+    no: int            // from 0; a person is told one more
+    job: ptr           // the *Job running, or null
+    started: long      // when, in ms, so a quick one shows no panel
+    line: string       // what the panel says; written between slices
+    part: float        // how far along, 0 to 1
+    paused: int        // 1 when asked to pause
+    idle: int          // 1 when it has: no slice is out
+    rate: float        // bytes a ms, smoothed, or 0 while it is not known
+    mark: long         // bytes copied when the rate was last worked out
+    mark_at: long      // and when that was, or 0 to start again
+    touch: ptr         // what its plan touches, once another wants to know
+    asked: int         // 1 when one does
+    bar: ui.Widget     // the panel, and what is in it
+    say: ui.Widget
+    bit: ui.Widget
+    hold: ui.Widget
+    up: int            // 1 while it is shown
+}
+
+lane_new(no: int) -> *Lane {
+    l = heap.new(Lane)
+    l.no = no
+    l.job = null
+    l.started = 0
+    l.line = ""
+    l.part = 0.0
+    l.paused = 0
+    l.idle = 0
+    l.rate = 0.0
+    l.mark = 0
+    l.mark_at = 0
+    l.touch = null
+    l.asked = 0
+    l.bar = ui.NO_WIDGET
+    l.say = ui.NO_WIDGET
+    l.bit = ui.NO_WIDGET
+    l.hold = ui.NO_WIDGET
+    l.up = 0
+    return l
+}
+
+lane(s: *Shared, i: int) -> *Lane { return list.get_raw(s.lanes, i) as *Lane }
+
+// How many are writing now.
+lanes_busy(s: *Shared) -> int {
+    n = 0
+    for (i = 0; i < LANES; i++) { if lane(s, i).job != null { n = n + 1 } }
+    return n
+}
+
 // ── What is one, and what is two ─────────────────────────────────────
 //
 // Two panes means two of everything that belongs to a folder: the listing,
@@ -91,24 +146,11 @@ struct Shared {
     pending: ptr           // a fsops.Plan waiting on the clash prompt
     pending_cut: int       // 1 when that plan came off a cut clipboard
 
-    // the queue: one job writes at a time, so two copies do not fight over
-    // the disk, and what is asked for meanwhile waits its turn
+    // the queues: in each one job writes at a time, so two copies do not fight
+    // over the disk, and what is asked for meanwhile waits its turn
     jobs: ptr              // a list of *Job, waiting
-    job: ptr               // the *Job running, or null
-    job_started: long      // when, in ms, so a quick one shows no panel
-    job_line: string       // what the panel says; written between slices
-    job_part: float        // how far along, 0 to 1
-    job_paused: int        // 1 when asked to pause
-    job_idle: int          // 1 when it has: no slice is out
-    job_rate: float        // bytes a ms, smoothed, or 0 while it is not known
-    job_mark: long         // bytes copied when the rate was last worked out
-    job_mark_at: long      // and when that was, or 0 to start again
+    lanes: ptr             // a list of *Lane, the numbered queues
     queue_rev: int         // goes up when what is waiting changes
-    ops_bar: ui.Widget     // the panel, and what is in it
-    ops_line: ui.Widget
-    ops_part: ui.Widget
-    ops_pause: ui.Widget
-    ops_up: int            // 1 while it is shown
     wait_strip: ptr        // the rows of what is waiting
     wait_rev: int          // the queue_rev they were drawn for
     sheet: int             // the sheet that is up, or 0: see sheet_show
@@ -417,21 +459,9 @@ shared_new() -> *Shared {
     s.pending = null
     s.pending_cut = 0
     s.jobs = list.list_new()
-    s.job = null
-    s.job_started = 0
-    s.job_line = ""
-    s.job_part = 0.0
-    s.job_paused = 0
-    s.job_idle = 0
-    s.job_rate = 0.0
-    s.job_mark = 0
-    s.job_mark_at = 0
+    s.lanes = list.list_new()
+    for (i = 0; i < LANES; i++) { list.list_add(s.lanes, lane_new(i) as ptr) }
     s.queue_rev = 0
-    s.ops_bar = ui.NO_WIDGET
-    s.ops_line = ui.NO_WIDGET
-    s.ops_part = ui.NO_WIDGET
-    s.ops_pause = ui.NO_WIDGET
-    s.ops_up = 0
     s.wait_strip = null
     s.wait_rev = 0
     s.sheet = 0

@@ -1,14 +1,15 @@
 // jobs — every change to the disk, the queue that runs it, and undo.
 //
 // `fsops` knows how to write a plan; this decides when, off the UI thread
-// and one at a time, and what the panes, the tags and the undo stack make of
+// and one at a time in each queue, and what the panes, the tags and the undo stack make of
 // it afterwards.
 
 exports(
     copy_selected, cut_selected, paste, run_batch, tag_selection,
     rename_at, rename_path, new_folder, new_file, duplicate_selected, link_selected, trash_selected, trash_paths, clear_parts,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
-    job_text, job_fraction, job_paused, job_pause, job_stop, undo_last, redo_last,
+    job_text, job_fraction, job_paused, job_pause, jobs_pause, job_stop, jobs_stop,
+    jobs_wait_before, jobs_wait_other, jobs_wait_move, undo_last, redo_last,
     WAIT_SHOWN, jobs_waiting, jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end,
     queue_plan, save_text, shelves_changed
 )
@@ -25,7 +26,8 @@ import fsops
 import keeping
 import state (
     Shared, App, Shell, clear_selection, selected_paths, set_message,
-    plural, set_status, status_text, keep_out, entry_at
+    plural, set_status, status_text, keep_out, entry_at,
+    LANES, Lane, lane, lanes_busy
 )
 import listing (
     refresh, rebuild, reload, left_parts, tags_for
@@ -263,7 +265,7 @@ trash_paths(a: *App, paths: ptr) { queue_removal(a, paths, fsops.OP_TRASH) }
 // What copies that were cut off left in this folder, to the trash: undo has
 // them back, should one have been wanted.
 clear_parts(a: *App) {
-    if a.shared.job != null { set_message(a, "Wait for the copy that is going on"); return }
+    if lanes_busy(a.shared) > 0 { set_message(a, "Wait for the copy that is going on"); return }
     parts = left_parts(a)
     if list.list_size(parts) == 0 { set_message(a, "No unfinished copies here"); return }
     trash_paths(a, parts)
@@ -372,8 +374,11 @@ struct Job {
                            // does that again, or 0
     out: int               // 1 while a slice of it is with a worker
     lost: int              // on an undo: what cannot be brought back
+    queue: int             // which of the queues it is in, from 0
 }
 
+// Into the first queue, whatever it is: another is for a person to choose,
+// who knows which disks are whose.
 queue_plan(a: *App, p: *fsops.Plan, undoing: int, lost: int) {
     j = heap.new(Job)
     j.plan = p
@@ -381,72 +386,115 @@ queue_plan(a: *App, p: *fsops.Plan, undoing: int, lost: int) {
     j.undoing = undoing
     j.lost = lost
     j.out = 0
-    list.list_add(a.shared.jobs, j as ptr)
-    a.shared.queue_rev = a.shared.queue_rev + 1
-    if a.shared.job == null { job_next(a.shared) }
-    else { set_message(a, "Waiting for the job before it") }
+    j.queue = 0
+    s = a.shared
+    n = list.list_size(s.jobs)
+    list.list_add(s.jobs, j as ptr)
+    s.queue_rev = s.queue_rev + 1
+    jobs_start(s)
+    if list.list_size(s.jobs) > n { set_message(a, "Waiting for the job before it") }
 }
 
-job_next(s: *Shared) {
-    if list.list_size(s.jobs) == 0 { return }
-    jp = list.get_raw(s.jobs, 0)
-    list.list_remove(s.jobs, 0)
-    s.queue_rev = s.queue_rev + 1
-    s.job = jp
-    s.job_rate = 0.0
-    s.job_mark_at = 0
-    s.job_started = time.now_ms()
-    s.job_paused = 0
-    s.job_idle = 0
-    job_note(s, jp as *Job)
-    post_job(s, jp)
+// Start what can be: the first in each queue that has nothing running, unless
+// it has something in common with what runs in another.
+jobs_start(s: *Shared) {
+    for (q = 0; q < LANES; q++) {
+        l = lane(s, q)
+        if l.job != null { continue }
+        at = first_in(s, q)
+        if at < 0 { continue }
+        jp = list.get_raw(s.jobs, at)
+        if may_start(s, jp as *Job) == 0 { continue }
+        list.list_remove(s.jobs, at)
+        s.queue_rev = s.queue_rev + 1
+        l.job = jp
+        (jp as *Job).plan.lane = q
+        l.rate = 0.0
+        l.mark_at = 0
+        l.started = time.now_ms()
+        l.paused = 0
+        l.idle = 0
+        l.asked = 0
+        l.touch = null
+        job_note(s, l, jp as *Job)
+        post_job(s, l, jp)
+    }
+}
+
+first_in(s: *Shared, q: int) -> int {
+    for (i = 0; i < list.list_size(s.jobs); i++) {
+        if (list.get_raw(s.jobs, i) as *Job).queue == q { return i }
+    }
+    return -1
+}
+
+// Two jobs at once must have no file in common, and what is taken back or done
+// again is alone: it depends on everything before it having been finished.
+may_start(s: *Shared, j: *Job) -> int {
+    if lanes_busy(s) == 0 { return 1 }
+    if j.undoing != 0 { return 0 }
+    mine = null as *fsops.Touch
+    ok = 1
+    for (q = 0; q < LANES && ok == 1; q++) {
+        l = lane(s, q)
+        if l.job == null { continue }
+        if (l.job as *Job).undoing != 0 { ok = 0; continue }
+        // Its plan is a worker's but for between two slices: asked for now,
+        // and looked at again when it has been seen.
+        if l.touch == null && l.idle == 1 { l.touch = fsops.touch_of((l.job as *Job).plan) as ptr }
+        if l.touch == null { l.asked = 1; ok = 0; continue }
+        if mine == null { mine = fsops.touch_of(j.plan) }
+        if fsops.touches_meet(mine, l.touch as *fsops.Touch) == 1 { ok = 0 }
+    }
+    fsops.touch_free(mine)
+    return ok
 }
 
 // What the panel says, read while no slice is out.
-job_note(s: *Shared, j: *Job) {
+job_note(s: *Shared, l: *Lane, j: *Job) {
     p = j.plan
     if p.at >= p.n { return }
     c = p.changes[p.at]
     word = doing_word(c.op, j.undoing)
     if p.counted < p.n && p.at == 0 && p.counted > 0 {
-        s.job_line = "Counting what there is to copy: ${p.counted} of ${p.n}"
+        l.line = "Counting what there is to copy: ${p.counted} of ${p.n}"
         return
     }
     which = ""
     if p.n > 1 { which = " ${p.at + 1} of ${p.n}" }
     total = fsops.plan_total(p)
     if total <= 0 {
-        s.job_part = (p.at as float) / (p.n as float)
-        s.job_line = "${word}${which} — ${pathname.leaf(c.src)}"
+        l.part = (p.at as float) / (p.n as float)
+        l.line = "${word}${which} — ${pathname.leaf(c.src)}"
         return
     }
     done = fsops.plan_copied(p)
-    job_measure(s, done)
-    s.job_part = (done as float) / (total as float)
-    if s.job_part > 1.0 { s.job_part = 1.0 }
+    job_measure(l, done)
+    l.part = (done as float) / (total as float)
+    if l.part > 1.0 { l.part = 1.0 }
     far = "${model.format_size(done, s.size_units)} of ${model.format_size(total, s.size_units)}"
-    s.job_line = "${word}${which} · ${far}${job_pace(s, total - done)} — ${pathname.leaf(c.src)}"
+    l.line = "${word}${which} · ${far}${job_pace(s, l, total - done)} — ${pathname.leaf(c.src)}"
 }
 
 // How fast it goes, looked at about twice a second and evened out: a disk
 // that writes in bursts would make the time left jump about.
-job_measure(s: *Shared, done: long) {
+job_measure(l: *Lane, done: long) {
     now = time.now_ms()
-    if s.job_mark_at == 0 { s.job_mark = done; s.job_mark_at = now; return }
-    dt = now - s.job_mark_at
+    if l.mark_at == 0 { l.mark = done; l.mark_at = now; return }
+    dt = now - l.mark_at
     if dt < 500 { return }
-    fresh = ((done - s.job_mark) as float) / (dt as float)
-    if s.job_rate <= 0.0 { s.job_rate = fresh }
-    else { s.job_rate = s.job_rate * 0.7 + fresh * 0.3 }
-    s.job_mark = done
-    s.job_mark_at = now
+    fresh = ((done - l.mark) as float) / (dt as float)
+    if l.rate <= 0.0 { l.rate = fresh }
+    else { l.rate = l.rate * 0.7 + fresh * 0.3 }
+    l.mark = done
+    l.mark_at = now
 }
 
 // " · 210.0 MB/s · 20 s left", or "" before there is anything to go by.
-job_pace(s: *Shared, left: long) -> string {
-    if s.job_rate <= 0.0 { return "" }
-    speed = model.format_size((s.job_rate * 1000.0) as long, s.size_units)
-    return " · ${speed}/s · ${time_left(((left as float) / s.job_rate / 1000.0) as long)}"
+job_pace(s: *Shared, l: *Lane, left: long) -> string {
+    if l.rate <= 0.0 { return "" }
+    speed = model.format_size((l.rate * 1000.0) as long, s.size_units)
+    return " · ${speed}/s · ${time_left(((left as float) / l.rate / 1000.0) as long)}"
 }
 
 // Rounded as a person would say it.
@@ -457,7 +505,7 @@ time_left(secs: long) -> string {
     return "${secs / 3600} h ${secs % 3600 / 60} min left"
 }
 
-post_job(s: *Shared, jp: @keep ptr) {
+post_job(s: *Shared, l: *Lane, jp: @keep ptr) {
     held = jp as *Job
     held.out = 1
     _job = ui.background(|| {
@@ -465,32 +513,43 @@ post_job(s: *Shared, jp: @keep ptr) {
         fsops.run_slice(j.plan, JOB_MS)
         j.out = 0
         return null
-    }) callback |_r: ptr| { job_landed(s, jp) }
+    }) callback |_r: ptr| { job_landed(s, l, jp) }
     if _job == 0 {
         // No thread could be had: do it here rather than not at all.
         j = jp as *Job
         fsops.run_slice(j.plan, 0)
         j.out = 0
-        job_landed(s, jp)
+        job_landed(s, l, jp)
     }
 }
 
-job_landed(s: *Shared, jp: @keep ptr) {
+job_landed(s: *Shared, l: *Lane, jp: @keep ptr) {
+    // The window has gone, and jobs_end has it.
+    if l.job != jp { return }
     j = jp as *Job
-    if fsops.plan_finished(j.plan) == 1 { job_done(s, j); return }
-    job_note(s, j)
-    if s.job_paused == 1 { s.job_idle = 1; return }
-    post_job(s, jp)
+    if fsops.plan_finished(j.plan) == 1 { job_done(s, l, j); return }
+    job_note(s, l, j)
+    asked = l.asked
+    if asked == 1 {
+        l.asked = 0
+        if l.touch == null { l.touch = fsops.touch_of(j.plan) as ptr }
+    }
+    if l.paused == 1 { l.idle = 1 } else { post_job(s, l, jp) }
+    if asked == 1 { jobs_start(s) }
 }
 
 // It is over, one way or another: write down what it did, make it
 // something that can be taken back, say so, and start the next.
-job_done(s: *Shared, j: *Job) {
+job_done(s: *Shared, l: *Lane, j: *Job) {
     p = j.plan
     a = j.owner
     fsops.plan_close(p)
-    s.job = null
-    s.job_idle = 0
+    l.job = null
+    l.idle = 0
+    l.asked = 0
+    fsops.touch_free(l.touch as *fsops.Touch)
+    l.touch = null
+    s.queue_rev = s.queue_rev + 1
     if job_record(s, j) == 1 { tab_save(a); shelves_changed(a) }
 
     // What was done can be taken back, and what was taken back done again.
@@ -531,7 +590,7 @@ job_done(s: *Shared, j: *Job) {
         if sh.n == 2 && job_touched(sh.right, j) == 1 { reload(sh.right) }
     }
     set_message(a, job_outcome(j))
-    job_next(s)
+    jobs_start(s)
 }
 
 // What a job did, where it is remembered: the way back from the trash, the
@@ -643,45 +702,61 @@ done_word(op: int) -> string {
 }
 
 // For the panel: is there a job, and has it gone on long enough to show?
-job_busy(s: *Shared) -> int {
-    if s.job == null { return 0 }
-    if time.now_ms() - s.job_started < 300 { return 0 }
+job_busy(s: *Shared, q: int) -> int {
+    l = lane(s, q)
+    if l.job == null { return 0 }
+    if time.now_ms() - l.started < 300 { return 0 }
     return 1
 }
 
-job_text(s: *Shared) -> string {
-    line = s.job_line
-    if s.job_paused == 1 { line = "Paused. ${line}" }
+job_text(s: *Shared, q: int) -> string {
+    l = lane(s, q)
+    line = l.line
+    if l.paused == 1 { line = "Paused. ${line}" }
+    if q > 0 || lanes_busy(s) > 1 { line = "Queue ${q + 1}: ${line}" }
     n = list.list_size(s.jobs) - WAIT_SHOWN
-    if n > 0 { line = "${line} · ${n} more waiting" }
+    if n > 0 && q == 0 { line = "${line} · ${n} more waiting" }
     return line
 }
 
-job_fraction(s: *Shared) -> float { return s.job_part }
+job_fraction(s: *Shared, q: int) -> float { return lane(s, q).part }
 
-job_paused(s: *Shared) -> int { return s.job_paused }
+job_paused(s: *Shared, q: int) -> int { return lane(s, q).paused }
 
 // Pause after the piece in hand, or go on. The time spent paused is no part
 // of how fast it goes.
-job_pause(s: *Shared) {
-    if s.job == null { return }
-    s.job_mark_at = 0
-    if s.job_paused == 0 { s.job_paused = 1; return }
-    s.job_paused = 0
-    if s.job_idle == 0 { return }
-    s.job_idle = 0
-    post_job(s, s.job)
+job_pause(s: *Shared, q: int) {
+    l = lane(s, q)
+    if l.job == null { return }
+    l.mark_at = 0
+    if l.paused == 0 { l.paused = 1; return }
+    l.paused = 0
+    if l.idle == 0 { return }
+    l.idle = 0
+    post_job(s, l, l.job)
+}
+
+// All of them, by the command: if any is going they stop, else they go on.
+jobs_pause(s: *Shared) {
+    going = 0
+    for (q = 0; q < LANES; q++) { if lane(s, q).job != null && lane(s, q).paused == 0 { going = 1 } }
+    for (q = 0; q < LANES; q++) {
+        if lane(s, q).job != null && lane(s, q).paused == 1 - going { job_pause(s, q) }
+    }
 }
 
 // Stop. The files that are written stay, and undo takes them back; of the
 // one in hand nothing is left. That can be a folder of thousands, so a
 // worker takes it away.
-job_stop(s: *Shared) {
-    if s.job == null { return }
-    j = s.job as *Job
+job_stop(s: *Shared, q: int) {
+    l = lane(s, q)
+    if l.job == null { return }
+    j = l.job as *Job
     j.plan.stop = 1
-    if s.job_idle == 1 { s.job_idle = 0; post_job(s, s.job) }
+    if l.idle == 1 { l.idle = 0; post_job(s, l, l.job) }
 }
+
+jobs_stop(s: *Shared) { for (q = 0; q < LANES; q++) { job_stop(s, q) } }
 
 // ── What is waiting ──────────────────────────────────────────────────
 
@@ -701,24 +776,57 @@ jobs_wait_text(s: *Shared, i: int) -> string {
     }
     if j.undoing == UNDO { line = "Undo: ${line}" }
     if j.undoing == REDO { line = "Redo: ${line}" }
+    if j.queue == 0 { return "Then: ${line}" }
+    line = "Queue ${j.queue + 1}, then: ${line}"
+    // Nothing before it, and still it waits.
+    if lane(s, j.queue).job == null && first_in(s, j.queue) == i {
+        line = "${line} — it shares files with one that is running"
+    }
     return line
+}
+
+// The one before it in its own queue, or -1.
+jobs_wait_before(s: *Shared, i: int) -> int {
+    if i <= 0 || i >= list.list_size(s.jobs) { return -1 }
+    q = (list.get_raw(s.jobs, i) as *Job).queue
+    for (k = i - 1; k >= 0; k--) { if (list.get_raw(s.jobs, k) as *Job).queue == q { return k } }
+    return -1
 }
 
 // One place nearer the front.
 jobs_wait_up(s: *Shared, i: int) {
-    if i <= 0 || i >= list.list_size(s.jobs) { return }
+    before = jobs_wait_before(s, i)
+    if before < 0 { return }
     fresh = list.list_new()
     n = list.list_size(s.jobs)
     for (k = 0; k < n; k++) {
         from = k
-        if k == i - 1 { from = i }
-        if k == i { from = i - 1 }
+        if k == before { from = i }
+        if k == i { from = before }
         list.list_add(fresh, list.get_raw(s.jobs, from))
     }
     list.list_clear(s.jobs)
     for (k = 0; k < n; k++) { list.list_add(s.jobs, list.get_raw(fresh, k)) }
     list.list_free(fresh)
     s.queue_rev = s.queue_rev + 1
+    jobs_start(s)
+}
+
+// The queue it would go to next, or -1 for one that must keep its place: what
+// takes something back is alone wherever it is.
+jobs_wait_other(s: *Shared, i: int) -> int {
+    if i < 0 || i >= list.list_size(s.jobs) { return -1 }
+    j = list.get_raw(s.jobs, i) as *Job
+    if j.undoing != 0 { return -1 }
+    return (j.queue + 1) % LANES
+}
+
+jobs_wait_move(s: *Shared, i: int) {
+    to = jobs_wait_other(s, i)
+    if to < 0 { return }
+    (list.get_raw(s.jobs, i) as *Job).queue = to
+    s.queue_rev = s.queue_rev + 1
+    jobs_start(s)
 }
 
 // It never starts. One that takes something back, or does it again, goes
@@ -730,6 +838,7 @@ jobs_wait_drop(s: *Shared, i: int) {
     if j.undoing == UNDO { list.list_add(s.undos, j as ptr) }
     if j.undoing == REDO { list.list_add(s.redos, j as ptr) }
     s.queue_rev = s.queue_rev + 1
+    jobs_start(s)
 }
 
 // The window has gone. What is running is stopped where it is, so that no
@@ -737,17 +846,22 @@ jobs_wait_drop(s: *Shared, i: int) {
 // waiting never starts.
 jobs_end(s: *Shared) {
     list.list_clear(s.jobs)
-    if s.job == null { return }
-    j = s.job as *Job
-    s.job = null
-    j.plan.stop = 1
-    for (i = 0; i < 3000; i++) {
-        if j.out == 0 { break }
-        sleep(10)
+    for (q = 0; q < LANES; q++) {
+        if lane(s, q).job != null { (lane(s, q).job as *Job).plan.stop = 1 }
     }
-    if j.out == 1 { return }
-    fsops.run_slice(j.plan, 0)
-    if job_record(s, j) == 1 { tab_save(j.owner) }
+    for (q = 0; q < LANES; q++) {
+        l = lane(s, q)
+        if l.job == null { continue }
+        j = l.job as *Job
+        l.job = null
+        for (i = 0; i < 3000; i++) {
+            if j.out == 0 { break }
+            sleep(10)
+        }
+        if j.out == 1 { continue }
+        fsops.run_slice(j.plan, 0)
+        if job_record(s, j) == 1 { tab_save(j.owner) }
+    }
 }
 // ── Undo ─────────────────────────────────────────────────────────────
 
@@ -801,7 +915,7 @@ redo_last(a: *App) { step_back(a, a.shared.redos, REDO, "redo") }
 
 step_back(a: *App, from: ptr, kind: int, word: string) {
     s = a.shared
-    if s.job != null {
+    if lanes_busy(s) > 0 {
         set_message(a, "Still working: stop it, or ${word} when it is done")
         return
     }

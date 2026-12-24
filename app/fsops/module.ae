@@ -27,7 +27,7 @@ exports(
     OP_PACK, OP_UNPACK, plan_pack,
     Change, change_new,
     Clash, clash_new,
-    Plan, plan_new, plan_add, plan_clashes, plan_resolve,
+    Plan, plan_new, plan_add, plan_clashes, Touch, touch_of, touch_free, touches_meet, plan_resolve,
     apply, run_slice, plan_close, plan_copied, plan_total, plan_finished, plan_rest, inverse, plan_target,
     do_rename, do_new_folder, do_new_file, do_copy, do_move, do_trash,
     do_duplicate, do_delete_permanent,
@@ -115,6 +115,7 @@ struct Plan {
     err: string            // the first error, or ""
     bad: string            // what it was about
     stop: int              // 1 to end after the change in hand
+    lane: int              // which queue runs it: no two at once have the same
     lost: int              // on an inverse: how many cannot be taken back
     title: string          // what it did, in words, when a step count would mislead
     unstash: int           // 1 when what it moves is to leave the stash
@@ -135,6 +136,7 @@ plan_new() -> *Plan {
     p.clashes = make([]Clash, 8)
     p.nclash = 0
     p.at = 0
+    p.lane = 0
     p.written = 0
     p.failed = 0
     p.err = ""
@@ -244,6 +246,119 @@ plan_target(p: *Plan, i: int) -> string {
     dir = pathname.parent(c.dst)
     name = pathname.leaf(c.dst)
     return model.join(dir, unique_name(dir, name))
+}
+
+// ── What a plan touches ──────────────────────────────────────────────
+//
+// Two plans may be carried out at once only when neither writes what the
+// other reads or writes. Written down before either begins, as a plan is a
+// worker's while it runs.
+
+struct Touch {
+    wrote: ptr      // paths it writes or takes away, and
+    wrote_up: ptr   // every folder above one of those
+    used: ptr       // those, and what it only reads
+    used_up: ptr
+    into: ptr       // the folders it writes in
+    names: ptr      // and those where it chooses a free name itself
+}
+
+touch_of(p: *Plan) -> *Touch {
+    t = heap.new(Touch)
+    t.wrote = map.map_new()
+    t.wrote_up = map.map_new()
+    t.used = map.map_new()
+    t.used_up = map.map_new()
+    t.into = map.map_new()
+    t.names = map.map_new()
+    for (i = 0; i < p.n; i++) {
+        c = p.changes[i]
+        takes = 0
+        if c.op == OP_MOVE || c.op == OP_RENAME || c.op == OP_TRASH || c.op == OP_DELETE { takes = 1 }
+        note_path(t, c.src, takes)
+        note_path(t, c.dst, 1)
+        for (k = 0; k < c.more.len; k++) { note_path(t, c.more[k], 0) }
+        dir = ""
+        if string.length(c.dst) > 0 { dir = pathname.parent(c.dst) }
+        if c.op == OP_TRASH { dir = trash_dir() }
+        if string.length(dir) == 0 { continue }
+        dir = string.to_lower(dir)
+        map.map_put(t.into, dir, "1")
+        if c.op == OP_TRASH || c.clash == CLASH_KEEP { map.map_put(t.names, dir, "1") }
+    }
+    return t
+}
+
+// In small letters: on many a disk "A" and "a" are one file, and on the
+// others the worst of it is a wait.
+note_path(t: *Touch, path: string, wrote: int) {
+    if string.length(path) == 0 { return }
+    p = string.to_lower(path)
+    map.map_put(t.used, p, "1")
+    note_above(t.used_up, p)
+    if wrote == 0 { return }
+    map.map_put(t.wrote, p, "1")
+    note_above(t.wrote_up, p)
+}
+
+note_above(m: ptr, path: string) {
+    at = pathname.parent(path)
+    was = path
+    while string.equals(at, was) == 0 && string.length(at) > 1 {
+        // What is above it is there already.
+        if map.map_has(m, at) == 1 { return }
+        map.map_put(m, at, "1")
+        was = at
+        at = pathname.parent(at)
+    }
+}
+
+touch_free(t: *Touch) {
+    if t == null { return }
+    map.map_free(t.wrote)
+    map.map_free(t.wrote_up)
+    map.map_free(t.used)
+    map.map_free(t.used_up)
+    map.map_free(t.into)
+    map.map_free(t.names)
+    heap.free(t)
+}
+
+// Must one wait for the other?
+touches_meet(a: *Touch, b: *Touch) -> int {
+    if any_meets(a.wrote, b.used, b.used_up) == 1 { return 1 }
+    if any_meets(b.wrote, a.used, a.used_up) == 1 { return 1 }
+    if any_shared(a.names, b.into) == 1 { return 1 }
+    return any_shared(b.names, a.into)
+}
+
+// Is any of these one of `them`, below one, or above one?
+any_meets(these: ptr, them: ptr, above: ptr) -> int {
+    keys, _e = map.keys(these)
+    found = 0
+    for (i = 0; i < map.keys_size(keys) && found == 0; i++) {
+        p = map.keys_get(keys, i)
+        if map.map_has(them, p) == 1 || map.map_has(above, p) == 1 { found = 1 }
+        was = p
+        at = pathname.parent(p)
+        while found == 0 && string.equals(at, was) == 0 && string.length(at) > 1 {
+            if map.map_has(them, at) == 1 { found = 1 }
+            was = at
+            at = pathname.parent(at)
+        }
+    }
+    map.map_keys_free(keys)
+    return found
+}
+
+any_shared(a: ptr, b: ptr) -> int {
+    keys, _e = map.keys(a)
+    found = 0
+    for (i = 0; i < map.keys_size(keys); i++) {
+        if map.map_has(b, map.keys_get(keys, i)) == 1 { found = 1 }
+    }
+    map.map_keys_free(keys)
+    return found
 }
 
 // ── Applying a plan ──────────────────────────────────────────────────
@@ -463,7 +578,7 @@ apply_one(p: *Plan, i: int) -> string {
         room, re = trash_place(c.src)
         if string.length(re) != 0 { return re }
         if other_volume(c.src, room) == 1 {
-            p.copier = copying.copier_new(c.src, room, 1) as ptr
+            begin_copy(p, c.src, room, 1)
             return ""
         }
         landed, te = trash_one(c.src)
@@ -477,7 +592,7 @@ apply_one(p: *Plan, i: int) -> string {
     else if c.op == OP_NEW_FILE { err = fs.write(dst, "") }
     else if c.op == OP_COPY && inside.is_inside(c.src) == 1 { err = copy_out(p, c.src, dst) }
     else if c.op == OP_COPY {
-        p.copier = copying.copier_new(c.src, dst, 0) as ptr
+        begin_copy(p, c.src, dst, 0)
         return ""
     }
     else if c.op == OP_LINK {
@@ -498,12 +613,18 @@ apply_one(p: *Plan, i: int) -> string {
         if fs.exists(dst) == 1 && fs.dir_exists(dst) == 1 {
             return "${pathname.leaf(dst)} is a folder that is already there"
         }
-        p.copier = copying.copier_new(c.src, dst, 1) as ptr
+        begin_copy(p, c.src, dst, 1)
         return ""
     }
     else { err = fs.rename(c.src, dst) }
     if string.length(err) == 0 { p.changes[i].dst = dst }
     return err
+}
+
+begin_copy(p: *Plan, src: string, dst: string, away: int) {
+    x = copying.copier_new(src, dst, away)
+    x.lane = p.lane
+    p.copier = x as ptr
 }
 
 // Copied, to the end.

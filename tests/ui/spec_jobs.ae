@@ -298,7 +298,8 @@ queue_specs() {
             spec.assert_true(two >= one + 2 && two < MANY, "some more (${one}, then ${two})")
         }
         spec.it("stops when told, and undo takes back what it did") callback {
-            press("Stop job")
+            uidriver.click_widget(uidriver.widget_id_by_text("Stop job"))
+            sleep(500)
             spec.assert_eq(panel(0), 1, "the panel goes")
             got = count_in(to)
             spec.assert_true(got > 0 && got < MANY, "part of the way (${got})")

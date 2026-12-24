@@ -130,6 +130,13 @@ pieces() {
     spec.describe(fw, "the name of a file that is not whole yet") {
         spec.it("is ours exactly, or it is not one") callback {
             spec.assert_eq(copying.is_part(".grove-part-1766500000000-0"), 1, "as they are made")
+            // Two that look in the same millisecond, one in each queue.
+            for (i = 0; i < 200; i++) {
+                one = copying.part_name("/tmp/a", 0)
+                two = copying.part_name("/tmp/b", 1)
+                if string.equals(one, two) == 1 { spec.fail("${one} twice") }
+                if copying.is_part(string.substring(two, 5, string.length(two))) == 0 { spec.fail("${two} is not known for one") }
+            }
             bad = [".grove-part-", ".grove-part-12", ".grove-part-12-", ".grove-part--3", ".grove-part-1-2-3",
                 ".grove-part-1-2.txt", ".grove-part-notes", "x.grove-part-1-2", "grove-part-1-2"]
             for (i = 0; i < bad.len; i++) { spec.assert_eq(copying.is_part(bad[i]), 0, bad[i]) }

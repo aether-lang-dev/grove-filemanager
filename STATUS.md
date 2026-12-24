@@ -61,8 +61,9 @@ What is left, in the plan's order:
   moved, or copied with Option held. **Bookmarks go in groups** that shut.
   Archives are read, made and extracted, which is what PROMPT.md asks;
   changing one in place is not in it.
-- **Step 12 — the job queue and operations panel** — done on 2026-12-23
-  but for one thing. Every batch runs off the UI thread, one after another.
+- **Step 12 — the job queue and operations panel** — done on 2026-12-24
+  but for one thing. Every batch runs off the UI thread, one after another in
+  each of three queues.
   The panel says how much of how much, how fast and how long still; a pause
   or a stop is noticed in the middle of a file, and what is stopped leaves
   nothing of itself; what waits has a row, and can go sooner or not at all.
@@ -70,8 +71,7 @@ What is left, in the plan's order:
   another volume. Files dropped in from other apps are copied into the pane
   in use. The folder on the screen is watched, and follows what others do.
   Closing the window on a job ends it cleanly. Left: being *asked* before
-  that (the toolkit cannot hold a window open, GAPS.md), and numbered queues
-  side by side: there is one queue, so nothing fights over a disk.
+  that (the toolkit cannot hold a window open, GAPS.md).
 - **File icons** — in front of every name, drawn here by kind, and large in
   the icon view. The system's own wait on the toolkit (GAPS.md).
 - **Thumbnails** — a picture is itself in the icons and the tiles, read off the

@@ -1256,3 +1256,25 @@ found again by path, as is the cursor. Going to another folder and back still
 starts with nothing selected.
 
 Specs: `spec_selection` (3 more).
+
+## Numbered queues (2026-12-24)
+
+There are three. Everything asked for goes into the first, where one job runs at
+a time, so nothing fights over a disk unasked. A job that is waiting has a "To
+queue 2" button, for whoever knows that it is for another disk; it then runs
+beside the first, with a line of its own to pause or stop it. The menu's Pause
+and Stop are for all of them.
+
+- **Two at once have no file in common.** `fsops.touch_of` writes down what a
+  plan reads and writes, and `touches_meet` says whether one must wait: when
+  either writes, moves or trashes what the other uses, or a folder above or below
+  it. In small letters, as many a disk takes "A" for "a". A job kept back by that
+  says so.
+- **A plan is a worker's while it runs**, so what it touches is written down
+  between two slices, when another job first wants to know.
+- **Undo and Redo are still refused while anything runs.**
+- **What is being written has a name that differs by queue.** It was the time in
+  milliseconds, looked for and then opened: two queues writing in one folder
+  could have come to the same one.
+
+Specs: `spec_fsops` and `spec_queue` (one and two more), `spec_copying`.

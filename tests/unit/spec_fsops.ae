@@ -194,6 +194,22 @@ keeping() {
             spec.assert_str_eq(body_of(there), "already here", "untouched")
             spec.assert_str_eq(body_of(model.join(dest, "beta.txt")), "two", "the rest went")
         }
+        spec.it("two at once have no file in common") callback {
+            huge = one_of(fsops.OP_COPY, "/a/huge", "/b/huge")
+            spec.assert_eq(meet(huge, one_of(fsops.OP_COPY, "/a/huge", "/c/huge")), 0, "both only read it")
+            spec.assert_eq(meet(huge, one_of(fsops.OP_COPY, "/a/x", "/b/x")), 0, "side by side in one folder")
+            spec.assert_eq(meet(huge, one_of(fsops.OP_COPY, "/z/huge", "/b/huge")), 1, "both write it")
+            spec.assert_eq(meet(huge, one_of(fsops.OP_COPY, "/z/huge", "/B/Huge")), 1, "nor if the disk folds case")
+            spec.assert_eq(meet(huge, one_of(fsops.OP_TRASH, "/a/huge", "")), 1, "what is read is not taken away")
+            spec.assert_eq(meet(huge, one_of(fsops.OP_MOVE, "/a", "/q")), 1, "nor the folder it is in")
+            spec.assert_eq(meet(huge, one_of(fsops.OP_COPY, "/b", "/c")), 1, "nor is a folder read that is written in")
+            spec.assert_eq(meet(huge, one_of(fsops.OP_DELETE, "/b/huge/in", "")), 1, "nor what is inside")
+            spec.assert_eq(meet(one_of(fsops.OP_TRASH, "/a/x", ""), one_of(fsops.OP_TRASH, "/b/y", "")), 1,
+                "names in the trash are chosen one at a time")
+            keep = one_of(fsops.OP_COPY, "/a/x", "/b/x")
+            keep.changes[0].clash = fsops.CLASH_KEEP
+            spec.assert_eq(meet(huge, keep), 1, "and so is a free name")
+        }
         spec.it("never replaces a thing with itself, nor with what is inside it") callback {
             ops = [fsops.OP_COPY, fsops.OP_MOVE]
             for (k = 0; k < 2; k++) {
@@ -477,6 +493,23 @@ undoing() {
     fs.remove_tree(dir)
     fs.remove_tree(dest)
     return spec.run_summary(fw)
+}
+
+one_of(op: int, src: string, dst: string) -> *fsops.Plan {
+    p = fsops.plan_new()
+    fsops.plan_add(p, op, src, dst, fsops.CLASH_NONE)
+    return p
+}
+
+// Asked both ways round, and the same each way.
+meet(a: *fsops.Plan, b: *fsops.Plan) -> int {
+    x = fsops.touch_of(a)
+    y = fsops.touch_of(b)
+    one = fsops.touches_meet(x, y)
+    if fsops.touches_meet(y, x) != one { one = -1 }
+    fsops.touch_free(x)
+    fsops.touch_free(y)
+    return one
 }
 
 main() {

@@ -17,7 +17,8 @@ A desktop file explorer for macOS, Linux and Windows, written in
 - **A filter** that narrows the folder as you type, with or without accents,
   capitals, the start and the end of the name counting, or `*` and `?`.
 - **Search** by name, contents, size and date, with searches that can be saved.
-- **Copies and moves in a queue** that can be paused, stopped and undone. What
+- **Copies and moves in a queue** that can be paused, stopped and undone, and
+  up to three queues side by side when they are for different disks. What
   is stopped leaves nothing half made. Files go to a trash and can be put back.
 - **Tools:** rename many, synchronise two folders, find duplicates, checksums,
   compare two files, make and extract zip and tar.gz, and look into an archive

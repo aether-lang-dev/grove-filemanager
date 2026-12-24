@@ -205,13 +205,37 @@ queue_specs() {
             spec.assert_true(first < conf && conf < notes, "config.json is second now")
             uidriver.click_widget(uidriver.widget_id_last_of("button", "Cancel it"))
             sleep(500)
-            press("Stop job")
+            stop_first()
             spec.assert_eq(settled(at("config (1).json"), 1), 1, "the others run")
             spec.assert_eq(settled(at("app (1).py"), 1), 1, "both of them")
             sleep(500)
             spec.assert_eq(fs.exists(at("notes (1).txt")), 0, "the cancelled one does not")
             spec.assert_eq(fs.exists(at("huge (1).bin")), 0, "nor the one that was stopped")
             spec.assert_eq(starts(dir, ".grove-part-"), 0, "and nothing is left of it")
+        }
+        spec.it("one in another queue goes beside it, if they have no file in common") callback {
+            copy_in("huge.bin")
+            uidriver.menu_activate_item("Pause or resume the job")
+            spec.assert_eq(panel(1), 1, "the first is held")
+            pick("notes.txt")
+            uidriver.answer_prompt("folder", at("Pictures"))
+            uidriver.menu_activate_item("Copy To…")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Then: Copy notes.txt to Pictures", 20), 1, "it waits")
+            uidriver.click_widget(uidriver.widget_id_last_of("button", "To queue 2"))
+            spec.assert_eq(settled(at("Pictures/notes.txt"), 1), 1, "and in the other queue it does not")
+            spec.assert_eq(fs.exists(at("huge (1).bin")), 0, "while the first is still held")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Paused. ", 5), 1, "as it says")
+        }
+        spec.it("and waits there too, if they have") callback {
+            copy_in("app.py")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Then: Copy app.py", 20), 1, "it waits")
+            uidriver.click_widget(uidriver.widget_id_last_of("button", "To queue 2"))
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "it shares files with one that is running", 20), 1, "it says so")
+            sleep(500)
+            spec.assert_eq(fs.exists(at("app (2).py")) | fs.exists(at("app (1) (1).py")), 0, "and has written nothing")
+            stop_first()
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Copied 1 item", 40), 1, "until the first is over")
+            spec.assert_eq(starts(dir, ".grove-part-"), 0, "of which nothing is left")
         }
         spec.it("nor when the window is closed on it") callback {
             copy_in("huge.bin")
@@ -229,6 +253,12 @@ queue_specs() {
         }
     }
     return spec.run_summary(fw)
+}
+
+// There is one for each queue; the first queue's is the first.
+stop_first() {
+    uidriver.click_widget(uidriver.widget_id_by_text("Stop job"))
+    sleep(500)
 }
 
 grid_up_long(t: string) -> int {
