@@ -53,6 +53,8 @@ dark, seven accents, or a theme of your own.
 - **Archives**: look into a zip, tar or tar.gz as if it were a folder, take files
   out, or make one.
 - **Search** by name, contents, size and date, and keep the searches you repeat.
+- **Tags**, kept on the files themselves. Click one in the sidebar for every file that
+  has it, in whatever folder.
 - **The stash**: put files aside from many folders, then copy or move them together.
 
 ![Two versions of a Python file side by side, with what was added in green and what was changed in yellow](docs/compare.png)
