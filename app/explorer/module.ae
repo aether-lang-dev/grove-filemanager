@@ -995,8 +995,8 @@ run_explorer(c: *Config) {
             session.tab_goto(a, i)
             right_menu(c, shell, a, "tab", a.pane, -1, -1)
         }
-        app.on_pane_click = |x: ptr| { session.shell_set_active(shell, 0) }
-        app2.on_pane_click = |x: ptr| { session.shell_set_active(shell, 1) }
+        app.on_pane_click = |x: ptr| { to_pane(shell, 0) }
+        app2.on_pane_click = |x: ptr| { to_pane(shell, 1) }
 
         // The sets and the saved searches the config declared, then the
         // tabs that were open when the app was last closed — both before
@@ -1121,6 +1121,7 @@ show_panes(shell: *session.Shell) {
     rebuild_crumb(session.shell_pane(shell, 0))
     rebuild_tabs(session.shell_pane(shell, 1))
     rebuild_crumb(session.shell_pane(shell, 1))
+    mark_panes(shell)
     // Its + was measured while there was no room for it.
     plus = session.shell_pane(shell, 1).tab_plus
     _p = ui.timer_once(50, || { ui.set_button_label(plus, "＋") })
@@ -1147,6 +1148,16 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
     rs = ui.ui_state_s("")
     app.rename_state = rs
     p = vstack(0) {
+        // With two panes, the one in use has a line of the accent over it.
+        on = hstack(0) { height(MARK) }
+        looks.dress(on, "mark_on")
+        ui.set_hidden(on, 1)
+        app.mark_on = on
+        off = hstack(0) { height(MARK) }
+        looks.dress(off, "strip")
+        ui.set_hidden(off, 1)
+        app.mark_off = off
+
         // The tab strip: one row per tab — its name, and a close beside it
         // when it can be closed — re-rendered from the collection whenever
         // the collection changes. A row is a box of its own, so a drag
@@ -1574,6 +1585,41 @@ open_palette(c: *Config, shell: *session.Shell) {
     ui.clear_children(s.palette_list)
     _t = text(s.palette_list as int, "Type part of a command's name")
     ui.focus(s.palette_field)
+}
+
+const MARK = 3             // how tall the line over the pane in use is
+
+to_pane(shell: *session.Shell, i: int) {
+    was = shell.active
+    session.shell_set_active(shell, i)
+    if shell.active != was { mark_panes(shell) }
+}
+
+mark_panes(shell: *session.Shell) {
+    for (i = 0; i < 2; i++) {
+        a = session.shell_pane(shell, i)
+        on = 0
+        off = 0
+        if shell.n == 2 {
+            if i == shell.active { on = 1 } else { off = 1 }
+        }
+        ui.set_hidden(a.mark_on, 1 - on)
+        ui.set_hidden(a.mark_off, 1 - off)
+    }
+}
+
+// The other pane, by the keyboard: the arrows, the status line and the preview
+// go with it.
+switch_pane(shell: *session.Shell) {
+    if shell.n != 2 {
+        session.set_message(session.shell_active(shell), "There is no second pane — split first")
+        return
+    }
+    to_pane(shell, 1 - shell.active)
+    a = session.shell_active(shell)
+    session.set_status(a, session.status_text(a))
+    views.preview_follow(a)
+    to_the_list(a)
 }
 
 // The keys go back to the files once a row that had them is put away.
@@ -2432,6 +2478,8 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     ui.menu_bar_add(bar, lookm)
 
     panem = ui.menu("Pane")
+    add_item(panem, c, "pane.switch")
+    ui.menu_separator(panem)
     add_item(panem, c, "pane.copy_over")
     add_item(panem, c, "pane.move_over")
     ui.menu_separator(panem)
@@ -2746,6 +2794,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
             _n = session.shell_toggle(shell)
             show_panes(shell)
         }))
+    register(c, "pane.switch", "Go to Other Pane", "Cmd+Shift+backslash", "Pane",
+        ui.command("Go to Other Pane", "", || { switch_pane(shell) }))
     register(c, "view.swap_panes", "Swap Panes", "", "View",
         ui.command("Swap Panes", "", || { session.shell_swap(shell) }))
 

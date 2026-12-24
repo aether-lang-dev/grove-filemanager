@@ -22,7 +22,7 @@ looked at, a `PROGRESS.md` entry and a commit:
 4–5. Search and the rest of the chrome as planned.
 6. Tabs: browser-grade, two lock levels, pin, drag, sets, the state file.
 7. Two panes on demand: source and target, copy/move over, swap, send
-   across.
+   across, a key to go to the other, and a line over the one in use.
 8. The command palette: every command by name, keys rebindable at runtime.
 9. The views package: flat view, tags as chips, tree-in-grid with
    expand-to-depth, saved layouts per folder with inheritance, list and
@@ -85,7 +85,7 @@ What is left, in the plan's order:
 - Sorting 100,000 names downwards takes three times as long as upwards (379 ms and
   121, on a worker): the composite key cannot run down a column of text.
 
-Suite on 2026-12-24: **367 unit specs and 322 window specs**, on a Mac.
+Suite on 2026-12-24: **367 unit specs and 324 window specs**, on a Mac.
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.

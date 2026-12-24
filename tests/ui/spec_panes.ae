@@ -160,6 +160,30 @@ tabs_between(x0: int, x1: int) -> int[] {
 
 tab_count_between(x0: int, x1: int) -> int { return tabs_between(x0, x1).len }
 
+// The line over the pane in use: where each that shows is.
+marks() -> int[] {
+    out = make([]int, 0)
+    v = all_widgets()
+    if v == null { return out }
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.contains(uidriver.field_str(w, "classes"), "mark_on") == 0 { continue }
+        if shown_raw(v, uidriver.field_int(w, "id")) == 1 { out = append(out, uidriver.field_int(w, "x")) }
+    }
+    json.json_free(v)
+    return out
+}
+
+marks_up() -> int { return marks().len }
+
+// Is there one, and is it over the pane that begins here?
+marked_from(x: int) -> int {
+    m = marks()
+    if m.len != 1 { return -1 }
+    if m[0] >= x - 4 { return 1 }
+    return 0
+}
+
 double_click(gid: int, text: string) {
     id = cell_in(gid, text)
     if id == 0 { return }
@@ -260,11 +284,30 @@ panes_specs() {
             path = "${os_getenv("EXPLORER_START")}/Pictures/letter.txt"
             spec.assert_true(fs.exists(path) == 1, "the copy is on the disk (${path})")
         }
+        spec.it("a key goes to the other pane, and a line over it says which") callback {
+            g = shown_grids()
+            if g.len != 2 { return }
+            click(g[1], "holiday.png")
+            sleep(300)
+            wide = uidriver.widget_int_field_by_id(g[1], "x")
+            spec.assert_eq(marked_from(wide), 1, "the second has the line")
+            uidriver.window_key("Primary+Shift+backslash")
+            sleep(400)
+            spec.assert_eq(marked_from(wide), 0, "now the first has")
+            before_left = tab_count_between(0, wide)
+            uidriver.window_key("Primary+T")
+            sleep(600)
+            spec.assert_eq(tab_count_between(0, wide), before_left + 1, "and a new tab is there")
+            uidriver.window_key("Primary+Shift+backslash")
+            sleep(400)
+            spec.assert_eq(marked_from(wide), 1, "and back")
+        }
         spec.it("the split key puts it back to one pane") callback {
             uidriver.window_key("Primary+backslash")
             sleep(600)
             g = shown_grids()
             spec.assert_eq(g.len, 1, "one grid on the screen again")
+            spec.assert_eq(marks_up(), 0, "with no line over it")
         }
     }
     return spec.run_summary(fw)

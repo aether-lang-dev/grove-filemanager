@@ -387,6 +387,8 @@ struct App {
     filter_field: ui.Widget
     rename_state: int      // a ui_state_s handle, this pane's rename row
     on_pane_click: fn      // the shell's hook: this pane is being looked at
+    mark_on: ui.Widget     // the line over it that says so, with two panes
+    mark_off: ui.Widget    // and the one over a pane that is not
     preview: ui.Widget     // the pane that draws what is picked
     show_preview: int      // 0 until someone asks for it
     rename_path: string    // the file being renamed, "" for none
@@ -642,6 +644,8 @@ app_new(path: string, shared: *Shared) -> *App {
     a.filter_field = ui.NO_WIDGET
     a.rename_state = 0
     a.on_pane_click = null
+    a.mark_on = ui.NO_WIDGET
+    a.mark_off = ui.NO_WIDGET
     a.preview = ui.NO_WIDGET
     a.show_preview = 0
     a.rename_path = ""

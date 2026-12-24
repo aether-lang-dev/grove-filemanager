@@ -1435,3 +1435,10 @@ Specs: `spec_formula`, `spec_reckoning`, and more in `spec_renaming`, `spec_colu
 - The disk map is painted with as many pixels as the screen has, which is a quarter of
   the work where a point is one pixel.
 - `build.sh` no longer passes the Windows manifest: aether-ui links it.
+
+## Which pane is in use (2026-12-24)
+
+- With two panes, **the one in use has a line of the accent colour over it**. Nothing
+  said which it was, and copy, paste, a new tab and the rest go by it.
+- **Go to Other Pane** (Cmd+Shift+\, in the Pane menu) goes to the other one, and the
+  arrow keys, the status line and the preview go with it.

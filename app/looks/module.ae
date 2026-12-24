@@ -294,7 +294,7 @@ page_ink(k: *Look, what: string) -> int {
 //   side     the sidebar                    panel    preview, gallery
 //   palette  the command palette            find     the search bar
 //   ask      a row that wants a name        run      jobs
-//   found    the bar over search results
+//   found    the bar over search results    mark_on  the line over the pane in use
 dress(w: ui.Widget, name: string) {
     ui.add_css_class(w, name)
 }
@@ -315,6 +315,7 @@ make_sheet(k: *Look) -> ptr {
     part(k, s, "strip", 3)
     // The tab being looked at goes with what is under it.
     if k.own[k.dark * PARTS + 2] >= 0 { part(k, s, "tab_on", 2) } else { pair(k, s, "tab_on", 0xfcfcff, 0x2a2d31) }
+    ui.st_bg(s, "mark_on", accent_rgb(k.accent))
     part(k, s, "side", 4)
     part(k, s, "panel", 5)
     pair(k, s, "palette", 0xf0ebfa, 0x2d2938)
