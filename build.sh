@@ -47,7 +47,7 @@ NAME="$(basename "$SOURCE" .ae)"
 # aetherc resolves `import ui`, `import vg` and `import explorer` from
 # AETHER_LIB_DIR (aether #413): the toolkit checkout holds ui/ and vg/, this
 # repo's app/ holds the explorer's own modules.
-export AETHER_LIB_DIR="$ROOT/app:$UI"
+export AETHER_LIB_DIR="$ROOT/app:$UI:$ROOT/ext/extra-cryptography"
 
 # The toolkit's build.sh decides which contrib libraries to link by grepping
 # the source's OWN directory for their imports — and a source at the repo

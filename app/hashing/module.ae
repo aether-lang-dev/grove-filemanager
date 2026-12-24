@@ -8,6 +8,8 @@ exports(Halt, halt_new, hash_file)
 import std.fs
 import std.string
 import std.cryptography
+import extra.cryptography.legacy.md5
+import extra.cryptography.legacy.sha1
 import pathname
 import model
 
@@ -24,17 +26,44 @@ halt_new() -> *Halt {
     return h
 }
 
+// The kinds std has and the two it leaves out, as both can be forged: they are
+// here for the checksum files that have nothing else.
+begin(algo: string) -> (ptr, string) {
+    if string.equals(algo, "md5") == 1 { return md5.new() }
+    if string.equals(algo, "sha1") == 1 { return sha1.new() }
+    return cryptography.digest_new(algo)
+}
+
+take_in(ctx: ptr, algo: string, data: byte[]) -> string {
+    if string.equals(algo, "md5") == 1 { md5.update(ctx, data); return "" }
+    if string.equals(algo, "sha1") == 1 { sha1.update(ctx, data); return "" }
+    _ok, err = cryptography.digest_update(ctx, data)
+    return string.concat(err, "")
+}
+
+let_go(ctx: ptr, algo: string) {
+    if string.equals(algo, "md5") == 1 { md5.free_ctx(ctx); return }
+    if string.equals(algo, "sha1") == 1 { sha1.free_ctx(ctx); return }
+    cryptography.digest_free(ctx)
+}
+
+finish(ctx: ptr, algo: string) -> (string, string) {
+    if string.equals(algo, "md5") == 1 { return md5.final_hex(ctx), "" }
+    if string.equals(algo, "sha1") == 1 { return sha1.final_hex(ctx), "" }
+    return cryptography.digest_final_hex(ctx)
+}
+
 // (the digest in lower-case hex, why there is none). `algo` is "sha256",
-// "sha384" or "sha512". `most` is how much of the start to read, 0 for all.
+// "sha384", "sha512", "sha1" or "md5". `most` is how much of the start to read, 0 for all.
 hash_file(path: string, algo: string, most: long, halt: *Halt) -> (string, string) {
     // A pipe would be opened and waited on for ever.
     k, _s, _m, serr = pathname.look(path)
     if string.length(serr) != 0 { return "", "is not there" }
     if k != model.KIND_FILE { return "", "is not a file" }
-    ctx, cerr = cryptography.digest_new(algo)
+    ctx, cerr = begin(algo)
     if string.length(cerr) != 0 { return "", string.concat(cerr, "") }
     f = fs.file_open_raw(path, "rb")
-    if f == null { cryptography.digest_free(ctx); return "", "cannot be read" }
+    if f == null { let_go(ctx, algo); return "", "cannot be read" }
     var at: long = 0
     why = ""
     while true {
@@ -47,13 +76,13 @@ hash_file(path: string, algo: string, most: long, halt: *Halt) -> (string, strin
         data, n, perr = fs.pread(f, want, at)
         if string.length(perr) != 0 { why = "cannot be read"; break }
         if n == 0 { break }
-        _ok, uerr = cryptography.digest_update(ctx, string.bytes(data)[0..n])
-        if string.length(uerr) != 0 { why = string.concat(uerr, ""); break }
+        uerr = take_in(ctx, algo, string.bytes(data)[0..n])
+        if string.length(uerr) != 0 { why = uerr; break }
         at = at + n
     }
     fs.file_close_raw(f)
-    if string.length(why) != 0 { cryptography.digest_free(ctx); return "", why }
-    sum, ferr = cryptography.digest_final_hex(ctx)
+    if string.length(why) != 0 { let_go(ctx, algo); return "", why }
+    sum, ferr = finish(ctx, algo)
     if string.length(ferr) != 0 { return "", string.concat(ferr, "") }
     return sum, ""
 }

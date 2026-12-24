@@ -3,14 +3,14 @@
 //
 // Reads what `shasum`, `sha256sum` and `openssl` or BSD's `--tag` write, and
 // a file holding nothing but one digest, which is taken to be about the file
-// it is named after. MD5 and SHA-1 are known by their length and said to be
-// what they are: Aether's library leaves them out, as both can be forged.
+// it is named after. Which kind a digest is, is told by its length. MD5 and
+// SHA-1 are checked but not offered, as both can be forged.
 
 exports(
     Sums, sums_of, sums_from, sums_step, sums_finished, sums_stop,
     sums_count, sums_done, sums_name, sums_digest, sums_verdict, sums_text,
-    sums_file_name, sums_matching, sums_tally, clean_digest,
-    WAITING, MADE, MATCHES, DIFFERS, MISSING, UNKNOWN
+    sums_file_name, sums_matching, sums_tally, sums_forgeable, clean_digest, algo_of,
+    WAITING, MADE, MATCHES, DIFFERS, MISSING
 )
 
 import std.fs
@@ -27,7 +27,6 @@ const MADE = 1             // hashed, with nothing to compare it with
 const MATCHES = 2
 const DIFFERS = 3
 const MISSING = 4          // not there, or not readable
-const UNKNOWN = 5          // a kind of digest Grove does not make
 
 struct Sum {
     name: string           // as it is written down: below the folder
@@ -196,12 +195,13 @@ put(s: *Sums, dir: string, name0: string, digest: string, escaped: int) -> int {
     path = name
     if pathname.is_absolute(name) == 0 { path = model.join(dir, name) }
     add(s, name, path, algo_of(digest), digest)
-    if string.length(algo_of(digest)) == 0 { s.rows[s.n - 1].verdict = UNKNOWN }
     return 1
 }
 
 algo_of(digest: string) -> string {
     n = string.length(digest)
+    if n == 32 { return "md5" }
+    if n == 40 { return "sha1" }
     if n == 64 { return "sha256" }
     if n == 96 { return "sha384" }
     if n == 128 { return "sha512" }
@@ -209,7 +209,7 @@ algo_of(digest: string) -> string {
 }
 
 // A digest as people paste it, trimmed and in lower case; "" when it is not
-// one. 32 is MD5 and 40 is SHA-1.
+// one.
 clean_digest(s: string) -> string {
     d = string.to_lower(string.trim(s))
     n = string.length(d)
@@ -245,21 +245,28 @@ sums_step(s: *Sums, budget_ms: int) {
     while sums_finished(s) == 0 {
         i = s.at
         r = s.rows[i]
-        if r.verdict != UNKNOWN {
-            sum, err = hashing.hash_file(r.path, r.algo, 0, s.halt)
-            if s.halt.on == 1 { return }
-            v = MADE
-            if string.length(err) != 0 { v = MISSING }
-            else if string.length(r.want) > 0 {
-                v = DIFFERS
-                if string.equals(sum, r.want) == 1 { v = MATCHES }
-            }
-            s.rows[i].got = sum
-            s.rows[i].verdict = v
+        sum, err = hashing.hash_file(r.path, r.algo, 0, s.halt)
+        if s.halt.on == 1 { return }
+        v = MADE
+        if string.length(err) != 0 { v = MISSING }
+        else if string.length(r.want) > 0 {
+            v = DIFFERS
+            if string.equals(sum, r.want) == 1 { v = MATCHES }
         }
+        s.rows[i].got = sum
+        s.rows[i].verdict = v
         s.at = i + 1
         if budget_ms > 0 && time.now_ms() - start > budget_ms { return }
     }
+}
+
+// Do any of them rest on a kind that can be forged? A match then says the file
+// was not damaged, and not that nobody changed it.
+sums_forgeable(s: *Sums) -> int {
+    for (i = 0; i < s.n; i++) {
+        if string.equals(s.rows[i].algo, "md5") == 1 || string.equals(s.rows[i].algo, "sha1") == 1 { return 1 }
+    }
+    return 0
 }
 
 // Which row has this digest, or -1.

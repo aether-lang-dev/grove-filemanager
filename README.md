@@ -36,6 +36,9 @@ git submodule update --init ext/aether-ui
 ./run.sh /some/folder
 ```
 
+That is a quick build, for working on Grove. `AETHER_UI_OPT=-O2 ./build.sh`
+takes five times as long and checksums big files up to six times as fast.
+
 Windows needs MSYS2, and the same commands are typed in its shell.
 
 ## Make it yours

@@ -100,9 +100,25 @@ main() {
             c2 = checked("${dir}/abc.sha256")
             spec.assert_eq(checksums.sums_tally(c2, checksums.MATCHES), 1, "about the file it is named for")
         }
-        spec.it("MD5 is not taken for a match or a failure, and prose is not a checksum") callback {
-            fs.write("${dir}/md5", "900150983cd24fb0d6963f7d28e17f72  abc\n")
-            spec.assert_eq(checksums.sums_verdict(checked("${dir}/md5"), 0), checksums.UNKNOWN, "unknown")
+        spec.it("MD5 and SHA-1, and says that they can be forged") callback {
+            fs.write("${dir}/old", "900150983cd24fb0d6963f7d28e17f72  abc\nSHA1 (abc) = a9993e364706816aba3e25717850c26c9cd0d89d\nd41d8cd98f00b204e9800998ecf8427e  none\n900150983cd24fb0d6963f7d28e17f72  none\n")
+            c = checked("${dir}/old")
+            spec.assert_eq(checksums.sums_tally(c, checksums.MATCHES), 3, "the published ones")
+            spec.assert_eq(checksums.sums_verdict(c, 3), checksums.DIFFERS, "none is not abc")
+            spec.assert_eq(checksums.sums_forgeable(c), 1, "forgeable")
+            fs.write("${dir}/new", "${ABC}  abc\n")
+            spec.assert_eq(checksums.sums_forgeable(checked("${dir}/new")), 0, "not SHA-256")
+        }
+        spec.it("a file read in several pieces") callback {
+            big = "0123456789abcdef"
+            for (i = 0; i < 17; i++) { big = string.concat(big, big) }
+            fs.write("${dir}/big", string.concat(big, "x"))
+            fs.write("${dir}/big.md5", "95336e3ebef97b02111b642715f81d58\n")
+            fs.write("${dir}/big.sha1", "ee038a48ed0b506fa10e4c53c8dd4dc74a2e6a71\n")
+            spec.assert_eq(checksums.sums_tally(checked("${dir}/big.md5"), checksums.MATCHES), 1, "MD5")
+            spec.assert_eq(checksums.sums_tally(checked("${dir}/big.sha1"), checksums.MATCHES), 1, "SHA-1")
+        }
+        spec.it("prose is not a checksum") callback {
             fs.write("${dir}/prose", "nothing to see here\n")
             spec.assert_true(string.length(checked("${dir}/prose").err) > 0, "it says so")
             fs.write("${dir}/half", "${ABC}  abc\nand some prose\n")

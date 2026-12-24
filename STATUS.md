@@ -46,7 +46,7 @@ What is left, in the plan's order:
   round, dropped or left) and **archives** (compress to zip or tar.gz,
   extract zip, tar and tar.gz). Then **Find duplicates** (by size, then
   contents, below the folder; one of every set is always kept) and
-  **Checksums** (SHA-256, 384 and 512 for a selection, compared with a
+  **Checksums** (SHA-256, 384 and 512 for a selection, MD5 and SHA-1 checked, compared with a
   pasted one, saved as `shasum` saves them, and verified from such a file).
   Then **Compare two files**, side by side by lines or as hex, with keys for
   the next and previous difference.

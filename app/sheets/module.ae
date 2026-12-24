@@ -808,16 +808,20 @@ sums_open(app: *session.App, paths: string[], file: string) {
                     if string.equals(s.algo, "sha256") == 1 { s.algo = "sha512" }
                     else if string.equals(s.algo, "sha512") == 1 { s.algo = "sha384" }
                     else { s.algo = "sha256" }
-                    l = "SHA-256"
-                    if string.equals(s.algo, "sha512") == 1 { l = "SHA-512" }
-                    if string.equals(s.algo, "sha384") == 1 { l = "SHA-384" }
-                    ui.set_button_label(s.kind, l)
+                    ui.set_button_label(s.kind, kind_name(s.algo))
                     sums_run(s)
                 }
                 s.kind = b
                 f = textfield("paste a checksum to compare") callback |v: string| {
                     s.pasted = string.concat(v, "")
-                    sums_say(s)
+                    // One of another kind is compared with that kind.
+                    kind = checksums.algo_of(checksums.clean_digest(v))
+                    if string.length(kind) > 0 && string.equals(kind, s.algo) == 0 {
+                        s.algo = kind
+                        ui.set_button_label(s.kind, kind_name(kind))
+                        sums_run(s)
+                    }
+                    else { sums_say(s) }
                 }
                 ui.weight(f as int, 1)
             }
@@ -908,6 +912,16 @@ sums_landed(sp: @keep ptr, xp: @keep ptr) {
     if checksums.sums_finished(x) == 0 { sums_post(sp, xp) }
 }
 
+forgeable(x: *checksums.Sums) -> string {
+    if checksums.sums_forgeable(x) == 0 { return "" }
+    return " · MD5 and SHA-1 can be forged"
+}
+
+kind_name(algo: string) -> string {
+    if string.equals(algo, "md5") == 1 { return "MD5" }
+    return string.string_replace_all(string.to_upper(algo), "SHA", "SHA-")
+}
+
 sums_say(s: *SumsSheet) {
     x = s.sums
     n = checksums.sums_count(x)
@@ -919,7 +933,6 @@ sums_say(s: *SumsSheet) {
     if x.checking == 1 {
         good = checksums.sums_tally(x, checksums.MATCHES)
         bad = checksums.sums_tally(x, checksums.DIFFERS)
-        odd = checksums.sums_tally(x, checksums.UNKNOWN)
         said = "${good} of ${n} match"
         if n > 0 && good == n && string.length(x.err) == 0 {
             said = "All ${n} match"
@@ -927,9 +940,8 @@ sums_say(s: *SumsSheet) {
         }
         if bad > 0 { said = "${said} · ${bad} DO NOT MATCH" }
         if missing > 0 { said = "${said} · ${missing} missing or unreadable" }
-        if odd > 0 { said = "${said} · ${odd} MD5 or SHA-1, which Grove does not check" }
         if string.length(x.err) > 0 { said = "${said} · ${x.err}" }
-        ui.set_text(s.line, said)
+        ui.set_text(s.line, string.concat(said, forgeable(x)))
         return
     }
     said = "${n - missing} made"
@@ -941,6 +953,7 @@ sums_say(s: *SumsSheet) {
             at = checksums.sums_matching(x, want)
             if at >= 0 { said = "It is ${checksums.sums_name(x, at)}'s: they match" }
             else { said = "It matches none of these" }
+            said = string.concat(said, forgeable(x))
         }
     }
     ui.set_text(s.line, said)
@@ -955,7 +968,6 @@ sums_cell(s: *SumsSheet, r: int, c: int) -> string {
     if v == checksums.MATCHES { return "matches" }
     if v == checksums.DIFFERS { return "DIFFERENT" }
     if v == checksums.MISSING { return "missing" }
-    if v == checksums.UNKNOWN { return "not checked" }
     if v == checksums.WAITING { return "…" }
     return ""
 }

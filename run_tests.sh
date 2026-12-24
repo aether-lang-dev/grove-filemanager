@@ -29,7 +29,7 @@ if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && comman
 fi
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-export AETHER_LIB_DIR="$ROOT/app:$ROOT/ext/aether-ui/tests/lib:$ROOT/ext/aether-ui"
+export AETHER_LIB_DIR="$ROOT/app:$ROOT/ext/aether-ui/tests/lib:$ROOT/ext/aether-ui:$ROOT/ext/extra-cryptography"
 WHAT="${1:-all}"
 ONLY="${2:-}"
 JOBS="${GROVE_JOBS:-8}"

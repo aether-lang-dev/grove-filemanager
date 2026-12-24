@@ -65,6 +65,11 @@ filter, tab locks, the stash, browser-grade tabs, the display strip, F2
 cycling, colour rules, grouping independent of sorting — were designed
 here from those descriptions.
 
+aether-extra-cryptography
+(https://github.com/aether-lang-dev/aether-extra-cryptography), MIT
+  MD5 and SHA-1, whole, in `ext/extra-cryptography`, whose LICENSE is theirs.
+  Portions copyright (c) 2000-2026 The Legion of the Bouncy Castle Inc.
+
 aether-ui (https://github.com/aether-lang-dev/aether-ui), MIT
   The toolkit Grove is built on: its widget DSL, its virtualised data grid,
   its command and keymap machinery, and its HTTP test driver.

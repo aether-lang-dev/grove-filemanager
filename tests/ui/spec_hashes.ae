@@ -202,6 +202,10 @@ sums_specs() {
             spec.assert_eq(shown("they match"), 1, "the same one")
             type_in(f, "0${string.substring(hello, 1, 64)}")
             spec.assert_eq(shown("It matches none of these"), 1, "another")
+            type_in(f, "5d41402abc4b2a76b9719d911017c592")
+            spec.assert_eq(shown("they match · MD5 and SHA-1 can be forged"), 1, "an MD5, by its length")
+            type_in(f, hello)
+            spec.assert_eq(shown(hello), 1, "and SHA-256 again")
         }
         spec.it("saves it, and the saved one verifies") callback {
             press("Save")
