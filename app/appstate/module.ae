@@ -92,6 +92,7 @@ struct Saved {
     // the details view's columns, "size:90:1" each, and whether folders are
     // added up
     columns: string[]
+    own_columns: string[]  // the ones a person made: "title<TAB>formula"
     appearance: string     // "system", "light" or "dark"; "" until chosen
     accent: string
     theme: string[]        // what is not Grove's own: "light bars #e9dfca"
@@ -133,6 +134,7 @@ saved_new() -> *Saved {
     s.stash = make([]string, 0)
     s.picks = make([]string, 0)
     s.columns = make([]string, 0)
+    s.own_columns = make([]string, 0)
     s.appearance = ""
     s.accent = ""
     s.theme = make([]string, 0)
@@ -305,6 +307,7 @@ state_read(path: string) -> *Saved {
     s.stash = read_strings(doc, "stash")
     s.picks = read_strings(doc, "selections")
     s.columns = read_strings(doc, "columns")
+    s.own_columns = read_strings(doc, "own_columns")
     apv, _apv = json.object_get(doc, "appearance")
     if apv != null { aps, _ = json.get_string(apv); s.appearance = string.concat(aps, "") }
     acv, _acv = json.object_get(doc, "accent")
@@ -475,6 +478,11 @@ state_write(path: string, s: *Saved) -> string {
         cols = json.arr()
         for (i = 0; i < s.columns.len; i++) { _co = json.push(cols, json.str(s.columns[i])) }
         _cos = json.set(root, "columns", cols)
+    }
+    if s.own_columns.len > 0 {
+        mine = json.arr()
+        for (i = 0; i < s.own_columns.len; i++) { _om = json.push(mine, json.str(s.own_columns[i])) }
+        _oms = json.set(root, "own_columns", mine)
     }
     if string.length(s.appearance) > 0 {
         _ap = json.set(root, "appearance", json.str(s.appearance))

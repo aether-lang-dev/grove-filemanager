@@ -3,7 +3,7 @@
 import std.spec
 import std.string
 import columns
-import state (NCOLS, C_NAME, C_SIZE, C_MTIME, C_MODE)
+import state (NCOLS, C_NAME, C_SIZE, C_MTIME, C_MODE, C_OWN)
 
 main() {
     fw = spec.init()
@@ -33,6 +33,21 @@ main() {
             shown = 0
             for (i = 0; i < cols.len; i++) { shown = shown + cols[i].shown }
             spec.assert_eq(shown, 3, "and no others")
+        }
+        spec.it("have a new one beside the name") callback {
+            back = columns.columns_by_name(columns.columns_from(["size:90:1", "name:300:1", "own1:55:0"]), C_OWN)
+            spec.assert_eq(back.len, NCOLS, "every one still")
+            spec.assert_eq(back[2].id, C_OWN, "after it")
+            spec.assert_eq(back[2].shown, 1, "and shown")
+        }
+        spec.it("close up when one of a person's own goes") callback {
+            cols = columns.columns_from(["own2:77:1", "name:300:1", "own1:55:0", "own3:88:1"])
+            back = columns.columns_drop(cols, C_OWN)
+            spec.assert_eq(back.len, NCOLS, "as many as there were")
+            spec.assert_eq(back[0].id, C_OWN, "the second is the first")
+            spec.assert_eq(back[0].width, 77, "with its own width")
+            spec.assert_eq(back[2].id, C_OWN + 1, "and the third the second")
+            spec.assert_eq(back[NCOLS - 1].id, C_OWN + 3, "and there is a spare at the end")
         }
     }
     return spec.run_summary(fw)

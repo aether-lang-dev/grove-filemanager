@@ -1,0 +1,120 @@
+// spec_formula — the small language of conditions, new names and columns.
+
+import std.spec
+import std.string
+import formula
+
+facts() -> formula.Facts {
+    x = formula.facts_none()
+    x.name = "Été Report.PDF"
+    x.stem = "Été Report"
+    x.ext = "PDF"
+    x.path = "/home/me/work/Été Report.PDF"
+    x.parent = "work"
+    x.kind = "file"
+    x.tags = "red, work"
+    x.size = 2500000
+    x.modified = 1766577600       // 2025-12-24, at noon
+    x.now = 1766577600 + 10 * 86400 + 5
+    x.n = 7
+    x.count = 3
+    return x
+}
+
+says(source: string) -> string {
+    f = formula.formula_read(source)
+    if string.length(formula.formula_error(f)) > 0 { return "!${formula.formula_error(f)}" }
+    out = string.concat(formula.formula_text(f, facts()), "")
+    formula.formula_free(f)
+    return out
+}
+
+is(source: string) -> int {
+    f = formula.formula_read(source)
+    if string.length(formula.formula_error(f)) > 0 { println("      ${source}: ${formula.formula_error(f)}"); return -1 }
+    out = formula.formula_true(f, facts())
+    formula.formula_free(f)
+    return out
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "a formula") {
+        spec.it("does sums as they are written") callback {
+            spec.assert_str_eq(says("1 + 2 * 3"), "7", "times first")
+            spec.assert_str_eq(says("(1 + 2) * 3"), "9", "brackets")
+            spec.assert_str_eq(says("10 - 3 - 2"), "5", "from the left")
+            spec.assert_str_eq(says("-n + 1"), "-6", "less than none")
+            spec.assert_str_eq(says("10 / 4"), "2.5", "a point only when there is need")
+            spec.assert_str_eq(says("10 % 4"), "2", "what is left over")
+            spec.assert_str_eq(says("1 / 3"), "0.333", "three places")
+            spec.assert_str_eq(says("size / 0"), "", "nothing, and no crash")
+            spec.assert_str_eq(says("4 GB"), "4000000000", "more than an int holds")
+        }
+        spec.it("knows the file") callback {
+            spec.assert_str_eq(says("name"), "Été Report.PDF", "its name")
+            spec.assert_str_eq(says("parent & \"/\" & stem"), "work/Été Report", "joined")
+            spec.assert_str_eq(says("size"), "2500000", "in bytes")
+            spec.assert_str_eq(says("bytes(size)"), "2.5 MB", "as a person says it")
+            spec.assert_str_eq(says("age"), "10", "in days")
+            spec.assert_str_eq(says("date(modified)"), "2025-12-24", "the day")
+            spec.assert_str_eq(says("year(modified) * 100 + month(modified)"), "202512", "and parts of it")
+            spec.assert_str_eq(says("day(0)"), "", "none when there is none")
+        }
+        spec.it("says yes or no") callback {
+            spec.assert_eq(is("size > 2 MB and ext = \"pdf\""), 1, "capitals are all one")
+            spec.assert_eq(is("size > 2 MB && ext != 'pdf'"), 0, "either quote")
+            spec.assert_eq(is("not kind = \"folder\""), 1, "not is of all that follows")
+            spec.assert_eq(is("ext = \"doc\" or count >= 3 and n < 8"), 1, "and before or")
+            spec.assert_eq(is("(ext = \"doc\" or count >= 3) and n < 7"), 0, "unless there are brackets")
+            spec.assert_eq(is("name like \"*.jpg|*.pdf\""), 1, "either")
+            spec.assert_eq(is("name like \"*.jpg | *.png\""), 0, "neither")
+            spec.assert_eq(is("contains(tags, \"Work\")"), 1, "in it")
+            spec.assert_eq(is("match(stem, \"^.* [A-Z][a-z]+$\")"), 1, "a regular expression, with capitals")
+            spec.assert_eq(is("date(modified) < \"2026-01-01\""), 1, "days as text")
+            spec.assert_eq(is("tags"), 1, "something is yes")
+            spec.assert_eq(is("\"\""), 0, "nothing is no")
+        }
+        spec.it("makes text of text") callback {
+            spec.assert_str_eq(says("left(stem, 3)"), "Été", "by the character, not the byte")
+            spec.assert_str_eq(says("right(stem, 6)"), "Report", "from the end")
+            spec.assert_str_eq(says("right(\"ab\", 6)"), "ab", "no more than there is")
+            spec.assert_str_eq(says("mid(stem, 2, 2)"), "té", "the first is 1")
+            spec.assert_str_eq(says("mid(stem, 90, 2)"), "", "past the end")
+            spec.assert_str_eq(says("len(stem)"), "10", "characters")
+            spec.assert_str_eq(says("pad(n, 3)"), "007", "with zeros")
+            spec.assert_str_eq(says("pad(-n, 3)"), "-007", "after the sign")
+            spec.assert_str_eq(says("replace(stem, \" \", \"_\")"), "Été_Report", "every one")
+            spec.assert_str_eq(says("title(\"the old man\")"), "The Old Man", "a capital each")
+            spec.assert_str_eq(says("if(age < 7, \"new\", \"old\")"), "old", "one or the other")
+            spec.assert_str_eq(says("\"say \"\"yes\"\"\""), "say \"yes\"", "a quote in quotes")
+            spec.assert_str_eq(says("round(2.567, 1) & \"/\" & round(2.567)"), "2.6/3", "rounded")
+            spec.assert_str_eq(says("max(1, n, 3) - min(4, 2)"), "5", "the most and the least")
+        }
+        spec.it("says what is wrong with one it cannot read") callback {
+            spec.assert_str_eq(says(""), "!there is nothing in it", "nothing")
+            spec.assert_str_eq(says("size >"), "!it stops too soon", "half")
+            spec.assert_str_eq(says("sise > 3"), "!“sise” is not something it knows", "a slip")
+            spec.assert_str_eq(says("shout(name)"), "!there is no shout( )", "not one of its own")
+            spec.assert_str_eq(says("left(name)"), "!left( ) takes 2 things", "too few")
+            spec.assert_str_eq(says("lower(name, 2)"), "!lower( ) takes 1 thing", "too many")
+            spec.assert_str_eq(says("max(1)"), "!max( ) takes 2 to 9 things", "some")
+            spec.assert_str_eq(says("(1 + 2"), "!a bracket is not closed", "a bracket")
+            spec.assert_str_eq(says("name = \"x"), "!a quote is not closed", "a quote")
+            spec.assert_str_eq(says("1 2"), "!“2” is not expected there", "two things")
+            spec.assert_str_eq(says("name é 2"), "!“é” means nothing here", "a whole letter")
+            spec.assert_true(string.starts_with(says("match(name, \"(\")"), "!match( ): ") == 1, "a bad expression")
+        }
+        spec.it("is not brought down by a silly one") callback {
+            deep = "1"
+            for (i = 0; i < 300; i++) { deep = "(${deep})" }
+            spec.assert_str_eq(says(deep), "!it goes too deep", "brackets in brackets")
+            nots = "1"
+            for (i = 0; i < 300; i++) { nots = "not ${nots}" }
+            spec.assert_str_eq(says(nots), "!it goes too deep", "or this")
+            spec.assert_str_eq(says("left(name, 99999999999999)"), "Été Report.PDF", "a count no int holds")
+            spec.assert_str_eq(says("left(name, -5)"), "", "or none at all")
+        }
+    }
+    return spec.run_summary(fw)
+}

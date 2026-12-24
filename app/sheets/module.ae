@@ -5,7 +5,7 @@
 // step to undo. The working-out is in a module of its own beside this one,
 // with no window in it, which is where its rules are tested.
 
-exports(rename_sheet, sync_sheet, pack_selected, unpack_selected,
+exports(columns_sheet, rename_sheet, sync_sheet, pack_selected, unpack_selected,
     dups_sheet, sums_sheet, verify_sheet, compare_sheet, compare_step)
 
 import std.string
@@ -17,6 +17,8 @@ import ui
 import ui (vstack, hstack, text, btn, spacer, textfield, height, width, weight)
 import session
 import renaming
+import formula
+import views
 import syncing
 import packing
 import inside
@@ -95,7 +97,7 @@ rename_sheet(app: *session.App) {
             s.pattern = f1
             ui.weight(f1 as int, 1)
         }
-        text("{name} {ext} {n} {date} {parent}")
+        text("{name} {ext} {n} {date} {parent}, or a formula: {= pad(n, 3) & \"-\" & upper(stem) }")
         hstack(8) {
             height(30)
             b1 = btn("Find: text") callback {
@@ -253,7 +255,7 @@ rename_again(s: *RenameSheet) {
         said = "${renaming.preview_wrong(p)} cannot have that name, so nothing will be renamed yet"
     }
     if string.length(renaming.preview_error(p)) > 0 {
-        said = "The expression is not right: ${renaming.preview_error(p)}"
+        said = "That is not right: ${renaming.preview_error(p)}"
     }
     ui.set_text(s.line, said)
 }
@@ -278,6 +280,117 @@ rename_style(s: *RenameSheet, r: int, c: int) -> string {
         }
     }
     return plain
+}
+
+// ── Columns of one's own ─────────────────────────────────────────────
+
+struct ColumnsSheet {
+    app: *session.App
+    title: string
+    source: string
+    line: ui.Widget
+    f_title: ui.Widget
+    f_source: ui.Widget
+}
+
+columns_sheet(app: *session.App) {
+    s = heap.new(ColumnsSheet)
+    s.app = app
+    s.title = ""
+    s.source = ""
+    s.line = ui.NO_WIDGET
+    n = session.own_count(app.shared)
+    sh = ui.sheet_create("Columns of your own", 640, 270 + n * 34)
+    body = vstack(8) {
+        for (i = 0; i < n; i++) { column_line(s, sh, i) }
+        hstack(8) {
+            height(30)
+            text("Title")
+            f1 = textfield("Days Old") callback |v: string| { s.title = string.concat(v, "") }
+            s.f_title = f1
+            ui.width(f1 as int, 150)
+            text("says")
+            f2 = textfield("age") callback |v: string| { s.source = string.concat(v, ""); column_try(s) }
+            s.f_source = f2
+            ui.weight(f2 as int, 1)
+        }
+        tl = text(" ")
+        s.line = tl
+        _h1 = text("Of a file: name stem ext path parent kind tags size modified age")
+        _h2 = text("Such as: if(size > 10 MB, \"big\", \"\")   year(modified)   contains(tags, \"work\")")
+        _h3 = text("Also: lower upper title trim len left right mid replace starts ends match pad round min max date month day bytes")
+        spacer()
+        hstack(8) {
+            height(34)
+            spacer()
+            btn("Close") callback { session.sheet_close(app.shared, sh) }
+            btn("Keep Column") callback {
+                had = session.own_count(app.shared)
+                why = session.own_add(app.shared, s.title, s.source, 0)
+                if string.length(why) > 0 { ui.set_text(s.line, why); return }
+                if session.own_count(app.shared) > had { session.own_show(app.shared, s.title) }
+                session.sheet_close(app.shared, sh)
+                columns_told(s)
+                session.set_message(app, "The column ${string.trim(s.title)} is kept")
+            }
+        }
+    }
+    _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(app.shared.look, body)
+    ui.sheet_set_body(sh, body)
+    session.sheet_show(app.shared, sh)
+}
+
+columns_told(s: *ColumnsSheet) {
+    if s.app.shared.on_columns != null { call(s.app.shared.on_columns, s.app.shared) }
+    views.columns_changed(s.app, null)
+    session.rebuild(s.app)
+}
+
+// One there is already: to be changed, or taken away.
+column_line(s: *ColumnsSheet, sh: int, i: int) {
+    title = string.concat(session.own_title(s.app.shared, i), "")
+    source = string.concat(session.own_source(s.app.shared, i), "")
+    hstack(8) {
+        height(26)
+        text("${title}: ${source}")
+        spacer()
+        if session.own_mine(s.app.shared, i) == 1 {
+            btn("Change ${title}") callback {
+                ui.set_text(s.f_title, title)
+                ui.set_text(s.f_source, source)
+                s.title = title
+                s.source = source
+                column_try(s)
+            }
+            btn("Remove ${title}") callback {
+                session.own_drop(s.app.shared, i)
+                session.sheet_close(s.app.shared, sh)
+                columns_told(s)
+                session.set_message(s.app, "The column ${title} is gone")
+            }
+        } else {
+            text("from the configuration")
+        }
+    }
+}
+
+// What it says of the file the cursor is on, as it is typed, or what is wrong.
+column_try(s: *ColumnsSheet) {
+    if s.line == ui.NO_WIDGET { return }
+    f = formula.formula_read(s.source)
+    said = string.concat(formula.formula_error(f), "")
+    if string.length(said) == 0 {
+        at = session.cursor_row(s.app)
+        if at < 0 { for (i = 0; i < s.app.nrows && at < 0; i++) { if s.app.rows[i].kind == model.ROW_ENTRY { at = i } } }
+        if at >= 0 {
+            e = session.entry_at(s.app, at)
+            said = "Of ${e.name}: ${formula.formula_text(f, session.facts_of(s.app, e, f))}"
+        }
+    }
+    formula.formula_free(f)
+    ui.set_text(s.line, said)
 }
 
 // ── Archives ─────────────────────────────────────────────────────────

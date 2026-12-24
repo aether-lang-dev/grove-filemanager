@@ -1,0 +1,245 @@
+// reckoning — formulas about the files on the screen.
+//
+// What `formula` knows of a file is gathered here from a pane's listing, for a
+// menu item's condition and for the columns a person makes themselves. Those
+// are the configuration's first, and then the ones made in the window, which are
+// remembered; there is room for `OWN` of them.
+
+exports(
+    tags_for, facts_of, all_selected_hold,
+    own_count, own_title, own_source, own_mine, own_add, own_show, own_drop, own_text,
+    own_note, own_ready, own_sort
+)
+
+import std.string
+import std.map
+import std.time
+import pathname
+import model
+import formula
+import columns
+import state (App, Shared, OWN, C_OWN, entry_at, is_selected, in_archive)
+
+// A file's tags, "red,work", or "". Read once per listing: the grid asks
+// for every cell it draws, every time it draws it.
+tags_for(a: *App, path: string) -> string {
+    if map.map_has(a.shared.tag_cache, path) == 1 {
+        c, _ce = map.get_string(a.shared.tag_cache, path)
+        return c
+    }
+    t = model.tag_read(path)
+    if string.length(t) == 0 {
+        k, _ke = map.get_string(a.shared.tags, path)
+        t = k
+    }
+    map.map_put(a.shared.tag_cache, path, t)
+    // What has one is remembered, for the sidebar to find it by.
+    known, _n = map.get_string(a.shared.tagged, path)
+    if string.length(t) > 0 && string.equals(known, t) == 0 {
+        map.map_put(a.shared.tagged, path, t)
+        a.shared.tagged_new = 1
+    } else if string.length(t) == 0 && map.map_has(a.shared.tagged, path) == 1 {
+        map.map_remove(a.shared.tagged, path)
+        a.shared.tagged_new = 1
+    }
+    return t
+}
+
+// What a formula may know of this one. Its tags are read from the disk, so
+// only for a formula that asks for them.
+facts_of(a: *App, e: model.Entry, f: *formula.Formula) -> formula.Facts {
+    x = formula.facts_none()
+    x.name = e.name
+    x.path = e.path
+    if e.kind == model.KIND_DIR {
+        // A folder has no extension, whatever its name looks like.
+        x.stem = e.name
+    } else {
+        s, ext = formula.facts_parts(e.name)
+        x.stem = s
+        x.ext = ext
+    }
+    if formula.formula_uses(f, "parent") == 1 { x.parent = pathname.leaf(pathname.parent(e.path)) }
+    x.kind = string.to_lower(model.kind_name(e))
+    if formula.formula_uses(f, "tags") == 1 { x.tags = tags_for(a, e.path) }
+    x.size = e.size
+    if e.kind == model.KIND_DIR && formula.formula_uses(f, "size") == 1 {
+        // As the Size column has it; the + is for one not all of which was read.
+        v, _e = map.get_string(a.shared.dir_sizes, e.path)
+        if string.ends_with(v, "+") == 1 { v = string.substring(v, 0, string.length(v) - 1) }
+        n, bad = string.to_long(v)
+        if string.length(bad) == 0 { x.size = n }
+    }
+    x.modified = e.mtime
+    x.now = a.now
+    x.count = a.nsel
+    return x
+}
+
+// Is it so of every one that is selected? With nothing selected it is asked
+// once, of no file: `count = 0` holds then.
+all_selected_hold(a: *App, source: string) -> int {
+    f = formula.formula_read(source)
+    if string.length(formula.formula_error(f)) > 0 { formula.formula_free(f); return 0 }
+    yes = 1
+    if a.nsel == 0 {
+        x = formula.facts_none()
+        yes = formula.formula_true(f, x)
+    }
+    for (i = 0; i < a.nrows && yes == 1 && a.nsel > 0; i++) {
+        if a.rows[i].kind != model.ROW_ENTRY || is_selected(a, i) == 0 { continue }
+        yes = formula.formula_true(f, facts_of(a, entry_at(a, i), f))
+    }
+    formula.formula_free(f)
+    return yes
+}
+
+// ── Columns of one's own ─────────────────────────────────────────────
+
+own_count(s: *Shared) -> int { return s.own_n }
+
+own_title(s: *Shared, i: int) -> string {
+    if i < 0 || i >= s.own_n { return "" }
+    return s.own_titles[i]
+}
+
+own_source(s: *Shared, i: int) -> string {
+    if i < 0 || i >= s.own_n { return "" }
+    return s.own_sources[i]
+}
+
+// 1 for one that was made in the window, and can be taken away there.
+own_mine(s: *Shared, i: int) -> int {
+    if i >= s.own_fixed && i < s.own_n { return 1 }
+    return 0
+}
+
+// Another, or another formula for the one that has that title. What is wrong, or
+// "". `fixed` is 1 for the configuration's.
+own_add(s: *Shared, title: string, source: string, fixed: int) -> string {
+    name = string.trim(title)
+    if string.length(name) == 0 { return "It needs a title" }
+    f = formula.formula_read(source)
+    if string.length(formula.formula_error(f)) > 0 {
+        why = string.concat(formula.formula_error(f), "")
+        formula.formula_free(f)
+        return why
+    }
+    at = s.own_n
+    for (i = 0; i < s.own_n; i++) {
+        if string.equals(string.to_lower(s.own_titles[i]), string.to_lower(name)) == 1 { at = i }
+    }
+    if at < s.own_fixed && fixed == 0 {
+        formula.formula_free(f)
+        return "${name} is in the configuration"
+    }
+    if at == OWN {
+        formula.formula_free(f)
+        return "There is room for ${OWN} of them"
+    }
+    if at == s.own_n {
+        s.own_n = s.own_n + 1
+    } else {
+        formula.formula_free(s.own_ready[at] as *formula.Formula)
+    }
+    s.own_titles[at] = string.concat(name, "")
+    s.own_sources[at] = string.concat(source, "")
+    s.own_ready[at] = f as ptr
+    if fixed == 1 { s.own_fixed = s.own_n }
+    return ""
+}
+
+// Put the one that has this title beside the name, where it will be seen.
+own_show(s: *Shared, title: string) {
+    for (i = 0; i < s.own_n; i++) {
+        if string.equals(string.to_lower(s.own_titles[i]), string.to_lower(string.trim(title))) == 0 { continue }
+        s.columns = columns.columns_text(columns.columns_by_name(columns.columns_from(s.columns), C_OWN + i))
+    }
+}
+
+// One goes, and those after it move up, each with its width and its place.
+own_drop(s: *Shared, i: int) {
+    if own_mine(s, i) == 0 { return }
+    formula.formula_free(s.own_ready[i] as *formula.Formula)
+    for (k = i; k + 1 < s.own_n; k++) {
+        s.own_titles[k] = s.own_titles[k + 1]
+        s.own_sources[k] = s.own_sources[k + 1]
+        s.own_ready[k] = s.own_ready[k + 1]
+    }
+    s.own_n = s.own_n - 1
+    s.columns = columns.columns_text(columns.columns_drop(columns.columns_from(s.columns), C_OWN + i))
+}
+
+// The ones made in the window, "title<TAB>formula", to be remembered.
+own_note(s: *Shared) -> string[] {
+    out = make([]string, s.own_n - s.own_fixed)
+    for (i = 0; i < out.len; i++) {
+        out[i] = "${s.own_titles[s.own_fixed + i]}\t${s.own_sources[s.own_fixed + i]}"
+    }
+    return out
+}
+
+own_ready(s: *Shared, i: int) -> *formula.Formula {
+    if i < 0 || i >= s.own_n { return null }
+    return s.own_ready[i] as *formula.Formula
+}
+
+// Nothing is said of a size or a date nobody has read yet, or of a date that
+// there is not, or of how big a folder is until they are added up.
+unknown(a: *App, f: *formula.Formula, e: model.Entry) -> int {
+    dated = formula.formula_uses(f, "age") | formula.formula_uses(f, "modified")
+    if e.sized == 0 && (dated == 1 || formula.formula_uses(f, "size") == 1) { return 1 }
+    if dated == 1 && e.mtime == 0 { return 1 }
+    if e.kind == model.KIND_DIR && formula.formula_uses(f, "size") == 1 {
+        return 1 - map.map_has(a.shared.dir_sizes, e.path)
+    }
+    return 0
+}
+
+// What the column says of this one.
+own_text(a: *App, e: model.Entry, i: int) -> string {
+    f = own_ready(a.shared, i)
+    if f == null { return "" }
+    if unknown(a, f, e) == 1 { return "" }
+    return formula.formula_text(f, facts_of(a, e, f))
+}
+
+// How it sorts: numbers by how big they are and before text, which goes as names
+// do; what says nothing is last.
+sort_word(a: *App, e: model.Entry, f: *formula.Formula) -> string {
+    if unknown(a, f, e) == 1 { return "3" }
+    x = facts_of(a, e, f)
+    if formula.formula_is_number(f, x) == 1 {
+        v = formula.formula_number(f, x)
+        // To a thousandth, and moved up so that none is less than 0.
+        if v > 100000000000000.0 { v = 100000000000000.0 }
+        if v < -100000000000000.0 { v = -100000000000000.0 }
+        return "1${model.num_component(((v * 1000.0) as long) + 200000000000000000, 0)}"
+    }
+    t = formula.formula_text(f, x)
+    if string.length(t) == 0 { return "3" }
+    return "2${model.nat_key(t)}"
+}
+
+// The keys of the columns of one's own that the listing is sorted by, for
+// everything listed. Before the rows are built.
+own_sort(a: *App) {
+    if a.opts.own != null { map.map_free(a.opts.own); a.opts.own = null }
+    if a.opts.quick == 1 { return }
+    for (k = 0; k < a.opts.nkeys; k++) {
+        i = a.opts.keys[k].col - model.COL_OWN
+        f = own_ready(a.shared, i)
+        if f == null { continue }
+        if a.opts.own == null { a.opts.own = map.map_new() }
+        own_sort_in(a, a.folder, i, f)
+        for (t = 0; a.tree == 1 && t < a.tree_kids.len; t++) { own_sort_in(a, a.tree_kids[t].folder, i, f) }
+    }
+}
+
+own_sort_in(a: *App, d: *model.Folder, i: int, f: *formula.Formula) {
+    if d == null { return }
+    for (n = 0; n < d.count; n++) {
+        e = d.entries[n]
+        map.map_put(a.opts.own, "${model.COL_OWN + i}\t${e.path}", sort_word(a, e, f))
+    }
+}

@@ -70,8 +70,7 @@ What is left, in the plan's order:
   Undo (Cmd+Z) and Redo (Cmd+Shift+Z), across both panes. A folder moves to
   another volume. Files dropped in from other apps are copied into the pane
   in use. The folder on the screen is watched, and follows what others do.
-  Closing the window on a job ends it cleanly. Left: being *asked* before
-  that (the toolkit cannot hold a window open, GAPS.md).
+  Closing the window on a job asks first, and ends it cleanly.
 - **File icons** — in front of every name, drawn here by kind, and large in
   the icon view. The system's own wait on the toolkit (GAPS.md).
 - **Thumbnails** — a picture is itself in the icons and the tiles, read off the
@@ -86,7 +85,7 @@ What is left, in the plan's order:
 - Sorting 100,000 names downwards takes three times as long as upwards (379 ms and
   121, on a worker): the composite key cannot run down a column of text.
 
-Suite on 2026-12-24: **350 unit specs and 318 window specs**, on a Mac.
+Suite on 2026-12-24: **367 unit specs and 322 window specs**, on a Mac.
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
@@ -208,10 +207,9 @@ file); and **user-defined menu items with conditions** — reborn as step
 10's actions DSL, where the "filters" became conditions-as-data on the
 command.
 
-Not landed: **the one expression language** shared by computed columns and
-batch rename. Batch rename is step 11; when it lands, Grove may need a
-smaller version of the idea (a pattern language for rename) rather than
-the whole expression evaluator.
+**The one expression language** landed on 2026-12-24 (`app/formula`), written
+from the idea and not from its code: a menu item's condition (`action_if`), a
+new name in Rename many (`{= … }`) and columns of one's own are all in it.
 
 ### Shell / Nilesoft (MIT, C++, Windows context menus)
 

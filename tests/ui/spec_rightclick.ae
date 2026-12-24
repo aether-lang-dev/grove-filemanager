@@ -152,6 +152,7 @@ main() {
             spec.assert_contains(t, "\"Rename  F2\"", "with the keys")
             spec.assert_contains(menu_text(sub_of(m, "Keep")), "Keep a Dated Copy", "the person's own, in the menu they said")
             spec.assert_contains(t, "Move to Trash", "and the trash")
+            spec.assert_contains(t, "Count Its Lines", "what is so of this one")
             spec.assert_eq(string.contains(t, "Delete permanently"), 0, "for good only with Shift")
             spec.assert_eq(string.contains(t, "Make Read-Only"), 0, "and so for theirs")
             spec.assert_eq(says("1 selected (5 B)"), 1, "it is selected")

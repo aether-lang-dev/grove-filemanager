@@ -1404,3 +1404,24 @@ aether-ui `a5f3d767` has what these waited for.
 Specs: `spec_menus` and `spec_apps`. Headless, the clipboard is the driver's own and
 what would be shown in the file manager is only written down, so neither has been
 tried with a real Finder or Explorer.
+
+## One small language, for conditions, new names and columns (2026-12-24)
+
+`app/formula`: sums, text, comparisons and two dozen functions, about a file's name,
+size, date, kind and tags. It is read once and says plainly what is wrong with it.
+
+- **Columns of your own**, from the Columns menu: a title, and what it says, such as
+  `if(size > 10 MB, "big", "")`. It is tried on the selected file as it is typed. They
+  sort, move, hide and are remembered as the others are; there is room for four. (A
+  folder of 100,000 files is sorted by one in under half a second.) A
+  configuration can make them too: `own_column("Days Old", "age")`.
+- **Rename many** takes one in the pattern: `{= pad(n, 3) & "-" & upper(stem) }{ext}`.
+- **A menu item's condition**: `action_if("tools.shrink", "ext = \"mp4\" and size > 100 MB")`
+  has to be so of every file that is selected.
+
+`run_tests.sh` now builds again whenever what is in the files has changed. It went by
+their dates, and on Windows, where the tree is copied from a Mac, that tested an old
+`my-explorer`.
+
+Specs: `spec_formula`, `spec_reckoning`, and more in `spec_renaming`, `spec_columns` and
+`spec_actions`.

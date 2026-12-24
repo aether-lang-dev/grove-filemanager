@@ -11,6 +11,8 @@
 //   {n}       the counter: start, step and width are the recipe's
 //   {date}    the day it was modified, 2026-12-23
 //   {parent}  the name of the folder it is in
+//   {= … }    a formula (see `formula`), worked out for that file: its `stem`
+//             is {name}, and `n` the counter
 
 exports(
     Recipe, recipe_new, recipe_pack, recipe_unpack,
@@ -24,9 +26,11 @@ import std.string
 import std.fs
 import std.map
 import std.regex
+import std.time
 import pathname
 import model
 import fsops
+import formula
 
 const CASE_KEEP = 0
 const CASE_LOWER = 1
@@ -101,6 +105,23 @@ rename_preview(paths: string[], r: *Recipe) -> *Preview {
         else { re = got }
     }
 
+    // The formulas in the pattern, read once.
+    sums = make([]ptr, 0)
+    at = 0
+    while string.length(p.error) == 0 {
+        from, to = formula_in(r.pattern, at)
+        if from < 0 { break }
+        if to < 0 { p.error = "a { is not closed"; break }
+        f = formula.formula_read(string.substring(r.pattern, from + 2, to))
+        wider = make([]ptr, sums.len + 1)
+        for (i = 0; i < sums.len; i++) { wider[i] = sums[i] }
+        wider[sums.len] = f as ptr
+        sums = wider
+        if string.length(formula.formula_error(f)) > 0 { p.error = string.concat(formula.formula_error(f), "") }
+        at = to + 1
+    }
+    now = time.now_ms() / 1000
+
     // Who is leaving which name, and who wants which: a name in use is free
     // when the file that has it is being renamed too.
     from = map.map_new()
@@ -110,11 +131,12 @@ rename_preview(paths: string[], r: *Recipe) -> *Preview {
         old = pathname.leaf(path)
         dir = pathname.parent(path)
         name = old
-        if string.length(p.error) == 0 { name = new_name(path, old, dir, r, re, i) }
+        if string.length(p.error) == 0 { name = new_name(path, old, dir, r, re, i, sums, p.n, now) }
         p.lines[i] = Line { path: path, dir: dir, old: old, new: name, problem: "" }
         map.map_put(from, key_of(path), "1")
     }
     if re != null { regex.free(re) }
+    for (i = 0; i < sums.len; i++) { formula.formula_free(sums[i] as *formula.Formula) }
 
     for (i = 0; i < p.n; i++) {
         l = p.lines[i]
@@ -155,8 +177,25 @@ bad_name(name: string) -> string {
     return ""
 }
 
-new_name(path: string, old: string, dir: string, r: *Recipe, re: ptr, i: int) -> string {
-    k, _sz, mtime, _e = pathname.look(path)
+// Where the next formula in a pattern is: its "{=" and its "}", which is not one
+// that is in quotes. -1 for no more, and for no end to it.
+formula_in(pattern: string, at: int) -> (int, int) {
+    n = string.length(pattern)
+    from = string.string_index_of_from(pattern, "{=", at)
+    if from < 0 { return -1, -1 }
+    quote = 0
+    for (i = from + 2; i < n; i++) {
+        c = string.char_at(pattern, i)
+        if quote != 0 { if c == quote { quote = 0 } continue }
+        if c == 34 || c == 39 { quote = c }
+        if c == 125 { return from, i }
+    }
+    return from, -1
+}
+
+new_name(path: string, old: string, dir: string, r: *Recipe, re: ptr, i: int,
+         sums: ptr[], count: int, now: long) -> string {
+    k, sz, mtime, _e = pathname.look(path)
     ext = ""
     dot = model.index_of_last(old, ".")
     // A folder has no extension, whatever its name looks like.
@@ -179,9 +218,33 @@ new_name(path: string, old: string, dir: string, r: *Recipe, re: ptr, i: int) ->
     // file really called "{n}.txt" keeps its name.
     out = ""
     at = 0
+    sum = 0
     n = string.length(r.pattern)
     while at < n {
         rest = string.substring(r.pattern, at, n)
+        if string.starts_with(rest, "{=") == 1 && sum < sums.len {
+            f = sums[sum] as *formula.Formula
+            sum = sum + 1
+            x = formula.facts_none()
+            x.name = old
+            x.stem = stem
+            if string.length(ext) > 0 { x.ext = string.substring(ext, 1, string.length(ext)) }
+            x.path = path
+            x.parent = pathname.leaf(dir)
+            x.kind = "file"
+            if k == model.KIND_DIR { x.kind = "folder" }
+            if k == model.KIND_SYMLINK { x.kind = "alias" }
+            if formula.formula_uses(f, "tags") == 1 { x.tags = model.tag_read(path) }
+            x.size = sz
+            x.modified = mtime
+            x.now = now
+            x.n = r.start + i * r.step
+            x.count = count
+            out = "${out}${formula.formula_text(f, x)}"
+            _from, to = formula_in(r.pattern, at)
+            at = to + 1
+            continue
+        }
         if string.starts_with(rest, "{name}") == 1 { out = "${out}${stem}"; at = at + 6; continue }
         if string.starts_with(rest, "{ext}") == 1 { out = "${out}${ext}"; at = at + 5; continue }
         if string.starts_with(rest, "{n}") == 1 {

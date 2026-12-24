@@ -30,8 +30,9 @@ import state (
     LANES, Lane, lane, lanes_busy
 )
 import listing (
-    refresh, rebuild, reload, left_parts, tags_for
+    refresh, rebuild, reload, left_parts
 )
+import reckoning (tags_for)
 import tabbing (
     tab_save
 )

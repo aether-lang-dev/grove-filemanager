@@ -12,7 +12,7 @@
 // each other. So the app keeps a flag per row and paints it through
 // cell_style, and the grid's rectangle is left to be the keyboard cursor.
 
-exports(columns_apply, columns_toggle, columns_reset,
+exports(columns_apply, columns_toggle, columns_reset, columns_changed, column_title,
     details_grid, icon_wall, apply_selection_painting, follow_key,
     preview_pane, refresh_preview, preview_follow, toggle_preview, looks_like_text,
     build_gallery, fill_gallery)
@@ -132,7 +132,7 @@ details_grid(app: *session.App) -> ptr {
     g = ui.datagrid(0, session.NCOLS, 0, 0, 0) {
         ui.cells() callback |r: int, c: int| { return cell_text(app, r, c) }
         ui.cell_icon(ICON) callback |r: int, c: int| { return cell_icon(app, r, c) }
-        ui.headers() callback |c: int| { return session.col_title(c) }
+        ui.headers() callback |c: int| { return column_title(app.shared, c) }
         ui.cell_style() callback |r: int, c: int| { return cell_style(app, r, c) }
         ui.on_cell_click() callback |r: int, c: int| {
             click_cell(app, r, c)
@@ -254,6 +254,12 @@ cell_icon(app: *session.App, r: int, c: int) -> string {
 
 // ── The columns ──────────────────────────────────────────────────────
 
+// What is over a column: one of a person's own has the title they gave it.
+column_title(s: *session.Shared, c: int) -> string {
+    if c >= session.C_OWN { return session.own_title(s, c - session.C_OWN) }
+    return session.col_title(c)
+}
+
 // The grid, made to look as `shared.columns` says.
 columns_apply(app: *session.App) {
     g = app.grid
@@ -269,6 +275,7 @@ columns_apply(app: *session.App) {
         if at != i { _m = ui.datagrid_move_col(g, at, i) }
         _w = ui.datagrid_set_col_width(g, i, cols[i].width)
         app.col_off[cols[i].id] = 1 - cols[i].shown
+        if cols[i].id >= session.C_OWN + session.own_count(app.shared) { app.col_off[cols[i].id] = 1 }
         // Only the details view has more than the name.
         off = app.col_off[cols[i].id]
         if app.view_mode != 0 && cols[i].id != session.C_NAME { off = 1 }
@@ -356,6 +363,7 @@ cell_text(app: *session.App, r: int, c: int) -> string {
         if e.sized == 0 || e.mode == 0 { return "" }
         return model.mode_text(e.mode)
     }
+    if c >= session.C_OWN { return session.own_text(app, e, c - session.C_OWN) }
     return ""
 }
 

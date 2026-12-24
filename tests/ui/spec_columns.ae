@@ -205,6 +205,87 @@ size_specs() {
     return spec.run_summary(fw)
 }
 
+// Is one row over another?
+above(a: string, b: string) -> int {
+    ya = uidriver.widget_int_field_by_id(grid_up(a), "y")
+    yb = uidriver.widget_int_field_by_id(grid_up(b), "y")
+    if ya < yb { return 1 }
+    return 0
+}
+
+hinted(hint: string) -> int {
+    v = all_widgets()
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        if string.equals(uidriver.field_str(w, "placeholder"), hint) == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+fill(hint: string, s: string) {
+    uidriver.post_ok("/widget/${hinted(hint)}/set_text?v=${s}", hint)
+    sleep(300)
+}
+
+own_specs() {
+    fw = spec.init()
+    fs.write(at("longest name of all.txt"), "x")
+    uidriver.window_key("Primary+R")
+    sleep(800)
+    spec.describe(fw, "a column of one's own") {
+        spec.it("says what it would say while it is typed") callback {
+            pick("notes.txt")
+            uidriver.menu_activate_item("Columns of Your Own…")
+            sleep(400)
+            fill("age", "len(stem")
+            spec.assert_eq(up("len( ) is not closed"), 1, "or what is wrong")
+            fill("age", "len(stem)")
+            spec.assert_eq(up("Of notes.txt: 5"), 1, "of the one that is selected")
+        }
+        spec.it("is there when it is kept, and remembered") callback {
+            press("Keep Column")
+            spec.assert_eq(up("It needs a title"), 1, "not without a title")
+            fill("Days Old", "Letters")
+            press("Keep Column")
+            spec.assert_true(grid_up("Letters") != 0, "its header")
+            spec.assert_true(grid_up("5") != 0, "and what it says")
+            spec.assert_eq(state_has("Letters\\tlen(stem)"), 1, "written down")
+        }
+        spec.it("is sorted by its header") callback {
+            tap("Letters")
+            spec.assert_eq(above("notes.txt", "longest name of all.txt"), 1, "the shortest first")
+            tap("Letters")
+            spec.assert_eq(above("longest name of all.txt", "notes.txt"), 1, "and the longest")
+        }
+        spec.it("can be hidden, changed and taken away") callback {
+            uidriver.menu_activate_item("Letters")
+            sleep(300)
+            spec.assert_eq(grid_cell("Letters"), 0, "hidden")
+            uidriver.menu_activate_item("Letters")
+            sleep(300)
+            uidriver.menu_activate_item("Columns of Your Own…")
+            sleep(400)
+            press("Change Letters")
+            fill("age", "upper(stem)")
+            press("Keep Column")
+            spec.assert_true(grid_up("NOTES") != 0, "it says something else")
+            uidriver.menu_activate_item("Columns of Your Own…")
+            sleep(400)
+            press("Remove Letters")
+            spec.assert_eq(grid_cell("Letters"), 0, "gone")
+            uidriver.menu_activate_item("Columns of Your Own…")
+            sleep(400)
+            spec.assert_eq(up("Letters: len(stem)"), 0, "from there too")
+            press("Close")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
 pad(n: int) -> string {
     s = "x"
     while string.length(s) < n { s = "${s}${s}" }
@@ -234,6 +315,7 @@ grid_up_long(t: string) -> int {
 
 main() {
     bad = column_specs()
+    bad = bad + own_specs()
     bad = bad + size_specs()
     return bad
 }

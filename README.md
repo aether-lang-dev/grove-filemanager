@@ -43,8 +43,10 @@ dark, seven accents, or a theme of your own.
 
 ![Renaming twelve pictures: what they are called now, and what they will be](docs/rename.png)
 
-- **Rename many** with a pattern, find and replace, or a counter. You see every new
-  name before anything has it.
+- **Rename many** with a pattern, find and replace, a counter or a formula. You see
+  every new name before anything has it.
+- **Columns of your own**: a title and a formula, such as `if(size > 10 MB, "big", "")`
+  or `age`, the days since a file was changed. They sort like the others.
 - **Compare two files**, side by side.
 - **Synchronise two folders**, row by row. It never deletes unless you say so, and
   what it replaces goes to the trash.
@@ -116,6 +118,7 @@ main() {
         place("Work", "~/work")
         key("Cmd+Shift+U", "view.folder_sizes")
         colour_rule("*.log", "color: #6b7280")
+        own_column("Days Old", "age")
         action("tools.terminal", "Open in Terminal", "Ctrl+Alt+T",
                "terminal", "cd \${sel.dir}")
     }

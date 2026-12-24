@@ -33,7 +33,7 @@ exports(
     start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
     columns_at, folder_sizes_at, file_icons_at, thumbnails_at, appearance, accent, colour_at, toolbar_at,
     key, colour_rule, place, favourite, action, hide_action, rename_action,
-    group_actions, action_when, apply_mods, saved_search, tab_set,
+    group_actions, action_when, action_if, own_column, apply_mods, saved_search, tab_set,
     run_explorer, expand,
     // The context actions, for the specs: what the menu lists, what the
     // selection lets through, and the templates the user's own actions
@@ -79,6 +79,7 @@ import ui (Widget, progressbar, window, vstack, hstack, text, text_wrapped, btn,
 import model
 import session
 import columns
+import formula
 import inside
 import views
 import viewer
@@ -119,6 +120,7 @@ struct Cmd {
     cond_kind: string  // "" any, "file", "folder", "alias" — every selected
                        // entry must be of it; "?" a kind nothing can be
     cond_find: string  // a wildcard every selected name must match, "" any
+    cond_if: string    // a formula that must be so of every one, "" for none
     // How it runs and when it is offered: `action_each`, `action_held`,
     // `action_ask` and `action_confirm`.
     held: int          // keys that must be down for a right click to offer it
@@ -142,6 +144,7 @@ struct Config {
     folders_first: int
     units: int
     columns: string        // "name, size", or "" for all of them
+    own: ptr               // a list: title, formula, title, formula
     folder_sizes: int
     file_icons: int
     thumbnails: int
@@ -188,7 +191,7 @@ cmd_make(id: string, label: string, accel: string, kind: string, arg: string, gr
     return Cmd {
         id: id, label: label, accel: keynames.here(accel), kind: kind, arg: arg,
         group: group, hidden: 0,
-        cond: 0, cond_kind: "", cond_find: "",
+        cond: 0, cond_kind: "", cond_find: "", cond_if: "",
         held: 0, each: 0, ask: "", ask_start: "", confirm: "", under: ""
     }
 }
@@ -203,7 +206,7 @@ cmd_make_cond(id: string, label: string, accel: string, kind: string,
     return Cmd {
         id: id, label: label, accel: keynames.here(accel), kind: kind, arg: arg,
         group: group, hidden: 0,
-        cond: cond, cond_kind: cond_kind, cond_find: cond_find,
+        cond: cond, cond_kind: cond_kind, cond_find: cond_find, cond_if: "",
         held: 0, each: 0, ask: "", ask_start: "", confirm: "", under: ""
     }
 }
@@ -220,6 +223,7 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.folders_first = 1
     c.units = 1024
     c.columns = ""
+    c.own = list.list_new()
     c.folder_sizes = 0
     c.file_icons = 1
     c.thumbnails = 1
@@ -461,6 +465,24 @@ action_when(_ctx: ptr, id: string, count: string, kind: string, find: string) {
     mod_push(c, "when\t${id}\t${count}\t${kind}\t${find}")
 }
 
+// And a formula that has to be so of every one that is selected, on top of what
+// `action_when` says. See `formula` for what can be in one.
+//   action_if("tools.shrink", "ext = \"mp4\" and size > 100 MB")
+action_if(_ctx: ptr, id: string, formula: string) {
+    c = _ctx as *Config
+    mod_push(c, "if\t${id}\t${formula}")
+}
+
+// A column of your own: what is over it, and what it says of each file.
+//   own_column("Days Old", "age")
+//   own_column("Size Class", "if(size > 1 GB, \"huge\", if(size > 10 MB, \"big\", \"\"))")
+// `columns_at` can have it by its title. Others can be made in the window.
+own_column(_ctx: ptr, title: string, formula: string) {
+    c = _ctx as *Config
+    list.list_add(c.own, string.concat(title, ""))
+    list.list_add(c.own, string.concat(formula, ""))
+}
+
 // How an action of your own runs, and when it is offered, by its id.
 
 // Once for every one that is selected, one after another, rather than once for
@@ -544,6 +566,10 @@ apply_mods(c: *Config) {
                     if n > 2 { c.cmds[at].cond = when_bit(string.string_array_get(parts, 2)) }
                     if n > 3 { c.cmds[at].cond_kind = kind_word(string.string_array_get(parts, 3)) }
                     if n > 4 { c.cmds[at].cond_find = string.string_array_get(parts, 4) }
+                } else if string.equals(word, "if") == 1 {
+                    if n > 2 { c.cmds[at].cond_if = string.string_array_get(parts, 2) }
+                    said = formula_wrong(c.cmds[at].cond_if)
+                    if string.length(said) > 0 { println("grove: action_if(\"${id}\"): ${said}") }
                 } else if string.equals(word, "each") == 1 {
                     c.cmds[at].each = 1
                 } else if string.equals(word, "ask") == 1 {
@@ -560,6 +586,14 @@ apply_mods(c: *Config) {
         }
         string.string_array_free(parts)
     }
+}
+
+// What is wrong with a formula, or "".
+formula_wrong(source: string) -> string {
+    f = formula.formula_read(source)
+    why = string.concat(formula.formula_error(f), "")
+    formula.formula_free(f)
+    return why
 }
 
 // "none", "one", "many" — or two of them, "none one" — into the bits the
@@ -693,8 +727,15 @@ run_explorer(c: *Config) {
     // Before the window, so that everything in it is made wearing it.
     looks.own_from(app.shared.look, c.theme)
     looks.look_set(app.shared.look, looks.mode_from(c.appearance), c.accent)
+    for (i = 0; i + 1 < list.list_size(c.own); i += 2) {
+        title, _te = list.get_string(c.own, i)
+        source, _se = list.get_string(c.own, i + 1)
+        why = session.own_add(app.shared, title, source, 1)
+        if string.length(why) > 0 { println("grove: own_column(\"${title}\"): ${why}") }
+        else if string.length(c.columns) == 0 { session.own_show(app.shared, title) }
+    }
     if string.length(c.columns) > 0 {
-        app.shared.columns = columns.columns_text(columns.columns_named(c.columns))
+        app.shared.columns = columns.columns_text(columns.columns_named(columns_called(app.shared, c.columns)))
     }
     app.opts.folders_first = c.folders_first
     app2.opts.folders_first = c.folders_first
@@ -974,6 +1015,8 @@ run_explorer(c: *Config) {
         if app.shared.sidebar == 0 { ui.set_hidden(app.shared.side_box, 1) }
         views.columns_apply(app)
         views.columns_apply(app2)
+        app.shared.on_columns = |_s: ptr| { fill_columns_menu(c, shell) }
+        fill_columns_menu(c, shell)
         ui.on_appearance_change(|_dark: int| {
             looks.look_wear(app.shared.look)
             redraw_all(shell)
@@ -2788,6 +2831,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
         }))
     register(c, "view.flat", "Flat View", "Cmd+Shift+F", "View",
         ui.command("Flat View", "", || { session.toggle_flat(session.shell_active(shell)) }))
+    register(c, "view.own_columns", "Columns of Your Own…", "", "View",
+        ui.command("Columns of Your Own…", "", || { sheets.columns_sheet(session.shell_active(shell)) }))
     register(c, "view.folder_sizes", "Folder Sizes", "", "View",
         ui.command("Folder Sizes", "", || {
             session.sizes_toggle(session.shell_active(shell))
@@ -3048,6 +3093,7 @@ actions_listed(cm: Cmd) -> int {
     if cm.cond != 0 { return 1 }
     if string.length(cm.cond_kind) > 0 { return 1 }
     if string.length(cm.cond_find) > 0 { return 1 }
+    if string.length(cm.cond_if) > 0 { return 1 }
     return 0
 }
 
@@ -3081,6 +3127,7 @@ cmd_ok(a: *session.App, cm: Cmd) -> int {
         if n == 0 { return 0 }
         if session.all_selected_match(a, cm.cond_find) == 0 { return 0 }
     }
+    if string.length(cm.cond_if) > 0 { return session.all_selected_hold(a, cm.cond_if) }
     return 1
 }
 
@@ -3149,7 +3196,9 @@ wants(cm: Cmd) -> string {
         out = "${out} ${thing}"
     }
     if string.length(cm.cond_find) > 0 { out = "${out} called ${cm.cond_find}" }
-    return "${out} selected"
+    out = "${out} selected"
+    if string.length(cm.cond_if) > 0 { out = "${out}, where ${cm.cond_if}" }
+    return out
 }
 
 or_word(so_far: string, more: string) -> string {
@@ -3542,11 +3591,15 @@ fill_columns_menu(c: *Config, shell: *session.Shell) {
     ui.menu_clear(m)
     cols = columns.columns_from(shell.shared.columns)
     for (i = 0; i < session.NCOLS; i++) {
-        if i == columns.SHOWN_ALWAYS { continue }
-        column_item(c, shell, m, session.col_title(i), i)
-        ui.menu_item_set_checked(m, session.col_title(i), cols[columns.columns_place(cols, i)].shown)
+        if i == columns.SHOWN_ALWAYS || i >= session.C_OWN + session.own_count(shell.shared) { continue }
+        called = views.column_title(shell.shared, i)
+        column_item(c, shell, m, called, i)
+        ui.menu_item_set_checked(m, called, cols[columns.columns_place(cols, i)].shown)
     }
     ui.menu_separator(m)
+    ui.menu_item(m, "Columns of Your Own…", || {
+        sheets.columns_sheet(session.shell_active(shell))
+    })
     ui.menu_item(m, "As They Were", || {
         views.columns_reset(session.shell_active(shell))
         fill_columns_menu(c, shell)
@@ -3710,6 +3763,23 @@ redraw_all(shell: *session.Shell) {
     // A page has its colours put on as it is drawn.
     a = session.shell_active(shell)
     if a.show_preview == 1 { views.refresh_preview(a) }
+}
+
+// "name, Days Old" with a person's own as `columns` has them: "name,own1".
+columns_called(s: *session.Shared, names: string) -> string {
+    out = ""
+    parts = string.split(names, ",")
+    for (i = 0; i < string.string_array_size(parts); i++) {
+        one = string.trim(string.string_array_get(parts, i))
+        for (k = 0; k < session.own_count(s); k++) {
+            if string.equals(string.to_lower(one), string.to_lower(session.own_title(s, k))) == 1 {
+                one = columns.column_name(session.C_OWN + k)
+                break
+            }
+        }
+        out = "${out}${one},"
+    }
+    return out
 }
 
 column_item(c: *Config, shell: *session.Shell, m: int, label: string, id: int) {

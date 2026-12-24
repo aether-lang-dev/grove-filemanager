@@ -1,0 +1,87 @@
+// spec_reckoning — columns of one's own: made, remembered, and sorted by.
+
+import std.spec
+import std.string
+import std.fs
+import pathname
+import model
+import session
+import reckoning
+import state (C_OWN)
+
+names_of(a: *session.App) -> string {
+    rows = model.build_rows(a.folder.entries, a.folder.count, a.opts)
+    out = ""
+    for (i = 0; i < rows.len; i++) {
+        if rows[i].kind == model.ROW_GROUP { out = "${out}[${rows[i].group}] "; continue }
+        out = "${out}${a.folder.entries[rows[i].index].name} "
+    }
+    return out
+}
+
+sorted(a: *session.App, col: int, desc: int) -> string {
+    a.opts.keys = make([]model.SortKey, 1)
+    a.opts.keys[0] = model.SortKey { col: session.col_sort_of(col), desc: desc }
+    a.opts.nkeys = 1
+    reckoning.own_sort(a)
+    return names_of(a)
+}
+
+main() {
+    fw = spec.init()
+    dir, _e = pathname.temp_dir("", "grove-reckoning")
+    fs.write("${dir}/a.txt", "123456789012")
+    fs.write("${dir}/bb.txt", "123")
+    fs.write("${dir}/ccc.md", "")
+    fs.write("${dir}/dddd", "1234567")
+    shared = session.shared_new()
+    shared.state_file = ""
+    a = session.app_new(dir, shared)
+    a.folder = model.list_folder(dir)
+    model.stat_folder(a.folder, 0, -1)
+
+    spec.describe(fw, "a column of one's own") {
+        spec.it("is kept if it can be read") callback {
+            spec.assert_str_eq(reckoning.own_add(shared, "Letters", "len(stem)", 1), "", "the configuration's")
+            spec.assert_str_eq(reckoning.own_add(shared, "Type", "if(ext, \"a \" & ext, \"\")", 0), "", "one made in the window")
+            spec.assert_str_eq(reckoning.own_add(shared, "Bad", "size >", 0), "it stops too soon", "what is wrong")
+            spec.assert_str_eq(reckoning.own_add(shared, "  ", "size", 0), "It needs a title", "or missing")
+            spec.assert_str_eq(reckoning.own_add(shared, "letters", "size", 0), "letters is in the configuration", "or not theirs")
+            spec.assert_eq(reckoning.own_count(shared), 2, "two")
+            spec.assert_eq(reckoning.own_note(shared).len, 1, "one to remember")
+        }
+        spec.it("sorts numbers as numbers, either way") callback {
+            spec.assert_str_eq(reckoning.own_add(shared, "Eighths", "0 - size / 8", 0), "", "less than none, and in parts")
+            spec.assert_str_eq(sorted(a, C_OWN + 2, 0), "a.txt dddd bb.txt ccc.md ", "the least first")
+            spec.assert_str_eq(sorted(a, C_OWN + 2, 1), "ccc.md bb.txt dddd a.txt ", "the most first")
+        }
+        spec.it("sorts text either way, and what is the same by name") callback {
+            spec.assert_str_eq(sorted(a, C_OWN + 1, 0), "ccc.md a.txt bb.txt dddd ", "nothing is last")
+            spec.assert_str_eq(sorted(a, C_OWN + 1, 1), "dddd a.txt bb.txt ccc.md ", "and turned round")
+        }
+        spec.it("sorts inside the groups") callback {
+            a.opts.group = model.GROUP_EXT
+            t = sorted(a, C_OWN + 2, 1)
+            spec.assert_contains(t, "bb.txt a.txt", "the most first, among their own")
+            a.opts.group = model.GROUP_NONE
+        }
+        spec.it("another formula under the same title takes its place") callback {
+            spec.assert_str_eq(reckoning.own_add(shared, "type", "upper(ext)", 0), "", "it does")
+            spec.assert_eq(reckoning.own_count(shared), 3, "and is not one more")
+            spec.assert_str_eq(reckoning.own_text(a, a.folder.entries[0], 1), string.to_upper(reckoning.own_text(a, a.folder.entries[0], 1)), "in capitals")
+        }
+        spec.it("there is room for four") callback {
+            spec.assert_str_eq(reckoning.own_add(shared, "D", "1", 0), "", "the fourth")
+            spec.assert_str_eq(reckoning.own_add(shared, "E", "1", 0), "There is room for 4 of them", "no more")
+        }
+        spec.it("goes, unless it is the configuration's") callback {
+            reckoning.own_drop(shared, 0)
+            spec.assert_eq(reckoning.own_count(shared), 4, "not that one")
+            reckoning.own_drop(shared, 1)
+            spec.assert_eq(reckoning.own_count(shared), 3, "this one")
+            spec.assert_str_eq(reckoning.own_title(shared, 1), "Eighths", "and the next moves up")
+        }
+    }
+    fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

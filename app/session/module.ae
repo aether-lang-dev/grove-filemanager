@@ -14,7 +14,7 @@
 // here is the pair of panes, which needs them all.
 
 exports(
-    size_pane, size_label, sizes_toggle, C_MODE, go_to_file, pick_below,
+    size_pane, size_label, sizes_toggle, C_MODE, C_OWN, go_to_file, pick_below,
     App, Shared, shared_new, shared_free, app_new, app_free, Shell,
     shell_new, shell_free, shell_active, shell_pane, shell_active_index,
     shell_set_active, shell_toggle, shell_swap, shell_other,
@@ -27,7 +27,8 @@ exports(
     cycle_view, view_mode_name, apply_view_columns, gallery_px,
     cycle_gallery_size, apply_layout, layout_apply, set_folders_first,
     set_fold_case, set_fuzzy, turn_filter, row_at, sheet_show, sheet_close, entry_at, selected_count,
-    selection_size, selected_kind, all_selected_match, is_selected,
+    selection_size, selected_kind, all_selected_match, all_selected_hold,
+    own_count, own_title, own_source, own_mine, own_add, own_show, own_drop, own_text, facts_of, is_selected,
     set_selected, toggle_selected, clear_selection, select_all, select_paths,
     select_matching, select_same_kind, invert_selection, cursor_row,
     open_cursor, activate_row, status_text, set_status, set_message,
@@ -63,7 +64,7 @@ import tabs
 import fsops
 import inside
 import state (
-    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE, col_title,
+    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE, C_OWN, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
     Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
     selected_count, selection_size, cursor_row, selected_paths, entry_of,
@@ -73,8 +74,11 @@ import state (
     stash_up, tag_up, in_archive, keep_out, real_folder,
     LANES, Lane, lane, lanes_busy
 )
+import reckoning (
+    tags_for, all_selected_hold, own_count, own_title, own_source, own_mine,
+    own_add, own_show, own_drop, own_text, facts_of
+)
 import listing (
-    tags_for,
     load, refresh, navigate, go_up, can_back, can_forward, go_back,
     go_forward, go_in_history, history_name, history_label, rebuild, set_sort, add_sort, clear_sort,
     set_group, set_view_mode, set_icons, view_mode_name, gallery_px,

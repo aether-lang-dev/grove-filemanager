@@ -23,7 +23,8 @@ import fsops
 import state (
     App, Shared, set_message, plural, selected_paths, keep_out, tag_up
 )
-import listing (reload, tags_for)
+import listing (reload)
+import reckoning (tags_for)
 import tabbing (tab_save)
 import jobs (shelves_changed, push_undo, tag_put, tags_settle)
 import shelving (list_open, list_fill, list_close)

@@ -7,12 +7,12 @@
 
 exports(
     Column, columns_default, columns_from, columns_text, columns_named,
-    columns_show, columns_place, column_name, SHOWN_ALWAYS
+    columns_show, columns_place, columns_drop, columns_by_name, column_name, SHOWN_ALWAYS
 )
 
 import std.string
 import state (
-    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE
+    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE, C_OWN, OWN
 )
 
 const SHOWN_ALWAYS = C_NAME        // a file with no name is nothing to look at
@@ -32,6 +32,7 @@ column_name(id: int) -> string {
     if id == C_EXT { return "extension" }
     if id == C_TAGS { return "tags" }
     if id == C_MODE { return "permissions" }
+    if id >= C_OWN && id < C_OWN + OWN { return "own${id - C_OWN + 1}" }
     return ""
 }
 
@@ -48,7 +49,10 @@ columns_default() -> Column[] {
     for (i = 0; i < NCOLS; i++) {
         on = 1
         if i == C_MODE { on = 0 }
-        out[i] = Column { id: i, width: widths[i], shown: on }
+        // There to be seen as soon as somebody makes one.
+        wide = 120
+        if i < widths.len { wide = widths[i] }
+        out[i] = Column { id: i, width: wide, shown: on }
     }
     return out
 }
@@ -130,4 +134,37 @@ columns_place(cols: Column[], id: int) -> int {
         if cols[i].id == id { return i }
     }
     return -1
+}
+
+// With that one shown, and right after the name: at the end it would be out of
+// sight in most windows.
+columns_by_name(cols: Column[], id: int) -> Column[] {
+    out = make([]Column, cols.len)
+    that = cols[columns_place(cols, id)]
+    that.shown = 1
+    n = 0
+    for (i = 0; i < cols.len; i++) {
+        if cols[i].id == id { continue }
+        out[n] = cols[i]
+        n = n + 1
+        if cols[i].id == C_NAME { out[n] = that; n = n + 1 }
+    }
+    return out
+}
+
+// Without that one of a person's own: those after it move up, each with its width
+// and its place, and the last is as it was out of the box.
+columns_drop(cols: Column[], id: int) -> Column[] {
+    base = columns_default()
+    out = make([]Column, cols.len)
+    n = 0
+    for (i = 0; i < cols.len; i++) {
+        c = cols[i]
+        if c.id == id { continue }
+        if c.id > id { c.id = c.id - 1 }
+        out[n] = c
+        n = n + 1
+    }
+    out[n] = base[C_OWN + OWN - 1]
+    return out
 }

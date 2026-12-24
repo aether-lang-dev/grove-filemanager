@@ -26,6 +26,7 @@ import search
 import tabs
 import appstate
 import looks
+import reckoning
 import keeping
 import inside
 import state (
@@ -579,6 +580,7 @@ tab_save(a: *App) {
     s.stash = keeping.shelf_flat(a.shared.stash)
     s.picks = keeping.picks_flat(a.shared.picks)
     s.columns = a.shared.columns
+    s.own_columns = reckoning.own_note(a.shared)
     s.folder_sizes = a.shared.folder_sizes
     s.file_icons = a.shared.file_icons
     s.thumbnails = a.shared.thumbnails
@@ -661,6 +663,12 @@ memory_restore(a: *App) {
     keeping.shelf_from(a.shared.stash, saved.stash)
     keeping.picks_from(a.shared.picks, saved.picks)
     if saved.columns.len > 0 { a.shared.columns = saved.columns }
+    for (i = 0; i < saved.own_columns.len; i++) {
+        tab = string.index_of(saved.own_columns[i], "\t")
+        if tab < 0 { continue }
+        _bad = reckoning.own_add(a.shared, string.substring(saved.own_columns[i], 0, tab),
+            string.substring(saved.own_columns[i], tab + 1, string.length(saved.own_columns[i])), 0)
+    }
     if string.length(saved.appearance) > 0 {
         if saved.has_theme == 1 { looks.own_from(a.shared.look, saved.theme) }
         looks.look_set(a.shared.look, looks.mode_from(saved.appearance), saved.accent)

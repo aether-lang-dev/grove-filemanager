@@ -88,6 +88,17 @@ main() {
         action_when("tools.dated", "one many", "", "")
         action_each("tools.dated")
 
+        // `action_if` is for what those three cannot say: a formula that has
+        // to be so of every one that is selected.
+        action("tools.count_lines", "Count Its Lines", "", "terminal",
+               "wc -l \${sel.paths}")
+        action_when("tools.count_lines", "one many", "file", "")
+        action_if("tools.count_lines", "size < 10 MB and name like \"*.txt|*.md|*.py|*.csv\"")
+
+        // The same language makes a column of your own (and, in {= }, a new
+        // name in Rename many). More can be made from the Columns menu.
+        own_column("Days Old", "age")
+
         // It asks first, and what is typed is ${answer}.
         action("tools.link", "Make a Link…", "", "program",
                "ln -s \${sel.path} \${sel.dir}/\${answer}")

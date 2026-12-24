@@ -127,6 +127,24 @@ condition_specs() {
             spec.assert_eq(explorer.cmd_ok(a, folder_cm), 1, "a folder alone")
             session.clear_selection(a)
         }
+        spec.it("a formula has to be so of every one") callback {
+            cm = cmd_with(0, "builtin", "", "")
+            cm.cond_if = "ext = \"txt\" and size < 1 KB"
+            spec.assert_eq(explorer.actions_listed(cm), 1, "it is in the Actions menu")
+            session.set_selected(a, r_txt, 1)
+            session.set_selected(a, r_txt2, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "both are")
+            session.set_selected(a, r_md, 1)
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "one is not")
+            cm.cond_if = "kind = \"folder\" or count = 3"
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "how many there are")
+            cm.cond_if = "size >"
+            spec.assert_eq(explorer.cmd_ok(a, cm), 0, "never, when it cannot be read")
+            session.clear_selection(a)
+            cm.cond_if = "count = 0"
+            spec.assert_eq(explorer.cmd_ok(a, cm), 1, "nothing selected")
+            spec.assert_str_eq(explorer.wants(cm), "for items selected, where count = 0", "and what it wants is said")
+        }
         spec.it("a wildcard wants every selected name to match") callback {
             cm = cmd_with(0, "builtin", "", "*.txt")
             session.set_selected(a, r_txt, 1)

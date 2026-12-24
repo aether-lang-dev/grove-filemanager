@@ -8,7 +8,7 @@
 
 exports(
     LANES, Lane, lane, lanes_busy,
-    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE, col_title,
+    NCOLS, C_NAME, C_SIZE, C_KIND, C_MTIME, C_EXT, C_TAGS, C_MODE, OWN, C_OWN, col_title,
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
     Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
     selected_count, selection_size, cursor_row, selected_paths, entry_of,
@@ -40,7 +40,7 @@ import looks
 // names the model's column each one sorts by, so a header click and the
 // model's comparator can never disagree about what "size" means.
 
-const NCOLS = 7
+const NCOLS = 11           // the seven, and room for a person's own
 const C_NAME = 0
 const C_SIZE = 1
 const C_KIND = 2
@@ -48,6 +48,8 @@ const C_MTIME = 3
 const C_EXT = 4
 const C_TAGS = 5
 const C_MODE = 6
+const C_OWN = 7            // and on: see `reckoning`
+const OWN = 4
 
 col_title(c: int) -> string {
     if c == C_NAME { return "Name" }
@@ -67,6 +69,7 @@ col_sort_of(c: int) -> int {
     if c == C_MTIME { return model.COL_MTIME }
     if c == C_EXT { return model.COL_EXT }
     if c == C_MODE { return model.COL_MODE }
+    if c >= C_OWN { return model.COL_OWN + c - C_OWN }
     return model.COL_NAME
 }
 const LANES = 3
@@ -190,6 +193,12 @@ struct Shared {
     col_quiet: int         // 1 while the app is moving them itself
     columns: string[]      // the details view's, as columns.columns_text has
                            // them; none until one was changed
+    own_n: int             // how many columns a person has made themselves,
+    own_fixed: int         // how many of them the configuration made, and
+    own_titles: string[]   // what they are called and what they say
+    own_sources: string[]
+    own_ready: ptr[]       // each a *formula.Formula
+    on_columns: fn         // called when there is one more, or one fewer
     seen: ptr              // a std.map of path -> first-seen unix seconds
 
     // the look, and the sizes
@@ -504,6 +513,12 @@ shared_new() -> *Shared {
     s.dir_sizes = map.map_new()
     s.columns = make([]string, 0)
     s.col_quiet = 0
+    s.own_n = 0
+    s.own_fixed = 0
+    s.own_titles = make([]string, OWN)
+    s.own_sources = make([]string, OWN)
+    s.own_ready = make([]ptr, OWN)
+    s.on_columns = null
     s.seen = map.map_new()
     s.look = looks.look_new()
     s.look_menu = 0

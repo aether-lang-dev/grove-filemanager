@@ -1,0 +1,742 @@
+// formula — one small language for saying something about a file.
+//
+//   size > 10 MB and ext = "mp4"
+//   if(age < 7, "new", year(modified))
+//   upper(stem) & "-" & pad(n, 3)
+//
+// A menu item's condition, a new name in Rename many and a column of one's own
+// are all written in it. It is read once, by `formula_read`, and worked out for a
+// file at a time by `formula_text` and its fellows, from the Facts it is given.
+// No window and no disk.
+//
+// What it knows of a file (`Facts`):
+//
+//   name      "Report.pdf"      size      in bytes
+//   stem      "Report"          modified  in seconds, for date() and year()
+//   ext       "pdf"             age       days since then
+//   path      all of it         tags      "red, work"
+//   parent    its folder's name kind      "file", "folder", "alias", "other"
+//   n         the counter, in Rename many; `count`, how many are selected
+//
+//   or  and  not      = != < <= > >=      like "*.jpg|*.png"
+//   + - * / %         & joins text        10 KB, 2 MB, 1 GB are numbers
+//
+//   if(a, b, c)  lower upper title trim len  left(s, n) right(s, n) mid(s, at, n)
+//   replace(s, a, b)  contains(s, a) starts(s, a) ends(s, a)  match(s, "regex")
+//   pad(n, wide)  round(n, places)  min max  date year month day  bytes(n)
+//
+// Text is compared without regard to capitals. Something is true when it is a
+// number that is not 0, or text that is not empty.
+
+exports(
+    Formula, Facts, facts_none, facts_parts,
+    formula_read, formula_error, formula_free,
+    formula_text, formula_true, formula_number, formula_is_number, formula_uses
+)
+
+import std.string
+import std.regex
+import std.math
+import std.time
+
+struct Facts {
+    name: string
+    stem: string
+    ext: string
+    path: string
+    parent: string
+    kind: string
+    tags: string
+    size: long
+    modified: long
+    now: long
+    n: int
+    count: int
+}
+
+facts_none() -> Facts {
+    return Facts {
+        name: "", stem: "", ext: "", path: "", parent: "", kind: "", tags: "",
+        size: 0, modified: 0, now: 0, n: 0, count: 0
+    }
+}
+
+// A name's own part and its extension without the dot. ".gitignore" is all name.
+facts_parts(name: string) -> (string, string) {
+    dot = -1
+    for (i = 0; i < string.length(name); i++) { if string.char_at(name, i) == 46 { dot = i } }
+    if dot <= 0 { return string.concat(name, ""), "" }
+    return string.substring(name, 0, dot), string.substring(name, dot + 1, string.length(name))
+}
+
+// ── What has been read ───────────────────────────────────────────────
+
+const N_NUMBER = 0
+const N_TEXT = 1
+const N_FACT = 2
+const N_CALL = 3           // `text` is which, its arguments under it
+const N_BOTH = 4           // `text` is the sign between two
+const N_NOT = 5
+const N_MINUS = 6
+
+struct Term {
+    op: int
+    num: float
+    text: string
+    kid: int               // the first under it, -1 for none
+    next: int              // the one after it, under the same
+    re: int                // where its regular expression is, -1 for none
+}
+
+struct Formula {
+    source: string
+    nodes: Term[]
+    n: int
+    root: int
+    error: string          // what is wrong with it, "" for nothing
+    at: int                // while reading: where we are
+    word: string           // and the piece there
+    sort: int              // which is a W_*
+    deep: int
+    res: ptr[]             // the regular expressions, ready
+    nres: int
+}
+
+// A piece: a number, text in quotes, a name, a sign, or the end.
+const W_END = 0
+const W_NUMBER = 1
+const W_TEXT = 2
+const W_NAME = 3
+const W_SIGN = 4
+
+const FACTS = " name stem ext path parent kind tags size modified age n count "
+// Each with how many it takes: at least, and at most.
+const CALLS = " if:3:3 lower:1:1 upper:1:1 title:1:1 trim:1:1 len:1:1 left:2:2 right:2:2 mid:3:3 replace:3:3 contains:2:2 starts:2:2 ends:2:2 match:2:2 pad:2:2 round:1:2 min:2:9 max:2:9 date:1:1 year:1:1 month:1:1 day:1:1 bytes:1:1 "
+
+const DEEPEST = 60         // brackets in brackets, before it is called too much
+const LONGEST = 2000
+
+formula_read(source: string) -> *Formula {
+    f = heap.new(Formula)
+    f.source = string.concat(source, "")
+    f.nodes = make([]Term, 16)
+    f.n = 0
+    f.root = -1
+    f.error = ""
+    f.at = 0
+    f.word = ""
+    f.sort = W_END
+    f.deep = 0
+    f.res = make([]ptr, 0)
+    f.nres = 0
+    if string.length(source) > LONGEST { f.error = "it is too long"; return f }
+    step(f)
+    if f.sort == W_END && string.length(f.error) == 0 { f.error = "there is nothing in it"; return f }
+    f.root = read_or(f)
+    if string.length(f.error) == 0 && f.sort != W_END { wrong(f, "“${f.word}” is not expected there") }
+    return f
+}
+
+formula_error(f: *Formula) -> string { return f.error }
+
+formula_free(f: *Formula) {
+    for (i = 0; i < f.nres; i++) { regex.free(f.res[i]) }
+    f.nres = 0
+    heap.free(f)
+}
+
+// Does it ask about this fact? A column of tags has to be worked out again when
+// they change, and one of names does not.
+formula_uses(f: *Formula, fact: string) -> int {
+    for (i = 0; i < f.n; i++) {
+        if f.nodes[i].op == N_FACT && string.equals(f.nodes[i].text, fact) == 1 { return 1 }
+    }
+    return 0
+}
+
+// The first thing that is wrong is the one that is said.
+wrong(f: *Formula, why: string) {
+    if string.length(f.error) == 0 { f.error = why }
+    f.sort = W_END
+}
+
+node(f: *Formula, op: int, num: float, text: string) -> int {
+    if f.n == f.nodes.len {
+        wider = make([]Term, f.n * 2)
+        for (i = 0; i < f.n; i++) { wider[i] = f.nodes[i] }
+        f.nodes = wider
+    }
+    f.nodes[f.n] = Term { op: op, num: num, text: text, kid: -1, next: -1, re: -1 }
+    f.n = f.n + 1
+    return f.n - 1
+}
+
+// ── Reading: the pieces ──────────────────────────────────────────────
+
+letter(c: int) -> int {
+    if (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 { return 1 }
+    return 0
+}
+
+digit(c: int) -> int {
+    if c >= 48 && c <= 57 { return 1 }
+    return 0
+}
+
+step(f: *Formula) {
+    if string.length(f.error) > 0 { f.sort = W_END; return }
+    s = f.source
+    n = string.length(s)
+    i = f.at
+    while i < n && (string.char_at(s, i) == 32 || string.char_at(s, i) == 9 || string.char_at(s, i) == 10) { i = i + 1 }
+    if i >= n { f.at = n; f.sort = W_END; f.word = ""; return }
+    c = string.char_at(s, i)
+    from = i
+    if c == 34 || c == 39 {
+        out = ""
+        i = i + 1
+        start = i
+        while i < n {
+            d = string.char_at(s, i)
+            // Twice is once: "say ""yes""".
+            if d == c && i + 1 < n && string.char_at(s, i + 1) == c {
+                out = "${out}${string.substring(s, start, i + 1)}"
+                i = i + 2
+                start = i
+                continue
+            }
+            if d == c { break }
+            i = i + 1
+        }
+        if i >= n { wrong(f, "a quote is not closed"); return }
+        f.word = "${out}${string.substring(s, start, i)}"
+        f.sort = W_TEXT
+        f.at = i + 1
+        return
+    }
+    if digit(c) == 1 || (c == 46 && i + 1 < n && digit(string.char_at(s, i + 1)) == 1) {
+        while i < n && (digit(string.char_at(s, i)) == 1 || string.char_at(s, i) == 46) { i = i + 1 }
+        f.word = string.substring(s, from, i)
+        f.sort = W_NUMBER
+        f.at = i
+        return
+    }
+    if letter(c) == 1 {
+        while i < n && (letter(string.char_at(s, i)) == 1 || digit(string.char_at(s, i)) == 1) { i = i + 1 }
+        f.word = string.to_lower(string.substring(s, from, i))
+        f.sort = W_NAME
+        f.at = i
+        return
+    }
+    two = ""
+    if i + 1 < n { two = string.substring(s, i, i + 2) }
+    if string.contains(" == != <> <= >= && || ", " ${two} ") == 1 && string.length(string.trim(two)) == 2 {
+        f.word = two
+        if string.equals(two, "==") == 1 { f.word = "=" }
+        if string.equals(two, "<>") == 1 { f.word = "!=" }
+        f.at = i + 2
+    } else {
+        one = string.substring(s, i, i + 1)
+        if string.contains("+-*/%&=<>(),!", one) == 0 {
+            // The whole of a letter from another alphabet.
+            i = i + 1
+            while i < n && (string.char_at(s, i) & 192) == 128 { i = i + 1 }
+            wrong(f, "“${string.substring(s, from, i)}” means nothing here")
+            return
+        }
+        f.word = one
+        f.at = i + 1
+    }
+    f.sort = W_SIGN
+}
+
+// Is this the piece we are at?
+sign_is(f: *Formula, w: string) -> int {
+    if f.sort != W_SIGN { return 0 }
+    return string.equals(f.word, w)
+}
+
+name_is(f: *Formula, w: string) -> int {
+    if f.sort != W_NAME { return 0 }
+    return string.equals(f.word, w)
+}
+
+// ── Reading: what binds what ─────────────────────────────────────────
+
+both(f: *Formula, how: string, a: int, b: int) -> int {
+    if a < 0 || b < 0 { return -1 }
+    id = node(f, N_BOTH, 0.0, how)
+    f.nodes[id].kid = a
+    f.nodes[a].next = b
+    return id
+}
+
+read_or(f: *Formula) -> int {
+    a = read_and(f)
+    while name_is(f, "or") == 1 || sign_is(f, "||") == 1 {
+        step(f)
+        a = both(f, "or", a, read_and(f))
+    }
+    return a
+}
+
+read_and(f: *Formula) -> int {
+    a = read_not(f)
+    while name_is(f, "and") == 1 || sign_is(f, "&&") == 1 {
+        step(f)
+        a = both(f, "and", a, read_not(f))
+    }
+    return a
+}
+
+read_not(f: *Formula) -> int {
+    if name_is(f, "not") == 1 || sign_is(f, "!") == 1 {
+        if deeper(f) == 0 { return -1 }
+        step(f)
+        a = read_not(f)
+        f.deep = f.deep - 1
+        if a < 0 { return -1 }
+        id = node(f, N_NOT, 0.0, "")
+        f.nodes[id].kid = a
+        return id
+    }
+    return read_compare(f)
+}
+
+read_compare(f: *Formula) -> int {
+    a = read_join(f)
+    if f.sort == W_SIGN && string.contains(" = != < <= > >= ", " ${f.word} ") == 1 {
+        how = string.concat(f.word, "")
+        step(f)
+        a = both(f, how, a, read_join(f))
+    } else if name_is(f, "like") == 1 {
+        step(f)
+        a = both(f, "like", a, read_join(f))
+    }
+    return a
+}
+
+read_join(f: *Formula) -> int {
+    a = read_sum(f)
+    while sign_is(f, "&") == 1 {
+        step(f)
+        a = both(f, "&", a, read_sum(f))
+    }
+    return a
+}
+
+read_sum(f: *Formula) -> int {
+    a = read_times(f)
+    while sign_is(f, "+") == 1 || sign_is(f, "-") == 1 {
+        how = string.concat(f.word, "")
+        step(f)
+        a = both(f, how, a, read_times(f))
+    }
+    return a
+}
+
+read_times(f: *Formula) -> int {
+    a = read_one(f)
+    while sign_is(f, "*") == 1 || sign_is(f, "/") == 1 || sign_is(f, "%") == 1 {
+        how = string.concat(f.word, "")
+        step(f)
+        a = both(f, how, a, read_one(f))
+    }
+    return a
+}
+
+deeper(f: *Formula) -> int {
+    f.deep = f.deep + 1
+    if f.deep > DEEPEST { wrong(f, "it goes too deep"); return 0 }
+    return 1
+}
+
+read_one(f: *Formula) -> int {
+    if string.length(f.error) > 0 { return -1 }
+    if deeper(f) == 0 { return -1 }
+    id = read_piece(f)
+    f.deep = f.deep - 1
+    return id
+}
+
+read_piece(f: *Formula) -> int {
+    if sign_is(f, "-") == 1 {
+        step(f)
+        a = read_one(f)
+        if a < 0 { return -1 }
+        id = node(f, N_MINUS, 0.0, "")
+        f.nodes[id].kid = a
+        return id
+    }
+    if sign_is(f, "(") == 1 {
+        step(f)
+        a = read_or(f)
+        if sign_is(f, ")") == 0 { wrong(f, "a bracket is not closed"); return -1 }
+        step(f)
+        return a
+    }
+    if f.sort == W_NUMBER {
+        v, bad = string.to_float(f.word)
+        if string.length(bad) > 0 { wrong(f, "“${f.word}” is not a number"); return -1 }
+        step(f)
+        if name_is(f, "kb") == 1 { v = v * 1000.0; step(f) }
+        else if name_is(f, "mb") == 1 { v = v * 1000000.0; step(f) }
+        else if name_is(f, "gb") == 1 { v = v * 1000000000.0; step(f) }
+        return node(f, N_NUMBER, v, "")
+    }
+    if f.sort == W_TEXT {
+        id = node(f, N_TEXT, 0.0, string.concat(f.word, ""))
+        step(f)
+        return id
+    }
+    if f.sort == W_NAME {
+        name = string.concat(f.word, "")
+        step(f)
+        if sign_is(f, "(") == 1 { return read_call(f, name) }
+        if string.contains(FACTS, " ${name} ") == 0 {
+            wrong(f, "“${name}” is not something it knows")
+            return -1
+        }
+        return node(f, N_FACT, 0.0, name)
+    }
+    if f.sort == W_END { wrong(f, "it stops too soon"); return -1 }
+    wrong(f, "“${f.word}” is not expected there")
+    return -1
+}
+
+read_call(f: *Formula, name: string) -> int {
+    at = string.index_of(CALLS, " ${name}:")
+    if at < 0 { wrong(f, "there is no ${name}( )"); return -1 }
+    from = at + string.length(name) + 2
+    least = string.char_at(CALLS, from) - 48
+    most = string.char_at(CALLS, from + 2) - 48
+    id = node(f, N_CALL, 0.0, name)
+    step(f)
+    n = 0
+    last = -1
+    while sign_is(f, ")") == 0 {
+        if n > 0 {
+            if sign_is(f, ",") == 0 { wrong(f, "${name}( ) is not closed"); return -1 }
+            step(f)
+        }
+        a = read_or(f)
+        if a < 0 || string.length(f.error) > 0 { return -1 }
+        if last < 0 { f.nodes[id].kid = a } else { f.nodes[last].next = a }
+        last = a
+        n = n + 1
+        if n > most { break }
+    }
+    if n < least || n > most {
+        many = "${least}"
+        if most > least { many = "${least} to ${most}" }
+        things = "things"
+        if most == 1 { things = "thing" }
+        wrong(f, "${name}( ) takes ${many} ${things}")
+        return -1
+    }
+    step(f)
+    if string.equals(name, "match") == 1 && f.nodes[last].op == N_TEXT {
+        re, bad = regex.compile(f.nodes[last].text)
+        if string.length(bad) > 0 { wrong(f, "match( ): ${bad}"); return -1 }
+        wider = make([]ptr, f.nres + 1)
+        for (i = 0; i < f.nres; i++) { wider[i] = f.res[i] }
+        wider[f.nres] = re
+        f.res = wider
+        f.nodes[id].re = f.nres
+        f.nres = f.nres + 1
+    }
+    return id
+}
+
+// ── Working it out ───────────────────────────────────────────────────
+
+struct Val {
+    num: float
+    text: string
+    words: int             // 1 when it is text, and `num` nothing
+}
+
+a_number(v: float) -> Val { return Val { num: v, text: "", words: 0 } }
+a_text(t: string) -> Val { return Val { num: 0.0, text: t, words: 1 } }
+a_yes(on: int) -> Val { return Val { num: on as float, text: "", words: 0 } }
+
+// "" for one that could not be read.
+formula_text(f: *Formula, x: Facts) -> string {
+    if f.root < 0 || string.length(f.error) > 0 { return "" }
+    return said(work(f, f.root, x))
+}
+
+formula_true(f: *Formula, x: Facts) -> int {
+    if f.root < 0 || string.length(f.error) > 0 { return 0 }
+    return holds(work(f, f.root, x))
+}
+
+formula_number(f: *Formula, x: Facts) -> float {
+    if f.root < 0 || string.length(f.error) > 0 { return 0.0 }
+    return counted(work(f, f.root, x))
+}
+
+formula_is_number(f: *Formula, x: Facts) -> int {
+    if f.root < 0 || string.length(f.error) > 0 { return 0 }
+    return 1 - work(f, f.root, x).words
+}
+
+holds(v: Val) -> int {
+    if v.words == 1 { if string.length(v.text) > 0 { return 1 } return 0 }
+    if v.num != 0.0 { return 1 }
+    return 0
+}
+
+// As text: a whole number without a point, and three places at most.
+said(v: Val) -> string {
+    if v.words == 1 { return v.text }
+    return number_said(v.num, 3)
+}
+
+number_said(v: float, places: int) -> string {
+    if v != v { return "" }
+    if v > 9000000000000.0 || v < -9000000000000.0 { return "${v}" }
+    scale = 1
+    for (i = 0; i < places; i++) { scale = scale * 10 }
+    whole = math.lrint(v * (scale as float))
+    sign = ""
+    if whole < 0 { sign = "-"; whole = 0 - whole }
+    out = "${sign}${whole / scale}"
+    rest = whole % scale
+    if rest == 0 { return out }
+    tail = "${rest}"
+    while string.length(tail) < places { tail = "0${tail}" }
+    while string.ends_with(tail, "0") == 1 { tail = string.substring(tail, 0, string.length(tail) - 1) }
+    return "${out}.${tail}"
+}
+
+// As a number: text that is not one is 0.
+counted(v: Val) -> float {
+    if v.words == 0 { return v.num }
+    n, bad = string.to_float(string.trim(v.text))
+    if string.length(bad) > 0 { return 0.0 }
+    return n
+}
+
+fact(name: string, x: Facts) -> Val {
+    if string.equals(name, "name") == 1 { return a_text(x.name) }
+    if string.equals(name, "stem") == 1 { return a_text(x.stem) }
+    if string.equals(name, "ext") == 1 { return a_text(x.ext) }
+    if string.equals(name, "path") == 1 { return a_text(x.path) }
+    if string.equals(name, "parent") == 1 { return a_text(x.parent) }
+    if string.equals(name, "kind") == 1 { return a_text(x.kind) }
+    if string.equals(name, "tags") == 1 { return a_text(x.tags) }
+    if string.equals(name, "size") == 1 { return a_number(x.size as float) }
+    if string.equals(name, "modified") == 1 { return a_number(x.modified as float) }
+    if string.equals(name, "age") == 1 { return a_number(((x.now - x.modified) / 86400) as float) }
+    if string.equals(name, "n") == 1 { return a_number(x.n as float) }
+    return a_number(x.count as float)
+}
+
+work(f: *Formula, i: int, x: Facts) -> Val {
+    op = f.nodes[i].op
+    if op == N_NUMBER { return a_number(f.nodes[i].num) }
+    if op == N_TEXT { return a_text(f.nodes[i].text) }
+    if op == N_FACT { return fact(f.nodes[i].text, x) }
+    a = f.nodes[i].kid
+    if op == N_NOT { return a_yes(1 - holds(work(f, a, x))) }
+    if op == N_MINUS { return a_number(0.0 - counted(work(f, a, x))) }
+    if op == N_CALL { return call_of(f, i, x) }
+    b = f.nodes[a].next
+    how = f.nodes[i].text
+    left = work(f, a, x)
+    if string.equals(how, "and") == 1 {
+        if holds(left) == 0 { return a_yes(0) }
+        return a_yes(holds(work(f, b, x)))
+    }
+    if string.equals(how, "or") == 1 {
+        if holds(left) == 1 { return a_yes(1) }
+        return a_yes(holds(work(f, b, x)))
+    }
+    right = work(f, b, x)
+    if string.equals(how, "&") == 1 { return a_text("${said(left)}${said(right)}") }
+    if string.equals(how, "like") == 1 { return a_yes(like(said(left), said(right))) }
+    if string.equals(how, "+") == 1 { return a_number(counted(left) + counted(right)) }
+    if string.equals(how, "-") == 1 { return a_number(counted(left) - counted(right)) }
+    if string.equals(how, "*") == 1 { return a_number(counted(left) * counted(right)) }
+    if string.equals(how, "/") == 1 || string.equals(how, "%") == 1 {
+        under = counted(right)
+        if under == 0.0 { return a_text("") }
+        if string.equals(how, "/") == 1 { return a_number(counted(left) / under) }
+        over = counted(left)
+        times = over / under
+        if times < 0.0 { times = math.ceil(times) } else { times = math.floor(times) }
+        return a_number(over - times * under)
+    }
+    return a_yes(compared(how, left, right))
+}
+
+compared(how: string, a: Val, b: Val) -> int {
+    way = 0
+    if a.words == 0 && b.words == 0 {
+        if a.num < b.num { way = -1 }
+        if a.num > b.num { way = 1 }
+    } else {
+        way = string.compare(string.to_lower(said(a)), string.to_lower(said(b)))
+    }
+    if string.equals(how, "=") == 1 && way == 0 { return 1 }
+    if string.equals(how, "!=") == 1 && way != 0 { return 1 }
+    if string.equals(how, "<") == 1 && way < 0 { return 1 }
+    if string.equals(how, "<=") == 1 && way <= 0 { return 1 }
+    if string.equals(how, ">") == 1 && way > 0 { return 1 }
+    if string.equals(how, ">=") == 1 && way >= 0 { return 1 }
+    return 0
+}
+
+// "*.jpg|*.png": any of them.
+like(s: string, patterns: string) -> int {
+    low = string.to_lower(s)
+    parts = string.split(string.to_lower(patterns), "|")
+    for (i = 0; i < string.string_array_size(parts); i++) {
+        if string.glob_match(string.trim(string.string_array_get(parts, i)), low) == 1 { return 1 }
+    }
+    return 0
+}
+
+call_of(f: *Formula, i: int, x: Facts) -> Val {
+    name = f.nodes[i].text
+    ia = f.nodes[i].kid
+    ib = f.nodes[ia].next
+    a = work(f, ia, x)
+    if string.equals(name, "if") == 1 {
+        if holds(a) == 1 { return work(f, ib, x) }
+        return work(f, f.nodes[ib].next, x)
+    }
+    if string.equals(name, "lower") == 1 { return a_text(string.to_lower(said(a))) }
+    if string.equals(name, "upper") == 1 { return a_text(string.to_upper(said(a))) }
+    if string.equals(name, "title") == 1 { return a_text(titled(said(a))) }
+    if string.equals(name, "trim") == 1 { return a_text(string.trim(said(a))) }
+    if string.equals(name, "len") == 1 { return a_number(letters(said(a)) as float) }
+    if string.equals(name, "date") == 1 { return dated(counted(a), 0) }
+    if string.equals(name, "year") == 1 { return dated(counted(a), 1) }
+    if string.equals(name, "month") == 1 { return dated(counted(a), 2) }
+    if string.equals(name, "day") == 1 { return dated(counted(a), 3) }
+    if string.equals(name, "bytes") == 1 { return a_text(sized(counted(a))) }
+    if string.equals(name, "round") == 1 {
+        places = 0
+        if ib >= 0 { places = whole(counted(work(f, ib, x)), 0, 6) }
+        by = math.pow(10.0, places as float)
+        return a_number((math.lrint(counted(a) * by) as float) / by)
+    }
+    if string.equals(name, "min") == 1 || string.equals(name, "max") == 1 {
+        best = counted(a)
+        k = ib
+        while k >= 0 {
+            v = counted(work(f, k, x))
+            if string.equals(name, "min") == 1 { if v < best { best = v } } else { if v > best { best = v } }
+            k = f.nodes[k].next
+        }
+        return a_number(best)
+    }
+    b = work(f, ib, x)
+    s = said(a)
+    if string.equals(name, "left") == 1 { return a_text(piece(s, 0, whole(counted(b), 0, LONG))) }
+    if string.equals(name, "right") == 1 {
+        n = whole(counted(b), 0, LONG)
+        all = letters(s)
+        if n > all { n = all }
+        return a_text(piece(s, all - n, n))
+    }
+    if string.equals(name, "mid") == 1 {
+        // The first is 1, as in a spreadsheet.
+        return a_text(piece(s, whole(counted(b), 1, LONG) - 1, whole(counted(work(f, f.nodes[ib].next, x)), 0, LONG)))
+    }
+    if string.equals(name, "replace") == 1 {
+        if string.length(said(b)) == 0 { return a_text(s) }
+        return a_text(string.string_replace_all(s, said(b), said(work(f, f.nodes[ib].next, x))))
+    }
+    if string.equals(name, "contains") == 1 { return a_yes(string.contains(string.to_lower(s), string.to_lower(said(b)))) }
+    if string.equals(name, "starts") == 1 { return a_yes(string.starts_with(string.to_lower(s), string.to_lower(said(b)))) }
+    if string.equals(name, "ends") == 1 { return a_yes(string.ends_with(string.to_lower(s), string.to_lower(said(b)))) }
+    if string.equals(name, "pad") == 1 {
+        wide = whole(counted(b), 0, 40)
+        sign = ""
+        if string.starts_with(s, "-") == 1 { sign = "-"; s = string.substring(s, 1, string.length(s)) }
+        while string.length(s) < wide { s = "0${s}" }
+        return a_text("${sign}${s}")
+    }
+    // match
+    if f.nodes[i].re >= 0 { return a_yes(regex.matches(f.res[f.nodes[i].re], s)) }
+    re, bad = regex.compile(said(b))
+    if string.length(bad) > 0 { return a_yes(0) }
+    got = regex.matches(re, s)
+    regex.free(re)
+    return a_yes(got)
+}
+
+const LONG = 100000
+
+// A count, kept between the two.
+whole(v: float, low: int, high: int) -> int {
+    if v != v || v < (low as float) { return low }
+    if v > (high as float) { return high }
+    return v as int
+}
+
+// How many characters, and some of them: never through the middle of one.
+letters(s: string) -> int {
+    n = 0
+    for (i = 0; i < string.length(s); i++) {
+        if (string.char_at(s, i) & 192) != 128 { n = n + 1 }
+    }
+    return n
+}
+
+piece(s: string, from: int, many: int) -> string {
+    n = string.length(s)
+    a = -1
+    b = n
+    k = 0
+    for (i = 0; i < n; i++) {
+        if (string.char_at(s, i) & 192) == 128 { continue }
+        if k == from { a = i }
+        if k == from + many { b = i; break }
+        k = k + 1
+    }
+    if a < 0 || b <= a { return "" }
+    return string.substring(s, a, b)
+}
+
+titled(s: string) -> string {
+    low = string.to_lower(s)
+    out = ""
+    from = 0
+    fresh = 1
+    n = string.length(low)
+    for (i = 0; i < n; i++) {
+        c = string.char_at(low, i)
+        if letter(c) == 1 && fresh == 1 {
+            out = "${out}${string.substring(low, from, i)}${string.to_upper(string.substring(low, i, i + 1))}"
+            from = i + 1
+        }
+        fresh = 0
+        if c == 32 || c == 45 || c == 95 || c == 46 || c == 40 { fresh = 1 }
+    }
+    return "${out}${string.substring(low, from, n)}"
+}
+
+// Seconds as a day: "2026-12-24", or a part of it. Nothing for no date.
+dated(t: float, part: int) -> Val {
+    if t <= 0.0 || t > 253402300799.0 { return a_text("") }
+    d = time.from_unix(t as long)
+    if part == 1 { return a_number(d.year as float) }
+    if part == 2 { return a_number(d.month as float) }
+    if part == 3 { return a_number(d.day as float) }
+    m = "${d.month}"
+    if d.month < 10 { m = "0${m}" }
+    y = "${d.day}"
+    if d.day < 10 { y = "0${y}" }
+    return a_text("${d.year}-${m}-${y}")
+}
+
+sized(n: float) -> string {
+    if n < 1000.0 { return "${number_said(n, 0)} B" }
+    if n < 1000000.0 { return "${number_said(n / 1000.0, 1)} KB" }
+    if n < 1000000000.0 { return "${number_said(n / 1000000.0, 1)} MB" }
+    return "${number_said(n / 1000000000.0, 1)} GB"
+}

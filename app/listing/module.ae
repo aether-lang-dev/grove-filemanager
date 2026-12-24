@@ -11,7 +11,7 @@
 
 exports(
     load, refresh, navigate, go_up, can_back, can_forward, go_back,
-    tags_for, go_forward, go_in_history, history_name, history_label, rebuild, set_sort, add_sort, clear_sort,
+    go_forward, go_in_history, history_name, history_label, rebuild, set_sort, add_sort, clear_sort,
     set_group, set_view_mode, set_icons, view_mode_name, gallery_px,
     cycle_gallery_size, apply_view_columns, cycle_view, layout_record,
     apply_layout, layout_apply, toggle_tree, toggle_expand,
@@ -36,6 +36,7 @@ import inside
 import fsops
 import copying
 import wall
+import reckoning (tags_for, own_sort)
 import state (
     NCOLS, C_NAME, App, entry_at, is_selected, set_selected, clear_selection,
     set_message, set_status, status_text, count_visible, active_tab,
@@ -432,31 +433,6 @@ left_parts(a: *App) -> ptr {
     return out
 }
 
-// A file's tags, "red,work", or "". Read once per listing: the grid asks
-// for every cell it draws, every time it draws it.
-tags_for(a: *App, path: string) -> string {
-    if map.map_has(a.shared.tag_cache, path) == 1 {
-        c, _ce = map.get_string(a.shared.tag_cache, path)
-        return c
-    }
-    t = model.tag_read(path)
-    if string.length(t) == 0 {
-        k, _ke = map.get_string(a.shared.tags, path)
-        t = k
-    }
-    map.map_put(a.shared.tag_cache, path, t)
-    // What has one is remembered, for the sidebar to find it by.
-    known, _n = map.get_string(a.shared.tagged, path)
-    if string.length(t) > 0 && string.equals(known, t) == 0 {
-        map.map_put(a.shared.tagged, path, t)
-        a.shared.tagged_new = 1
-    } else if string.length(t) == 0 && map.map_has(a.shared.tagged, path) == 1 {
-        map.map_remove(a.shared.tagged, path)
-        a.shared.tagged_new = 1
-    }
-    return t
-}
-
 rebuild(a: *App) {
     if a.folder == null { return }
     wall.wall_ready(a)
@@ -469,6 +445,7 @@ rebuild(a: *App) {
             a.opts.tags[i] = string.concat(model.tag_first(tags_for(a, a.folder.entries[i].path)), "")
         }
     }
+    own_sort(a)
     // A tree goes down the window, not across it.
     if a.tree == 1 && wall.wall_up(a) == 0 {
         a.rows = model.build_tree_rows(a.folder.entries, a.folder.count, a.opts,

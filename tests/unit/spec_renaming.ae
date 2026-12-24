@@ -56,6 +56,20 @@ main() {
             spec.assert_str_eq(renaming.preview_new(p, 1), "trip-015.txt", "the second")
             spec.assert_str_eq(renaming.preview_new(p, 2), "trip-025", "no extension, no dot")
         }
+        spec.it("a formula, worked out for each") callback {
+            r = renaming.recipe_new()
+            r.pattern = "{= pad(n, 2) & \"-\" & if(ext = \"jpg\", \"pic\", \"doc}\") }_{=left(stem, 3)}{ext}"
+            r.find = "holiday"
+            r.put = "trip"
+            p = renaming.rename_preview(paths, r)
+            spec.assert_str_eq(renaming.preview_error(p), "", "it is right")
+            spec.assert_str_eq(renaming.preview_new(p, 0), "01-pic_tri.JPG", "after find and replace")
+            spec.assert_str_eq(renaming.preview_new(p, 1), "02-doc}_don.txt", "a brace in quotes is not the end")
+            r.pattern = "{= shout(stem) }{ext}"
+            spec.assert_str_eq(renaming.preview_error(renaming.rename_preview(paths, r)), "there is no shout( )", "or what is wrong")
+            r.pattern = "{= stem"
+            spec.assert_str_eq(renaming.preview_error(renaming.rename_preview(paths, r)), "a { is not closed", "half of one")
+        }
         spec.it("find and replace, and case, leave the extension be") callback {
             r = renaming.recipe_new()
             r.find = "o"

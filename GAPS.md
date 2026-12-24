@@ -47,6 +47,10 @@ Looked at again on 2026-12-24, against aether-ui `a5f3d767` and Aether 0.1027.0.
   and `_env` does not compile. (0.1025.0 and 0.1027.0; mended in Aether, not yet
   released.) Grove gives the inner one another name.
 
+- **A closure is taken where a plain `ptr` is wanted**, without a word: `register(c, ...,
+  || { ... })` for a parameter that is to be a `ui.command(...)` compiles, and crashes
+  when it is used as one.
+
 ## aether-ui
 
 ### Menus and keys
