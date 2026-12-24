@@ -1247,3 +1247,12 @@ on Linux with a real keyboard too: Ctrl+A is heard and not taken by a field, and
 command does not run while its key is being given away.
 
 Specs: `spec_keying` (7), `spec_rebinding` (4).
+
+## What is selected stays when the folder is read again (2026-12-24)
+
+A job that ended in the folder on the screen, and Reload, took away whatever was
+selected: a new listing meant a new selection, even of the same folder. Now it is
+found again by path, as is the cursor. Going to another folder and back still
+starts with nothing selected.
+
+Specs: `spec_selection` (3 more).

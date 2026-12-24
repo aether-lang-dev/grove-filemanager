@@ -215,6 +215,26 @@ rename_specs() {
     return spec.run_summary(fw)
 }
 
+unlisted(name: string) {
+    for (i = 0; i < 60; i++) {
+        if grid_cell(name) == 0 { sleep(300); return }
+        sleep(50)
+    }
+    spec.fail("${name} is still in the list")
+}
+
+// The status bar, for when something did not happen.
+said() -> string {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    out = ""
+    for (i = 0; i < json.json_array_size(v); i++) {
+        t = uidriver.field_str(json.json_array_get_raw(v, i), "text")
+        if string.contains(t, " items") == 1 { out = "${out}${t}|" }
+    }
+    json.json_free(v)
+    return "${out} ${uidriver.prompts()}"
+}
+
 file_specs() {
     fw = spec.init()
     spec.describe(fw, "what the File menu can do with one") {
@@ -224,6 +244,8 @@ file_specs() {
             spec.assert_eq(settled(at("New File.txt"), 1), 1, "made")
             uidriver.window_key("Primary+Z")
             spec.assert_eq(settled(at("New File.txt"), 0), 1, "and undone")
+            // The rows below it move up, and the next test's click with them.
+            unlisted("New File.txt")
         }
         spec.it("copies to a folder that is asked for, and does nothing if none is") callback {
             pick("notes.txt")
@@ -232,7 +254,7 @@ file_specs() {
             sleep(400)
             uidriver.answer_prompt("folder", at("Pictures"))
             uidriver.menu_activate_item("Copy To…")
-            spec.assert_eq(settled(at("Pictures/notes.txt"), 1), 1, "there")
+            spec.assert_eq(settled(at("Pictures/notes.txt"), 1), 1, "there (${said()})")
             spec.assert_eq(fs.exists(at("notes.txt")), 1, "and here")
             p = uidriver.prompts()
             spec.assert_contains(p, "Copy to", "it said what for")

@@ -478,6 +478,45 @@ others_specs() {
     return spec.run_summary(fw)
 }
 
+// Reading the folder again is not going to another.
+again_specs() {
+    fw = spec.init()
+    spec.describe(fw, "what is selected, when the folder is read again") {
+        spec.it("stays, on Reload") callback {
+            press("grove-fixture")
+            pick("notes.txt")
+            uidriver.menu_activate_item("Select the Same Kind")
+            spec.assert_eq(shown("${ending(".txt")} selected"), 1, "some")
+            uidriver.window_key("Primary+R")
+            sleep(800)
+            spec.assert_eq(says("${ending(".txt")} selected"), 1, "and the same ones")
+        }
+        spec.it("stays, when something is made or taken away beside it") callback {
+            n = ending(".txt")
+            uidriver.menu_activate_item("New File")
+            spec.assert_eq(seen("New File.txt"), 1, "it is there")
+            sleep(500)
+            spec.assert_eq(says("${n} selected"), 1, "and is not one of them")
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(unseen("New File.txt"), 1, "a job, and it is gone")
+            sleep(500)
+            spec.assert_eq(says("${n} selected"), 1, "they are still")
+        }
+        spec.it("does not come along to another folder, nor wait for the way back") callback {
+            go_into("Pictures")
+            sleep(500)
+            spec.assert_eq(says(" selected"), 0, "none there")
+            uidriver.window_key("Primary+[")
+            spec.assert_eq(seen("notes.txt"), 1, "back")
+            sleep(500)
+            spec.assert_eq(says(" selected"), 0, "and none here")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+says(t: string) -> int { return string.contains(uidriver.get_body("/widgets"), t) }
+
 go_to_top() {
     press("grove-fixture")
     _d = seen("Documents")
@@ -487,5 +526,6 @@ main() {
     rc = right_file_specs()
     rc = rc + saved_specs()
     rc = rc + others_specs()
-    return rc + like_specs()
+    rc = rc + like_specs()
+    return rc + again_specs()
 }

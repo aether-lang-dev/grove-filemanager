@@ -50,7 +50,14 @@ import state (
 // so a slow network folder cannot paint over a folder that has since
 // changed.
 
-load(a: *App, path: string) {
+load(a: *App, path: string) { load_as(a, path, 0) }
+
+// `again` is 1 for the folder that is up already, read once more: what is
+// selected in it, and where the cursor is, are found again by path when the
+// new listing lands. A job ends when it likes, and must not take away what was
+// selected while it ran.
+load_as(a: *App, path: string, again: int) {
+    if again == 1 && a.in_results == 0 { hold(a) } else { let_go(a) }
     // A search on screen cannot follow a navigation, whoever started it:
     // a click, a key, a double click, back, forward, or a drag.
     end_results(a)
@@ -76,7 +83,7 @@ load(a: *App, path: string) {
     a.due = make([]string, 0)
     a.due_quiet = 0
     a.path = path
-    // A new folder means a new selection: the rows are not the same rows.
+    // The rows are not the same rows.
     clear_selection(a)
     a.cursel = -1
     a.anchor = -1
@@ -559,6 +566,14 @@ hold(a: *App) {
         }
     }
     a.held = h as ptr
+}
+
+let_go(a: *App) {
+    h = a.held as *Held
+    a.held = null
+    if h == null { return }
+    map.map_free(h.paths)
+    heap.free(h)
 }
 
 put_back(a: *App) {
@@ -1182,7 +1197,7 @@ reload(a: *App) {
         if a.shared.on_shelves != null { call(a.shared.on_shelves, a) }
         return
     }
-    load(a, a.path)
+    load_as(a, a.path, 1)
     if a.after_navigate != null { call(a.after_navigate, a) }
 }
 

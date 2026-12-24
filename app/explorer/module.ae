@@ -2408,7 +2408,7 @@ declare_commands(c: *Config, shell: *session.Shell) {
     register(c, "nav.reload", "Reload", "Cmd+R", "Go",
         ui.command("Reload", "", || {
             diskmap.map_reload(session.shell_active(shell))
-            session.navigate(session.shell_active(shell), session.shell_active(shell).path)
+            session.reload(session.shell_active(shell))
         }))
 
     // Tab. Every one of them is a command with an id, so a user's config
