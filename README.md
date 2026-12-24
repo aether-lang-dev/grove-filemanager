@@ -9,7 +9,8 @@ A desktop file explorer for macOS, Linux and Windows, written in
 - **Tabs and two panes.** Tabs can be pinned, locked, renamed, dragged,
   reopened and kept as named sets. The window splits in two, with copy and
   move across.
-- **Ways to look at a folder:** details, list, icons, a tree in the grid, a
+- **Ways to look at a folder:** details, list, icons in four
+  sizes, tiles, a tree in the grid, a
   flat view of everything below, a gallery, and a disk map (a cushioned
   treemap beside an outline). A layout can be saved for a folder and the ones
   below it.

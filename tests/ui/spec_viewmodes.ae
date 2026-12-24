@@ -6,7 +6,8 @@
 // whatever they left behind. Here the app opens in the details view of
 // the fixture and nothing else has touched it.
 //
-// What the icons are, and where they are drawn, is spec_icons'.
+// What the icons are and where they are drawn is spec_icons', and the icon
+// view is spec_wall's.
 
 import std.spec
 import std.string
@@ -69,10 +70,9 @@ viewmode_specs() {
             spec.assert_true(by_text("37.0 KB") == 0, "the sizes are gone")
             spec.assert_true(grid_cell("README.md") != 0, "and the names are not")
         }
-        spec.it("the icon view has the names alone too, in taller rows") callback {
+        spec.it("the icon view has the names alone too") callback {
             uidriver.window_key("Primary+Shift+I")
             sleep(600)
-            spec.assert_eq(uidriver.widget_int_field_by_id(grid_cell("Documents"), "h"), 42, "room for a large icon")
             spec.assert_true(by_text("37.0 KB") == 0, "and the sizes are still gone")
         }
         spec.it("the details view brings the columns back") callback {

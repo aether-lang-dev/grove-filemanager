@@ -12,6 +12,7 @@ exports(Bar, path_bar_field, path_bar_list, path_bar_open, path_bar_close, path_
 import std.string
 import std.fs
 import ui
+import wall
 import ui (Widget, vstack, hstack, height, weight, text, btn, textfield)
 import model
 import inside
@@ -99,8 +100,7 @@ path_bar_close(b: *Bar) {
     ui.set_hidden(b.field, 1)
     ui.set_hidden(app_of(b).crumb, 0)
     if b.rest != ui.NO_WIDGET { ui.set_hidden(b.rest, 0) }
-    g = app_of(b).grid
-    if g != null { ui.focus(ui.datagrid_widget(g)) }
+    if app_of(b).grid != null { ui.focus(ui.datagrid_widget(wall.grid_now(app_of(b)))) }
 }
 
 forget(b: *Bar) {

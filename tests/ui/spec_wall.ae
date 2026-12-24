@@ -1,0 +1,243 @@
+// spec_wall — the icons across the window, and the tiles: where they are,
+// that the pointer and the keys find them, and that they are drawn.
+// It needs a window up: see run_tests.sh.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+
+of(id: int, f: string) -> int { return uidriver.widget_int_field_by_id(id, f) }
+
+// The wall's canvas, by what it says it is.
+canvas(f: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    n = 0
+    for (i = 0; i < json.json_array_size(v) && n == 0; i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "a11y_name"), "icon wall") == 1 && uidriver.field_int(w, "h") > 60 {
+            n = uidriver.field_int(w, f)
+        }
+    }
+    json.json_free(v)
+    return n
+}
+
+// The grid a widget is in, or 0. `up` is each widget's parent and `is_grid`
+// which of them are grids, by id.
+grid_of(id: int, up: int[], is_grid: int[]) -> int {
+    for (k = 0; k < 12 && id > 0 && id < up.len; k++) {
+        if is_grid[id] == 1 { return id }
+        id = up[id]
+    }
+    return 0
+}
+
+// The wall's grid when `t` is "", or else the cell in it that says `t`. The
+// other lists there are, some of them put away, have cells that say it too.
+on_wall(t: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    n = json.json_array_size(v)
+    most = 0
+    for (i = 0; i < n; i++) {
+        id = uidriver.field_int(json.json_array_get_raw(v, i), "id")
+        if id > most { most = id }
+    }
+    up = make([]int, most + 1)
+    is_grid = make([]int, most + 1)
+    c = 0
+    for (i = 0; i < n; i++) {
+        w = json.json_array_get_raw(v, i)
+        id = uidriver.field_int(w, "id")
+        up[id] = uidriver.field_int(w, "parent")
+        is_grid[id] = string.equals(uidriver.field_str(w, "role"), "grid")
+        if string.equals(uidriver.field_str(w, "a11y_name"), "icon wall") == 1 { c = id }
+    }
+    g = grid_of(c, up, is_grid)
+    found = 0
+    if string.length(t) == 0 { found = g }
+    for (i = 0; i < n && found == 0 && g != 0; i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        id = uidriver.field_int(w, "id")
+        if grid_of(id, up, is_grid) == g { found = id }
+    }
+    json.json_free(v)
+    return found
+}
+
+// Given a moment.
+cell(t: string) -> int {
+    for (k = 0; k < 20; k++) {
+        n = on_wall(t)
+        if n != 0 { return n }
+        sleep(100)
+    }
+    return 0
+}
+
+grid() -> int { return on_wall("") }
+
+// What hears a right click: the box the grid's own is in.
+boxed(g: int) -> int { return of(of(of(g, "parent"), "parent"), "parent") }
+
+bg(id: int) -> string {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    out = ""
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if uidriver.field_int(w, "id") == id { out = string.concat(uidriver.field_str(w, "bg"), "") }
+    }
+    json.json_free(v)
+    return out
+}
+
+picked(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        if string.equals(bg(cell(t)), bg(cell("photo.png"))) == 0 { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+// What is drawn in the middle of its icon.
+blue_in(t: string, down: int) -> int {
+    id = cell(t)
+    x = of(id, "x") + of(id, "w") / 2 - canvas("x")
+    y = of(id, "y") + down - canvas("y")
+    v, _e = json.parse(uidriver.get_body("/canvas/${canvas("canvas")}/pixel?x=${x}&y=${y}&w=${canvas("w")}&h=${canvas("h")}"))
+    p = uidriver.field_int(v, "pixel")
+    json.json_free(v)
+    if (p & 255) > ((p >> 16) & 255) + 40 { return 1 }
+    return 0
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    sleep(500)
+
+    spec.describe(fw, "icons across the window") {
+        spec.it("go across, and then down") callback {
+            uidriver.window_key("Primary+Shift+I")
+            a = cell("Documents")
+            b = cell("Empty Folder")
+            c = cell("README.md")
+            spec.assert_true(a != 0 && b != 0 && c != 0, "they are all there")
+            spec.assert_eq(of(a, "y"), of(b, "y"), "side by side")
+            spec.assert_true(of(b, "x") > of(a, "x"), "one after the other")
+            spec.assert_true(of(c, "y") > of(a, "y"), "and the rest below")
+            spec.assert_eq(blue_in("Documents", 30), 1, "a folder is drawn, in the accent")
+            spec.assert_eq(uidriver.widget_id_by_text("37.0 KB"), 0, "and there are no sizes")
+        }
+        spec.it("let the pointer through to the file") callback {
+            id = cell("notes.txt")
+            x = of(id, "x") + 20
+            y = of(id, "y") + 20
+            v, _e = json.parse(uidriver.get_body("/window/pick?x=${x}&y=${y}"))
+            n = uidriver.field_int(v, "handle")
+            json.json_free(v)
+            spec.assert_eq(n, id, "a press there is a press on it")
+        }
+        spec.it("are gone through with the arrows") callback {
+            uidriver.post_ok("/widget/${cell("Documents")}/click", "pick one")
+            spec.assert_eq(picked("Documents"), 1, "it is picked")
+            uidriver.window_key("Right")
+            spec.assert_eq(picked("Empty Folder"), 1, "the one beside it")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "1 selected", 10), 1, "and only that")
+            uidriver.window_key("Down")
+            sleep(300)
+            spec.assert_true(string.equals(bg(cell("Empty Folder")), bg(cell("photo.png"))) == 1, "down is away from it")
+            uidriver.window_key("End")
+            sleep(300)
+            uidriver.window_key("Right")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "1 selected", 10), 1, "nowhere after the last")
+            uidriver.window_key("Home")
+            spec.assert_eq(picked("Documents"), 1, "and back to the first")
+        }
+        spec.it("come in four sizes") callback {
+            was = of(cell("Documents"), "h")
+            uidriver.menu_activate_item("Extra Large Icons")
+            sleep(500)
+            spec.assert_true(of(cell("Documents"), "h") > was, "larger")
+            uidriver.menu_activate_item("Small Icons")
+            sleep(500)
+            spec.assert_true(of(cell("Documents"), "h") < was, "smaller")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Small Icons", 10), 1, "and it says which")
+        }
+        spec.it("are laid out again when there is less room") callback {
+            uidriver.menu_activate_item("Medium Icons")
+            sleep(300)
+            y = of(cell("Documents"), "y")
+            spec.assert_eq(of(cell("app.py"), "y"), y, "on the first line")
+            uidriver.window_key("Primary+backslash")
+            sleep(1000)
+            spec.assert_true(of(cell("app.py"), "y") > y, "no room for it now")
+            uidriver.window_key("Primary+backslash")
+            sleep(1000)
+            spec.assert_eq(of(cell("app.py"), "y"), y, "and there is again")
+        }
+        spec.it("have a heading over each group") callback {
+            uidriver.menu_activate_item("Medium Icons")
+            uidriver.menu_activate_item("Group by kind")
+            h = cell("Folder")
+            spec.assert_true(h != 0, "Folder is a heading")
+            spec.assert_eq(of(h, "h"), 26, "lower than the icons")
+            spec.assert_true(of(cell("Documents"), "y") > of(h, "y"), "with its files under it")
+            uidriver.menu_activate_item("Group by date")
+            sleep(300)
+            spec.assert_true(cell("Today") != 0, "by date as well")
+            uidriver.window_key("Primary+Shift+G")
+            sleep(300)
+        }
+        spec.it("are opened by Return, and the folder that opens has them too") callback {
+            fs.write("${os_getenv("GROVE_FIXTURE")}/Pictures/one more.txt", "x")
+            uidriver.post_ok("/widget/${cell("Pictures")}/click", "pick it")
+            uidriver.window_key("Return")
+            spec.assert_true(cell("one more.txt") != 0, "what is in it")
+            uidriver.window_key("Primary+Up")
+            spec.assert_true(cell("Documents") != 0, "and back")
+        }
+    }
+    spec.describe(fw, "a file on the wall") {
+        spec.it("is picked by a right click on it") callback {
+            g = grid()
+            id = cell("file1.txt")
+            x = of(id, "x") + 30 - of(g, "x")
+            y = of(id, "y") + 30 - of(g, "y")
+            uidriver.post_ok("/widget/${boxed(g)}/secondary_click?x=${x}&y=${y}", "a right click")
+            spec.assert_eq(picked("file1.txt"), 1, "it is the one the menu is about")
+        }
+        spec.it("can be dragged into a folder") callback {
+            g = grid()
+            a = cell("file2.txt")
+            b = cell("Documents")
+            x = of(a, "x") + 30
+            y = of(a, "y") + 30
+            uidriver.post_ok("/widget/${g}/drag?x=${x - of(g, "x")}&y=${y - of(g, "y")}&dx=${of(b, "x") + 30 - x}&dy=${of(b, "y") + 30 - y}&mods=0", "drag it")
+            there = 0
+            for (i = 0; i < 40 && there == 0; i++) {
+                there = fs.exists("${os_getenv("GROVE_FIXTURE")}/Documents/file2.txt")
+                sleep(100)
+            }
+            spec.assert_eq(there, 1, "it is in Documents")
+        }
+    }
+    spec.describe(fw, "tiles") {
+        spec.it("go across too, wider") callback {
+            was = of(cell("Documents"), "w")
+            uidriver.menu_activate_item("Tiles")
+            sleep(500)
+            spec.assert_true(of(cell("Documents"), "w") > was, "room for words beside the icon")
+            spec.assert_eq(of(cell("Documents"), "y"), of(cell("Empty Folder"), "y"), "side by side")
+        }
+        spec.it("give way to the rows again") callback {
+            uidriver.menu_activate_item("Details View")
+            sleep(500)
+            spec.assert_true(uidriver.widget_id_by_text("37.0 KB") != 0, "the sizes are back")
+        }
+    }
+    return spec.run_summary(fw)
+}

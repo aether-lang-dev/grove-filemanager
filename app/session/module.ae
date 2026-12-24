@@ -23,7 +23,7 @@ exports(
     rebuild, refresh, navigate, go_up, go_back, go_forward, can_back,
     can_forward, set_sort, add_sort, clear_sort, set_group, toggle_hidden,
     set_filter, toggle_flat, toggle_tree, toggle_expand, tree_cycle_depth,
-    tree_collapse, save_layout, clear_layout, layout_record, set_view_mode,
+    tree_collapse, save_layout, clear_layout, layout_record, set_view_mode, set_icons,
     cycle_view, view_mode_name, apply_view_columns, gallery_px,
     cycle_gallery_size, apply_layout, layout_apply, set_folders_first,
     set_fold_case, set_fuzzy, row_at, sheet_show, sheet_close, entry_at, selected_count,
@@ -72,7 +72,7 @@ import state (
 import listing (
     load, refresh, navigate, go_up, can_back, can_forward, go_back,
     go_forward, history_label, rebuild, set_sort, add_sort, clear_sort,
-    set_group, set_view_mode, view_mode_name, gallery_px,
+    set_group, set_view_mode, set_icons, view_mode_name, gallery_px,
     cycle_gallery_size, apply_view_columns, cycle_view, layout_record,
     apply_layout, layout_apply, toggle_tree, toggle_expand,
     tree_cycle_depth, tree_collapse, toggle_flat, toggle_hidden,

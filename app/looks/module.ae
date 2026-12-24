@@ -17,7 +17,7 @@ exports(
     cell_bad, cell_good, cell_band, cell_faint, cell_changed, cell_gone,
     cell_added, cell_blank, page_ink,
     PARTS, part_name, part_from, part_rgb, part_set, own_flat, own_from,
-    THEMES, theme_name, theme_put, colour_from, contrast
+    THEMES, theme_name, theme_put, colour_from, contrast, ground, ink
 )
 
 import std.string

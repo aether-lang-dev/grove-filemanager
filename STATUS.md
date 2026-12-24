@@ -182,10 +182,13 @@ toolkit does not pass one on.
 The **remembered choice** of encoding landed on 2026-12-23 too: a picker over
 the text in the preview, kept for every file with the same ending.
 
-Not landed: **seven layouts** (Grove has
-three column shapes — details, list, icons — plus the gallery); and the
-**shared disk scan** — Grove's two-pass listing stats once per folder per
-visit, but there is no cache shared across simultaneous listings.
+The **seven layouts** landed on 2026-12-24: details, list, tiles, and icons in
+four sizes that go across the window as well as down it.
+
+Decided against: the **shared disk scan**. FileManagerNet is a server with many
+people reading the same folder; Grove has two panes at the most. Sharing would
+save one background read when both show the same folder, and could give a pane a
+scan that began before a change it should show.
 
 ### FileExplorer (MIT, but built on DevExpress)
 

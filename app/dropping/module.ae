@@ -31,6 +31,7 @@ import state (
     set_message, set_status, status_text, plural, selected_paths, entry_at,
     stash_up, tab_path_at, tab_count, keep_out
 )
+import wall
 import listing (refresh)
 import jobs (trash_paths)
 import shelving (stash_paths, bring)
@@ -154,7 +155,7 @@ carry(a: *App, phase: int, x: int, y: int) {
         d.on = 0
         d.x = x
         d.y = y
-        d.row, _c = ui.datagrid_cell_at(a.grid, x, y)
+        d.row = wall.row_under(a, x, y)
         if d.row >= a.nrows { d.row = -1 }
         if d.row >= 0 && a.rows[d.row].kind != model.ROW_ENTRY { d.row = -1 }
         return
@@ -165,7 +166,7 @@ carry(a: *App, phase: int, x: int, y: int) {
         if pick_up(a, d) == 0 { d.row = -1; return }
         d.on = 1
     }
-    gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(a.grid))
+    gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(wall.grid_now(a)))
     look(a, d, gx + d.x + x, gy + d.y + y)
     if phase == 1 {
         light(a.shared, d)
@@ -232,10 +233,10 @@ look(a: *App, d: *Carry, x: int, y: int) {
 // OTHER pane is where that pane is.
 look_in(a: *App, d: *Carry, p: *App, x: int, y: int) {
     if p.grid == null { return }
-    g = ui.datagrid_widget(p.grid)
+    g = ui.datagrid_widget(wall.grid_now(p))
     if under(g, x, y) == 0 { return }
     gx, gy, _w, _h = ui.widget_rect(g)
-    r, _c = ui.datagrid_cell_at(p.grid, x - gx, y - gy)
+    r = wall.row_under(p, x - gx, y - gy)
     if r >= 0 && r < p.nrows && p.rows[r].kind == model.ROW_ENTRY {
         e = entry_at(p, r)
         mine = 0

@@ -20,12 +20,9 @@ import pathname
 const LEFT = 5             // before the icon
 const AFTER = 6            // between it and the name
 const SMALL = 17
-const LARGE = 32
 const HEADING = 24         // how high the headings are
 
-// The icon view has them large, whatever the others have.
 size_of(app: *session.App) -> int {
-    if app.view_mode == 2 { return LARGE }
     if app.shared.file_icons == 1 { return SMALL }
     return 0
 }

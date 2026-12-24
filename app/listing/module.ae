@@ -12,7 +12,7 @@
 exports(
     load, refresh, navigate, go_up, can_back, can_forward, go_back,
     go_forward, history_label, rebuild, set_sort, add_sort, clear_sort,
-    set_group, set_view_mode, view_mode_name, gallery_px,
+    set_group, set_view_mode, set_icons, view_mode_name, gallery_px,
     cycle_gallery_size, apply_view_columns, cycle_view, layout_record,
     apply_layout, layout_apply, toggle_tree, toggle_expand,
     tree_cycle_depth, tree_collapse, toggle_flat, toggle_hidden,
@@ -35,6 +35,7 @@ import tabs
 import inside
 import fsops
 import copying
+import wall
 import state (
     NCOLS, C_NAME, App, entry_at, is_selected, set_selected, clear_selection,
     set_message, set_status, status_text, count_visible, active_tab,
@@ -278,6 +279,11 @@ grow_selection(a: *App) {
 
 refresh(a: *App) {
     if a.grid == null { return }
+    if wall.wall_up(a) == 1 {
+        wall.wall_fit(a)
+        _w = ui.datagrid_refresh(a.wall)
+        return
+    }
     _r = ui.datagrid_set_rows(a.grid, a.nrows)
     // No height is handed to the grid: it is made with zero shown rows, so
     // it fills the region its parent gives it and follows the window by
@@ -399,10 +405,12 @@ left_parts(a: *App) -> ptr {
 
 rebuild(a: *App) {
     if a.folder == null { return }
+    wall.wall_ready(a)
     hold(a)
     a.now = time.now_ms() / 1000
     a.opts.show_hidden = a.show_hidden
-    if a.tree == 1 {
+    // A tree goes down the window, not across it.
+    if a.tree == 1 && wall.wall_up(a) == 0 {
         a.rows = model.build_tree_rows(a.folder.entries, a.folder.count, a.opts,
             a.tree_open, a.tree_limit, a.tree_kids)
     } else {
@@ -413,8 +421,11 @@ rebuild(a: *App) {
     // the views refill the thumbnails. Every other view puts the grid
     // back and the thumbnails away.
     drawn = 0
-    if a.view_mode >= 3 { drawn = 1 }
-    if a.grid_box != ui.NO_WIDGET { ui.set_hidden(a.grid_box, drawn) }
+    if a.view_mode == 3 || a.view_mode == 4 { drawn = 1 }
+    a.flow_stale = 1
+    walled = wall.wall_up(a)
+    if a.grid_box != ui.NO_WIDGET { ui.set_hidden(a.grid_box, drawn | walled) }
+    if a.wall_box != ui.NO_WIDGET { ui.set_hidden(a.wall_box, 1 - walled) }
     if a.gallery != ui.NO_WIDGET { ui.set_hidden(a.gallery, not_view(a, 3)) }
     if a.map_box != ui.NO_WIDGET { ui.set_hidden(a.map_box, not_view(a, 4)) }
     a.nrows = a.rows.len
@@ -529,7 +540,7 @@ put_back(a: *App) {
         if string.equals(p, h.anchor) == 1 { a.anchor = i }
     }
     if a.nsel != had { a.actions_dirty = 1 }
-    if a.grid != null && a.cursel >= 0 && a.cursel != was { _s = ui.datagrid_select(a.grid, a.cursel, 0) }
+    if a.grid != null && a.cursel >= 0 && a.cursel != was { refresh(a); wall.cursor_to(a, a.cursel) }
     map.map_free(h.paths)
     heap.free(h)
 }
@@ -579,28 +590,41 @@ set_group(a: *App, mode: int) {
 // ── The three views of one folder ────────────────────────────────────
 //
 // Details, list and icons are three ways of looking at the same rows. The
-// list hides everything but the name; the icons does too, with taller rows
-// and a large icon in each (iconstrip).
+// list hides everything but the name. The icons, and the tiles, are in a grid
+// of their own that goes across as well as down (wall).
 //
 // The columns are hidden and shown on the one grid rather than three grids
 // built and thrown away: a hundred thousand rows cost the same to show
 // either way, and rebuilding the grid would throw away the scroll.
 
 set_view_mode(a: *App, mode: int) {
-    if mode < 0 || mode > 4 { return }
+    if mode < 0 || mode > 5 { return }
+    had = 0
+    if a.grid != null && ui.focused_widget() == ui.datagrid_widget(wall.grid_now(a)) { had = 1 }
     a.view_mode = mode
     // A rebuild, not only a repaint: the columns came and went, the grid
     // and the gallery swapped places, and a view that is only half applied
     // is worse than one that is slow.
     rebuild(a)
+    // The keys stay with the files, whichever grid has them now.
+    if had == 1 && mode != 3 && mode != 4 { ui.focus(ui.datagrid_widget(wall.grid_now(a))) }
+    if a.cursel >= 0 { wall.cursor_to(a, a.cursel) }
     set_message(a, view_mode_name(a))
+}
+
+// The icons at one of their four sizes.
+set_icons(a: *App, size: int) {
+    if size < 0 || size >= wall.WALLS { return }
+    a.icon_size = size
+    set_view_mode(a, 2)
 }
 
 view_mode_name(a: *App) -> string {
     if a.view_mode == 1 { return "List view" }
-    if a.view_mode == 2 { return "Icon view" }
+    if a.view_mode == 2 { return wall.wall_size_name(a.icon_size) }
     if a.view_mode == 3 { return "Gallery" }
     if a.view_mode == 4 { return "Disk map" }
+    if a.view_mode == wall.TILES { return "Tiles" }
     return "Details view"
 }
 
@@ -622,9 +646,6 @@ cycle_gallery_size(a: *App) {
 // name alone in list and icons.
 apply_view_columns(a: *App) {
     if a.grid == null { return }
-    high = 24
-    if a.view_mode == 2 { high = 42 }
-    if ui.datagrid_row_heights(a.grid) != high { _h = ui.datagrid_set_row_heights(a.grid, high) }
     for (v = 0; v < NCOLS; v++) {
         // By the column and not by its place: they can be dragged about.
         c = ui.datagrid_col_model(a.grid, v)
@@ -642,7 +663,7 @@ cycle_view(a: *App) {
 //
 // The sort, the grouping, the hidden switch and the view mode, kept per
 // folder in the app's own state. A record is "col:desc,col:desc|group|
-// hidden|tree|flat"; a folder with no record of its own takes the nearest
+// hidden|tree|flat|view|icon size"; a folder with no record of its own takes the nearest
 // ancestor's, walked up from where it is, so a subfolder inherits the
 // folder above it without anyone saving anything twice.
 
@@ -671,7 +692,7 @@ layout_record(a: *App) -> string {
         if i > 0 { keys = "${keys}," }
         keys = "${keys}${a.opts.keys[i].col}:${a.opts.keys[i].desc}"
     }
-    return "${keys}|${a.opts.group}|${a.show_hidden}|${a.tree}|${a.flat}|${a.view_mode}"
+    return "${keys}|${a.opts.group}|${a.show_hidden}|${a.tree}|${a.flat}|${a.view_mode}|${a.icon_size}"
 }
 
 // Apply the nearest layout at or above `path`. Nothing to apply is the
@@ -719,6 +740,14 @@ layout_apply(a: *App, rec: string) {
     a.show_hidden = parse_int(string.string_array_get(bars, 2))
     a.tree = parse_int(string.string_array_get(bars, 3))
     a.flat = parse_int(string.string_array_get(bars, 4))
+    if nb > 5 {
+        v = parse_int(string.string_array_get(bars, 5))
+        if v >= 0 && v <= 5 { a.view_mode = v }
+    }
+    if nb > 6 {
+        z = parse_int(string.string_array_get(bars, 6))
+        if z >= 0 && z < wall.WALLS { a.icon_size = z }
+    }
     string.string_array_free(keys)
     string.string_array_free(bars)
 }
@@ -732,6 +761,7 @@ toggle_tree(a: *App) {
     a.tree = 1 - a.tree
     if a.tree == 1 {
         a.tree_limit = 0
+        if wall.wall_up(a) == 1 { set_view_mode(a, 0) }
         set_message(a, "Tree view on — double-click a folder to open it")
     } else {
         set_message(a, "Tree view off")
@@ -912,8 +942,8 @@ select_paths(a: *App, paths: string[]) -> int {
     map.map_free(want)
     a.anchor = first
     a.cursel = first
-    if first >= 0 && a.grid != null { _s = ui.datagrid_select(a.grid, first, 0) }
     refresh(a)
+    if first >= 0 { wall.cursor_to(a, first) }
     set_status(a, status_text(a))
     return a.nsel
 }

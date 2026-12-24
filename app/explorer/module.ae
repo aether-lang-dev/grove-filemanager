@@ -85,6 +85,7 @@ import drives
 import diskmap
 import keynames
 import theming
+import wall
 import typed
 import pathbar
 import looks
@@ -1114,6 +1115,13 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
         ui.on_secondary_click(gbox) callback |x: float, y: float| {
             right_in_grid(c, shell, app, x as int, y as int)
         }
+        wbox = vstack(0) { weight(1) }
+        app.wall_box = wbox
+        app.on_wall = |x: ptr| { views.icon_wall(x as *session.App) }
+        ui.set_hidden(wbox, 1)
+        ui.on_secondary_click(wbox) callback |x: float, y: float| {
+            right_in_grid(c, shell, app, x as int, y as int)
+        }
         gl = views.build_gallery(app)
         mb = diskmap.map_build(app)
     }
@@ -1409,7 +1417,7 @@ open_palette(c: *Config, shell: *session.Shell) {
 // The keys go back to the files once a row that had them is put away.
 to_the_list(app: *session.App) {
     if diskmap.map_focus(app) == 1 { return }
-    if app.grid != null { ui.focus(ui.datagrid_widget(app.grid)) }
+    if app.grid != null { ui.focus(ui.datagrid_widget(wall.grid_now(app))) }
 }
 
 close_palette(s: *session.Shared) {
@@ -1679,7 +1687,7 @@ listen(shell: *session.Shell) {
                 return
             }
             // The grids heard it first, having been made first.
-            if app.grid != null && focused_widget() == ui.datagrid_widget(app.grid) {
+            if app.grid != null && focused_widget() == ui.datagrid_widget(wall.grid_now(app)) {
                 views.follow_key(app, k, m)
                 return
             }
@@ -2110,6 +2118,11 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.details")
     add_item(viewm, c, "view.list")
     add_item(viewm, c, "view.icons")
+    add_item(viewm, c, "view.icons_small")
+    add_item(viewm, c, "view.icons_medium")
+    add_item(viewm, c, "view.icons_large")
+    add_item(viewm, c, "view.icons_huge")
+    add_item(viewm, c, "view.tiles")
     add_item(viewm, c, "view.map")
     add_item(viewm, c, "view.gallery")
     add_item(viewm, c, "view.gallery_size")
@@ -2379,6 +2392,12 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("List View", "", || { session.set_view_mode(session.shell_active(shell), 1) }))
     register(c, "view.icons", "Icon View", "Cmd+Shift+I", "View",
         ui.command("Icon View", "", || { session.set_view_mode(session.shell_active(shell), 2) }))
+    icon_command(c, shell, "view.icons_small", 0)
+    icon_command(c, shell, "view.icons_medium", 1)
+    icon_command(c, shell, "view.icons_large", 2)
+    icon_command(c, shell, "view.icons_huge", 3)
+    register(c, "view.tiles", "Tiles", "", "View",
+        ui.command("Tiles", "", || { session.set_view_mode(session.shell_active(shell), wall.TILES) }))
     register(c, "view.map", "Disk Map", "Cmd+Shift+M", "View",
         ui.command("Disk Map", "", || {
             a = session.shell_active(shell)
@@ -2929,18 +2948,24 @@ right_on(c: *Config, shell: *session.Shell, a: *session.App, r: int, on: ui.Widg
     right_menu(c, shell, a, place, on)
 }
 
+icon_command(c: *Config, shell: *session.Shell, id: string, size: int) {
+    name = wall.wall_size_name(size)
+    register(c, id, name, "", "View", ui.command(name, "", || { session.set_icons(session.shell_active(shell), size) }))
+}
+
 // In the listing, by where it is: the headers have the Columns menu.
 right_in_grid(c: *Config, shell: *session.Shell, a: *session.App, x: int, y: int) {
-    _bx, by, _bw, _bh = ui.widget_rect(a.grid_box)
-    bx = _bx
-    gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(a.grid))
-    if by + y - gy < HEADERS {
+    box = a.grid_box
+    if wall.wall_up(a) == 1 { box = a.wall_box }
+    bx, by, _bw, _bh = ui.widget_rect(box)
+    gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(wall.grid_now(a)))
+    if by + y - gy < HEADERS && wall.wall_up(a) == 0 {
         if a.on_pane_click != null { call(a.on_pane_click, a) }
         ui.menu_popup(shell.shared.cols_menu, a.grid_box)
         return
     }
-    r, _c = ui.datagrid_cell_at(a.grid, bx + x - gx, by + y - gy)
-    right_on(c, shell, a, r, a.grid_box)
+    r = wall.row_under(a, bx + x - gx, by + y - gy)
+    right_on(c, shell, a, r, box)
 }
 
 const HEADERS = 24         // how high the grid's are
@@ -3030,7 +3055,7 @@ fill_columns_menu(c: *Config, shell: *session.Shell) {
 
 // One for the window: its buttons are commands, and a command acts on the
 // pane being looked at.
-const TOOLS = "nav.back nav.forward nav.up nav.reload | file.new_folder | edit.cut edit.copy edit.paste edit.rename file.trash | edit.undo edit.redo | view.details view.list view.icons view.gallery view.map | view.toggle_panes view.toggle_preview ~ search.open"
+const TOOLS = "nav.back nav.forward nav.up nav.reload | file.new_folder | edit.cut edit.copy edit.paste edit.rename file.trash | edit.undo edit.redo | view.details view.list view.icons view.tiles view.gallery view.map | view.toggle_panes view.toggle_preview ~ search.open"
 const TOOL_PX = 20
 
 toolbar_row(c: *Config, s: *session.Shared) {

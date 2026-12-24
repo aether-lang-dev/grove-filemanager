@@ -41,6 +41,8 @@ layout_specs() {
             a.opts.group = model.GROUP_KIND
             a.show_hidden = 1
             a.tree = 1
+            a.view_mode = 2
+            a.icon_size = 3
             rec = session.layout_record(a)
             spec.assert_true(string.contains(rec, "|1|1|1|") == 1,
                 "group, hidden, tree and flat are in it (${rec})")
@@ -48,7 +50,9 @@ layout_specs() {
             session.layout_apply(b, rec)
             spec.assert_eq(b.opts.group, model.GROUP_KIND, "the grouping came back")
             spec.assert_eq(b.show_hidden, 1, "so did the hidden switch")
-            spec.assert_eq(b.tree, 1, "and the view")
+            spec.assert_eq(b.tree, 1, "and the tree")
+            spec.assert_eq(b.view_mode, 2, "and the view")
+            spec.assert_eq(b.icon_size, 3, "with its icons as large")
             session.app_free(a)
             session.app_free(b)
         }

@@ -1,0 +1,57 @@
+// spec_flowing — which file is where when they go across, and where a key
+// goes from it.
+
+import std.spec
+import std.string
+import flowing
+
+// "h" is a heading, anything else a file.
+lay(s: string, per: int) -> *flowing.Flow {
+    n = string.length(s)
+    heads = make([]int, n)
+    for (i = 0; i < n; i++) { if string.char_at(s, i) == 104 { heads[i] = 1 } }
+    return flowing.flow_lay(heads, n, per)
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "files across the window") {
+        spec.it("fill a line and start the next") callback {
+            f = lay("aaaaaaa", 3)
+            spec.assert_eq(f.lines, 3, "three lines")
+            spec.assert_eq(flowing.flow_row(f, 1, 2), 5, "the last of the second")
+            spec.assert_eq(flowing.flow_row(f, 2, 0), 6, "the one in the third")
+            spec.assert_eq(flowing.flow_row(f, 2, 1), flowing.BLANK, "with nothing after it")
+            spec.assert_eq(flowing.flow_row(f, 3, 0), flowing.BLANK, "nor below")
+            spec.assert_eq(lay("", 3).lines, 0, "no files, no lines")
+            spec.assert_eq(flowing.flow_across(500, 120), 4, "as many as fit")
+            spec.assert_eq(flowing.flow_across(50, 120), 1, "and one if none do")
+        }
+        spec.it("start again under a heading, which has its line to itself") callback {
+            f = lay("haahaaaa", 3)
+            spec.assert_eq(f.lines, 5, "two headings and three lines")
+            spec.assert_eq(flowing.flow_row(f, 0, 2), 0, "all of its line is the heading")
+            spec.assert_eq(flowing.flow_row(f, 1, 2), flowing.BLANK, "the next is not drawn up into this one")
+            spec.assert_eq(flowing.flow_row(f, 3, 0), 4, "under the second")
+            for (r = 0; r < 8; r++) {
+                spec.assert_eq(flowing.flow_row(f, flowing.flow_line(f, r), flowing.flow_col(f, r)), r, "there and back, ${r}")
+            }
+        }
+        spec.it("are gone through by the arrows") callback {
+            f = lay("haahaaaa", 3)
+            spec.assert_eq(flowing.flow_step(f, 2, "Right", 2), 4, "past a heading")
+            spec.assert_eq(flowing.flow_step(f, 4, "Left", 2), 2, "and back")
+            spec.assert_eq(flowing.flow_step(f, 2, "Down", 2), 5, "straight down, past one")
+            spec.assert_eq(flowing.flow_step(f, 5, "Up", 2), 2, "and up")
+            spec.assert_eq(flowing.flow_step(f, 6, "Down", 2), 7, "the last there is in a short line")
+            spec.assert_eq(flowing.flow_step(f, 1, "Up", 2), 1, "nowhere above the first")
+            spec.assert_eq(flowing.flow_step(f, 7, "Right", 2), 7, "nor after the last")
+            spec.assert_eq(flowing.flow_step(f, 5, "Home", 2), 1, "the first file, not the heading")
+            spec.assert_eq(flowing.flow_step(f, 1, "End", 2), 7, "the last")
+            spec.assert_eq(flowing.flow_step(f, 1, "Page_Down", 9), 7, "no further than there is")
+            spec.assert_eq(flowing.flow_step(f, -1, "Right", 2), 1, "from none, the first")
+            spec.assert_eq(flowing.flow_step(f, 1, "x", 2), -1, "not a key for it")
+        }
+    }
+    return spec.run_summary(fw)
+}

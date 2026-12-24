@@ -1,0 +1,341 @@
+// wall — a folder as icons across the window, or as tiles.
+//
+// A grid whose cells are the files: it scrolls, hears the pointer and the
+// keys, and holds the names for whoever reads the window without seeing it.
+// Over it lies one canvas, as iconstrip has, and that is what is seen: the
+// icons and names, two lines of each. The pointer goes through it.
+//
+// What asks a pane for "the grid" asks here, for it may be this one.
+
+exports(
+    wall_up, wall_ready, wall_fit, wall_make, wall_draw, wall_size_name, wall_cells,
+    grid_now, row_under, cursor_to, WALLS, TILES
+)
+
+import std.string
+import std.map
+import ui
+import model
+import looks
+import icons
+import flowing
+import pathname
+import state (App, entry_at, C_NAME)
+
+const ICONS_VIEW = 2
+const TILES = 5            // the view that is tiles
+const WALLS = 4            // how many sizes of icon there are
+const BAR = 18             // room for the scroll bar
+const HEAD_H = 26
+const TYPE = 12.0          // how big the names are
+const LINE = 15            // and how far apart their lines
+const MOST_NAMES = 4000    // cut to fit and remembered
+
+// What one looks like at a size.
+struct Shape {
+    icon: int
+    wide: int
+    high: int
+    beside: int            // 1 with the name beside the icon, 0 under it
+    more: int              // 1 with the kind and size on a second line
+}
+
+shape_of(a: *App) -> Shape {
+    if a.view_mode == TILES { return Shape { icon: 36, wide: 230, high: 54, beside: 1, more: 1 } }
+    if a.icon_size == 0 { return Shape { icon: 20, wide: 190, high: 28, beside: 1, more: 0 } }
+    if a.icon_size == 2 { return Shape { icon: 72, wide: 132, high: 122, beside: 0, more: 0 } }
+    if a.icon_size == 3 { return Shape { icon: 128, wide: 176, high: 180, beside: 0, more: 0 } }
+    return Shape { icon: 44, wide: 112, high: 92, beside: 0, more: 0 }
+}
+
+wall_size_name(i: int) -> string {
+    if i == 0 { return "Small Icons" }
+    if i == 2 { return "Large Icons" }
+    if i == 3 { return "Extra Large Icons" }
+    return "Medium Icons"
+}
+
+wall_up(a: *App) -> int {
+    if a.wall != null && a.wall_box != ui.NO_WIDGET && (a.view_mode == ICONS_VIEW || a.view_mode == TILES) { return 1 }
+    return 0
+}
+
+flow_of(a: *App) -> *flowing.Flow { return a.flow as *flowing.Flow }
+
+// Before a listing is laid out: there is one to lay it out in.
+wall_ready(a: *App) {
+    if a.wall != null || a.on_wall == null { return }
+    if a.view_mode == ICONS_VIEW || a.view_mode == TILES { call(a.on_wall, a) }
+}
+
+// ── Whichever grid it is ─────────────────────────────────────────────
+
+grid_now(a: *App) -> ptr {
+    if wall_up(a) == 1 { return a.wall }
+    return a.grid
+}
+
+// The row at a place in it, or -1.
+row_under(a: *App, x: int, y: int) -> int {
+    g = grid_now(a)
+    if g == null { return -1 }
+    r, c = ui.datagrid_cell_at(g, x, y)
+    if wall_up(a) == 0 || r < 0 { return r }
+    if a.flow == null { return -1 }
+    return flowing.flow_row(flow_of(a), r, c)
+}
+
+cursor_to(a: *App, r: int) {
+    if a.grid == null { return }
+    if wall_up(a) == 0 { _s = ui.datagrid_select(a.grid, r, 0); return }
+    if a.flow == null { return }
+    f = flow_of(a)
+    _w = ui.datagrid_select(a.wall, flowing.flow_line(f, r), flowing.flow_col(f, r))
+}
+
+// ── Building it ──────────────────────────────────────────────────────
+
+// `a.wall` is the grid the caller has made in `a.wall_box` and given its words.
+wall_make(a: *App) {
+    g = a.wall
+    _v = ui.datagrid_set_view_only(g, 1)
+    _h = ui.datagrid_show_header(g, 0)
+    a.wall_float = ui.datagrid_float(g, 0, 0, 0, 0, 10, 10)
+    if a.wall_float != ui.NO_WIDGET {
+        a.wall_canvas = ui.canvas_create(a.wall_float as int, 10, 10)
+        _n = ui.a11y_label(ui.canvas_widget(a.wall_canvas), "icon wall")
+    }
+    // What the names are measured with. It says nothing.
+    ru = ui.text(a.wall_box as int, "")
+    _f = ui.style_font_size(ru, TYPE)
+    ui.set_hidden(ru, 1)
+    a.wall_ruler = ru
+    ui.on_layout(a.wall_box, |w: int, _h2: int| {
+        if w == a.wall_w || w < 40 { return }
+        a.wall_w = w
+        if wall_up(a) == 1 { wall_fit(a); _r = ui.datagrid_refresh(a.wall) }
+    })
+}
+
+// How many cells there are to a line, for the grid's style callback to know
+// the last it will be asked for.
+wall_cells(a: *App) -> int {
+    if a.flow == null { return 0 }
+    return flow_of(a).per
+}
+
+// The files laid out for the width there is, when the rows, the width or the
+// size are not what they were.
+wall_fit(a: *App) {
+    if a.wall_w < 40 {
+        a.wall_w = ui.get_width(a.wall_box)
+        if a.wall_w < 40 { return }
+    }
+    s = shape_of(a)
+    room = a.wall_w - BAR
+    per = flowing.flow_across(room, s.wide)
+    look = a.view_mode * 10 + a.icon_size
+    if a.flow != null && a.flow_stale == 0 && flow_of(a).n == a.nrows && a.flow_w == a.wall_w && a.flow_look == look { return }
+    if a.flow_look != look || a.flow_w != a.wall_w { a.wall_names = null }
+    // The grid draws itself at each of the changes below. With no layout it
+    // has nothing to say, which is better than half of one and half another.
+    // The headings that were are lines like any other again.
+    if a.flow != null {
+        old = flow_of(a)
+        a.flow = null
+        for (l = 0; l < old.lines; l++) {
+            if old.heads[old.first[l]] == 1 { _u = ui.datagrid_set_row_height(a.wall, l, 0) }
+        }
+        heap.free(old)
+    }
+    heads = make([]int, a.nrows)
+    for (i = 0; i < a.nrows; i++) { if a.rows[i].kind != model.ROW_ENTRY { heads[i] = 1 } }
+    f = flowing.flow_lay(heads, a.nrows, per)
+    a.flow_stale = 0
+    a.flow_w = a.wall_w
+    a.flow_look = look
+    _r = ui.datagrid_set_row_heights(a.wall, s.high)
+    _c = ui.datagrid_set_cols(a.wall, per)
+    _w = ui.datagrid_set_col_widths(a.wall, room / per)
+    _n = ui.datagrid_set_rows(a.wall, f.lines)
+    for (l = 0; l < f.lines; l++) {
+        if heads[f.first[l]] == 1 { _t = ui.datagrid_set_row_height(a.wall, l, HEAD_H) }
+    }
+    a.flow = f as ptr
+    if a.nrows == 0 && a.wall_canvas != 0 { ui.canvas_clear(a.wall_canvas); ui.canvas_redraw(a.wall_canvas) }
+}
+
+// ── Drawing ──────────────────────────────────────────────────────────
+
+// Every line the grid has asked for, `wall_last` the last. `styled` answers
+// what a row is styled as, and `second` what goes under a tile's name.
+wall_draw(a: *App, styled: fn, second: fn) {
+    c = a.wall_canvas
+    if c == 0 || a.flow == null || wall_up(a) == 0 { return }
+    f = flow_of(a)
+    if f.n != a.nrows { return }
+    s = shape_of(a)
+    cw = (a.wall_w - BAR) / f.per
+    w = cw * f.per
+    h = ui.get_height(ui.datagrid_widget(a.wall))
+    if h < s.high { h = s.high }
+    top = ui.datagrid_first_row(a.wall)
+    if top != a.wall_top || w != a.wall_cw || h != a.wall_ch {
+        a.wall_top = top
+        a.wall_cw = w
+        a.wall_ch = h
+        _m = ui.datagrid_float_move(a.wall, a.wall_float, top, 0, 0, 0, w, h)
+        ui.canvas_size(c, w, h)
+    }
+    ui.canvas_clear(c)
+    // Its own ground, all of it: the words in the cells are under it.
+    ground = looks.ground(a.shared.look)
+    fill(c, ground, 0, 0, w, h)
+    accent = looks.accent_rgb(a.shared.look.accent)
+    y = 0
+    for (l = top; l <= a.wall_last && l < f.lines; l++) {
+        high = ui.datagrid_row_height(a.wall, l)
+        first = f.first[l]
+        if f.heads[first] == 1 {
+            st = said(styled, first)
+            fill(c, last_in(st, "background: #", ground), 0, y, w, high)
+            say(c, a.rows[first].group, 8.0, y + 17, last_in(st, "color: #", looks.ink(a.shared.look)), 2)
+        } else {
+            for (k = 0; k < f.per; k++) {
+                r = flowing.flow_row(f, l, k)
+                if r < 0 { break }
+                one(a, c, s, said(styled, r), said(second, r), r, k * cw, y, cw, high, accent, ground)
+            }
+        }
+        y = y + high
+    }
+    ui.canvas_redraw(c)
+}
+
+one(a: *App, c: int, s: Shape, st: string, under: string, r: int, x: int, y: int, w: int, h: int, accent: int, ground: int) {
+    e = entry_at(a, r)
+    back = last_in(st, "background: #", ground)
+    if back != ground { fill(c, back, x + 2, y + 1, w - 4, h - 2) }
+    ink = last_in(st, "color: #", looks.ink(a.shared.look))
+    kind = icons.icon_kind(e)
+    if s.beside == 1 {
+        icons.icon_draw(c, kind, (x + 8) as float, (y + (h - s.icon) / 2) as float, s.icon as float, accent)
+        left = x + 8 + s.icon + 8
+        room = w - s.icon - 24
+        words, _rest = fitted(a, e.name, room, 1)
+        if s.more == 1 {
+            say(c, words, left as float, y + h / 2 - 4, ink, 0)
+            under_, _r2 = fitted(a, under, room, 1)
+            say(c, under_, left as float, y + h / 2 + 13, looks.mix(ink, back, 68), 0)
+        } else { say(c, words, left as float, y + h / 2 + 4, ink, 0) }
+        return
+    }
+    icons.icon_draw(c, kind, (x + (w - s.icon) / 2) as float, (y + 5) as float, s.icon as float, accent)
+    one_, two = fitted(a, e.name, w - 12, 2)
+    at = y + 5 + s.icon + 13
+    middle(a, c, one_, x, w, at, ink)
+    if string.length(two) > 0 { middle(a, c, two, x, w, at + LINE, ink) }
+}
+
+middle(a: *App, c: int, words: string, x: int, w: int, y: int, ink: int) {
+    say(c, words, (x + (w - measure(a, words)) / 2) as float, y, ink, 0)
+}
+
+measure(a: *App, words: string) -> int { return ui.text_measure(a.wall_ruler, words) }
+
+say(c: int, words: string, x: float, y: int, rgb: int, bold: int) {
+    ui.canvas_fill_text(c, words, x, y as float, TYPE, bold, "", red(rgb), green(rgb), blue(rgb), 1.0)
+}
+
+fill(c: int, rgb: int, x: int, y: int, w: int, h: int) {
+    ui.canvas_fill_rect(c, x as float, y as float, w as float, h as float, red(rgb), green(rgb), blue(rgb), 1.0)
+}
+
+red(rgb: int) -> float { return ((rgb >> 16) & 255) / 255.0 }
+green(rgb: int) -> float { return ((rgb >> 8) & 255) / 255.0 }
+blue(rgb: int) -> float { return (rgb & 255) / 255.0 }
+
+said(f: fn, r: int) -> string { return f(r) }
+
+// The last colour a style names that way, which is the one that shows.
+last_in(style: string, mark: string, or_: int) -> int {
+    rest = style
+    rgb = or_
+    for (at = string.index_of(rest, mark); at >= 0; at = string.index_of(rest, mark)) {
+        rest = string.substring(rest, at + string.length(mark), string.length(rest))
+        v = looks.colour_from("#${string.substring(rest, 0, 6)}")
+        if v >= 0 { rgb = v }
+    }
+    return rgb
+}
+
+// ── Names that are too long ──────────────────────────────────────────
+
+// A name on one line or two, the last of them cut in the middle of what is
+// left, for its ending says what it is. Remembered, since measuring is slow.
+fitted(a: *App, name: string, room: int, lines: int) -> (string, string) {
+    if a.wall_names == null || map.map_size(a.wall_names) > MOST_NAMES { a.wall_names = map.map_new() }
+    key = "${room} ${name}"
+    if map.map_has(a.wall_names, key) == 1 {
+        was, _e = map.get_string(a.wall_names, key)
+        cut = string.index_of(was, "\n")
+        return string.substring(was, 0, cut), string.substring(was, cut + 1, string.length(was))
+    }
+    one_ = string.concat(name, "")
+    two = ""
+    if measure(a, name) > room {
+        if lines == 1 { one_ = shortened(a, name, room) }
+        else {
+            k = most(a, name, room)
+            // At a space or a mark, if there is one not too far back.
+            for (j = k; j > k / 2; j--) {
+                b = string.char_at(name, j - 1)
+                if b == 32 || b == 45 || b == 95 || b == 46 { k = j; break }
+            }
+            one_ = string.substring(name, 0, k)
+            two = shortened(a, string.substring(name, k, string.length(name)), room)
+        }
+    }
+    map.map_put(a.wall_names, key, "${one_}\n${two}")
+    return one_, two
+}
+
+// How many bytes of it go in the room, one character at the least.
+most(a: *App, name: string, room: int) -> int {
+    lo = 0
+    hi = string.length(name)
+    while lo < hi {
+        mid = (lo + hi + 1) / 2
+        if measure(a, string.substring(name, 0, edge(name, mid))) <= room { lo = mid } else { hi = mid - 1 }
+    }
+    k = edge(name, lo)
+    if k == 0 {
+        k = 1
+        while k < string.length(name) && inner(name, k) == 1 { k = k + 1 }
+    }
+    return k
+}
+
+shortened(a: *App, name: string, room: int) -> string {
+    if measure(a, name) <= room { return string.concat(name, "") }
+    n = string.length(name)
+    tail = 7
+    if n <= tail + 1 { return "${string.substring(name, 0, most(a, name, room))}" }
+    from = edge(name, n - tail)
+    end = "…${string.substring(name, from, n)}"
+    left = room - measure(a, end)
+    if left < 1 { left = 1 }
+    return "${string.substring(name, 0, most(a, string.substring(name, 0, from), left))}${end}"
+}
+
+// Is this byte the inside of a character?
+inner(s: string, k: int) -> int {
+    if k <= 0 || k >= string.length(s) { return 0 }
+    if (string.char_at(s, k) & 192) == 128 { return 1 }
+    return 0
+}
+
+edge(s: string, k: int) -> int {
+    while inner(s, k) == 1 { k = k - 1 }
+    return k
+}

@@ -13,7 +13,7 @@
 // cell_style, and the grid's rectangle is left to be the keyboard cursor.
 
 exports(columns_apply, columns_toggle, columns_reset,
-    details_grid, apply_selection_painting, follow_key,
+    details_grid, icon_wall, apply_selection_painting, follow_key,
     preview_pane, refresh_preview, preview_follow, toggle_preview, looks_like_text,
     build_gallery, fill_gallery)
 
@@ -37,6 +37,8 @@ import viewer
 import summing
 import typed
 import iconstrip
+import wall
+import flowing
 
 // ── The gallery ──────────────────────────────────────────────────────
 //
@@ -176,6 +178,73 @@ details_grid(app: *session.App) -> ptr {
         session.carry(app, phase, x as int, y as int)
     }
     return g
+}
+
+// The grid the icons and the tiles are in, made when it is first asked for: a
+// pane that never shows them has none.
+icon_wall(app: *session.App) {
+    _box = vstack(app.wall_box as int, 0) {
+        weight(1)
+        wall_grid(app)
+    }
+    wall.wall_make(app)
+}
+
+wall_grid(app: *session.App) {
+    g = ui.datagrid(0, 1, 0, 0, 0) {
+        ui.cells() callback |l: int, c: int| {
+            app.wall_last = l
+            r = wall_row(app, l, c)
+            if r < 0 { return "" }
+            if app.rows[r].kind == model.ROW_GROUP {
+                if c == 0 { return app.rows[r].group }
+                return ""
+            }
+            return session.entry_at(app, r).name
+        }
+        // As with the icons in front of the names, drawn when it is known
+        // which lines there are.
+        ui.cell_style() callback |l: int, c: int| {
+            if l == app.wall_last && c == wall.wall_cells(app) - 1 { draw_wall(app) }
+            r = wall_row(app, l, c)
+            if r < 0 { return looks.cell_plain(app.shared.look) }
+            return cell_style(app, r, session.C_NAME)
+        }
+        ui.on_cell_click() callback |l: int, c: int| {
+            r = wall_row(app, l, c)
+            if r >= 0 { click_cell(app, r, session.C_NAME); return }
+            // Beside them all: nothing is picked.
+            if app.on_pane_click != null { call(app.on_pane_click, app) }
+            session.clear_selection(app)
+            session.refresh(app)
+            session.set_status(app, session.status_text(app))
+            refresh_preview(app)
+        }
+        ui.on_cell_activate() callback |_l: int, _c: int| { session.open_cursor(app) }
+        ui.on_cell_double_click() callback |l: int, c: int| {
+            session.activate_row(app, wall_row(app, l, c))
+        }
+    }
+    _d = ui.on_drag(ui.datagrid_widget(g)) callback |phase: int, x: float, y: float| {
+        session.carry(app, phase, x as int, y as int)
+    }
+    app.wall = g
+}
+
+wall_row(app: *session.App, l: int, c: int) -> int {
+    if app.flow == null { return -1 }
+    r = flowing.flow_row(app.flow as *flowing.Flow, l, c)
+    if r >= app.nrows { return -1 }
+    return r
+}
+
+draw_wall(app: *session.App) {
+    wall.wall_draw(app, |r: int| { return cell_style(app, r, session.C_NAME) }, |r: int| {
+        kind = cell_text(app, r, session.C_KIND)
+        size = cell_text(app, r, session.C_SIZE)
+        if string.length(size) == 0 { return kind }
+        return "${kind} · ${size}"
+    })
 }
 
 draw_icons(app: *session.App) {
@@ -377,6 +446,16 @@ select_to(app: *session.App, r: int, shift: int) {
 // here is a file; to the grid they are the ends of the row.
 follow_key(app: *session.App, k: string, mods: int) {
     if app.grid == null || app.nrows == 0 || mods > 1 { return }
+    if wall.wall_up(app) == 1 {
+        if app.flow == null { return }
+        page = ui.get_height(ui.datagrid_widget(app.wall)) / ui.datagrid_row_heights(app.wall)
+        to = flowing.flow_step(app.flow as *flowing.Flow, app.cursel, k, page - 1)
+        if to < 0 { return }
+        // The grid has moved its own cursor, which stops at the end of a line.
+        wall.cursor_to(app, to)
+        if to != app.cursel || session.is_selected(app, to) == 0 || session.selected_count(app) > 1 { select_to(app, to, mods) }
+        return
+    }
     r = ui.datagrid_cursor_row(app.grid)
     way = 1
     if string.equals(k, "Up") == 1 || string.equals(k, "Page_Up") == 1 { way = -1 }

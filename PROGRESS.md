@@ -1059,6 +1059,27 @@ field's hint stay the system's (GAPS.md).
 
 `spec_looks`, unit (6) and window (11).
 
+The pin is now aether-ui `a19be76f`, for its changes to a cell's picture. Grove
+does not use one yet (GAPS.md).
+
+## Icons across the window, and tiles (2026-12-24)
+
+The icon view was a row to each file with a larger icon. It goes across now, in
+four sizes, and there are tiles: an icon with the kind and size beside it. Both
+are a grid whose cells are the files (`app/wall`), so scrolling, the keys, the
+pointer and dragging are the toolkit's; `app/flowing` says which file is in which
+cell. A canvas over it draws the icons and names, two lines of each, shortened
+before the ending. A group's heading has its line to itself. 100,000 files are
+laid out in about a quarter of a second on this Mac.
+
+Two older faults were found on the way:
+
+- Grouping by date or by size stopped Grove, in any view: no room was made for
+  the headings. The specs only grouped by kind.
+- A saved layout wrote the view down and never read it back.
+
+`spec_flowing` (3), `spec_wall` (11).
+
 ## Known shortfalls
 
 `GAPS.md` has every one, with the smallest API that would fix it. On screen:

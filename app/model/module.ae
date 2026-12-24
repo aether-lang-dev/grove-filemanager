@@ -1169,7 +1169,6 @@ build_rows(entries: Entry[], n: int, o: *ViewOpts) -> Row[] {
                 rank[i] = pos
             }
         }
-        nheads = nd
     }
 
     // Pass three: the order — the group first, the sort keys inside it.
@@ -1190,6 +1189,10 @@ build_rows(entries: Entry[], n: int, o: *ViewOpts) -> Row[] {
 
     // Pass four: the rows. A row's index is into the folder's own array,
     // never into `kept`, so a view can be read back against the folder.
+    lastrank = -1
+    for (i = 0; i < kn && grouped == 1; i++) {
+        if rank[order[i]] != lastrank { nheads = nheads + 1; lastrank = rank[order[i]] }
+    }
     rows = make([]Row, kn + nheads)
     rn = 0
     lastrank = -1

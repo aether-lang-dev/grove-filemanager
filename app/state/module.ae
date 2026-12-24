@@ -343,7 +343,24 @@ struct App {
     // others are, put away. The chrome reads `tab_active` and follows.
     // Two panes each have their own strip and their own collection.
     flat: int              // 1 when the view shows every file below, flat
-    view_mode: int         // 0 details, 1 list, 2 icons, 3 gallery, 4 disk map
+    view_mode: int         // 0 details, 1 list, 2 icons, 3 gallery, 4 disk map, 5 tiles
+    icon_size: int         // how large the second has them: 0 to 3
+    wall: ptr              // the grid the icons and the tiles are in: see wall
+    wall_box: ui.Widget
+    on_wall: fn            // the chrome's hook: make it, the first time it is wanted
+    wall_float: ui.Widget
+    wall_canvas: int
+    wall_ruler: ui.Widget
+    wall_names: ptr        // the names cut to fit
+    wall_w: int            // how wide it is
+    wall_top: int          // the line its canvas starts at, and its size
+    wall_cw: int
+    wall_ch: int
+    wall_last: int         // the last line the grid has asked for
+    flow: ptr              // the *flowing.Flow of the rows, and
+    flow_stale: int        // 1 when they have changed since
+    flow_w: int            // what it was laid out for
+    flow_look: int
     grid_box: ui.Widget    // what the rows are in, to hide it by
     icon_float: ui.Widget  // what the icons are drawn in, over the names, and
     icon_canvas: int       // its canvas: see iconstrip
@@ -559,6 +576,23 @@ app_new(path: string, shared: *Shared) -> *App {
     // one listing and one owner of it from the first moment.
     a.flat = 0
     a.view_mode = 0
+    a.icon_size = 1
+    a.wall = null
+    a.wall_box = ui.NO_WIDGET
+    a.on_wall = null
+    a.wall_float = ui.NO_WIDGET
+    a.wall_canvas = 0
+    a.wall_ruler = ui.NO_WIDGET
+    a.wall_names = null
+    a.wall_w = 0
+    a.wall_top = -1
+    a.wall_cw = 0
+    a.wall_ch = 0
+    a.wall_last = -1
+    a.flow = null
+    a.flow_stale = 0
+    a.flow_w = 0
+    a.flow_look = -1
     a.icon_float = ui.NO_WIDGET
     a.icon_canvas = 0
     a.icon_top = -1

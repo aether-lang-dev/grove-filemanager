@@ -272,6 +272,18 @@ views() {
             spec.assert_true(headers >= 3, "at least three groups, got ${headers}")
             spec.assert_eq(rows.len, f.count - 1 + headers, "headers plus the visible entries")
         }
+        spec.it("grouping by date, size and extension has room for its headers too") callback {
+            for (g = 1; g < 5; g++) {
+                o = model.view_opts_new()
+                o.group = g
+                o.now = 1700000000
+                rows = model.build_rows(f.entries, f.count, o)
+                headers = 0
+                for (i = 0; i < rows.len; i++) { if rows[i].kind == model.ROW_GROUP { headers = headers + 1 } }
+                spec.assert_true(headers >= 1, "one at the least, by ${g}")
+                spec.assert_eq(rows.len, f.count - 1 + headers, "and every entry, by ${g}")
+            }
+        }
         spec.it("group and sort are independent: grouped by kind, sorted by name inside") callback {
             o = model.view_opts_new()
             o.group = model.GROUP_KIND

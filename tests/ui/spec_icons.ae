@@ -64,30 +64,6 @@ drawn(t: string, x: int) -> string {
     return "grey"
 }
 
-// Is anything drawn there on the canvas?
-ink_at(x: int, y: int) -> int {
-    v, _e = json.parse(uidriver.get_body("/canvas/${strip("canvas")}/pixel?x=${x}&y=${y}&w=${strip("w")}&h=2000"))
-    p = uidriver.field_int(v, "pixel") & 0xffffff
-    json.json_free(v)
-    if p == 0 || p == 0xffffff { return 0 }
-    return 1
-}
-
-// How many cells have a name in them.
-rows_shown() -> int {
-    v, _e = json.parse(uidriver.get_body("/widgets"))
-    x = strip("x")
-    y = strip("y")
-    n = 0
-    for (i = 0; i < json.json_array_size(v); i++) {
-        w = json.json_array_get_raw(v, i)
-        if string.length(uidriver.field_str(w, "text")) == 0 || uidriver.field_int(w, "h") != 42 { continue }
-        if uidriver.field_int(w, "x") == x && uidriver.field_int(w, "y") >= y { n = n + 1 }
-    }
-    json.json_free(v)
-    return n
-}
-
 // The same, given a moment to be drawn.
 soon(t: string, x: int, want: string) -> string {
     got = ""
@@ -155,19 +131,7 @@ main() {
             spec.assert_eq(state_has("\"file_icons\":0"), 1, "off")
             spec.assert_str_eq(soon("Documents", 8, "none"), "none", "nothing drawn")
         }
-        spec.it("are there in the icon view all the same, larger") callback {
-            uidriver.window_key("Primary+Shift+I")
-            sleep(500)
-            spec.assert_eq(of(cell("Documents"), "h"), 42, "in taller rows")
-            spec.assert_str_eq(soon("Documents", 30, "blue"), "blue", "a wide one")
-            spec.assert_eq(under_icon("Documents"), cell("Documents"), "and the pointer goes through")
-            // One name in each row the grid has, and no icon below the last.
-            low = 0
-            for (r = 0; r < 40; r++) { if ink_at(16, r * 42 + 21) == 1 { low = r } }
-            spec.assert_eq(low + 1, rows_shown(), "no icon without its name")
-            uidriver.menu_activate_item("Details View")
-            sleep(500)
-            spec.assert_eq(of(cell("Documents"), "h"), 24, "the rows are as they were")
+        spec.it("come back when they are") callback {
             uidriver.menu_activate_item("File Icons")
             spec.assert_eq(state_has("\"file_icons\":1"), 1, "on again")
             spec.assert_str_eq(soon("Documents", 8, "blue"), "blue", "drawn again")
