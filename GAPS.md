@@ -490,15 +490,6 @@ When `session` exported an `undo` it had imported, `session.undo(a)` in
 Two small modules do not show it, so this is an observation and not yet a
 report. `undo_last` and `put_back_picked` are called that to stay clear.
 
-### MD5 and SHA-1 checksum files cannot be verified
-
-`std.cryptography` leaves both out on purpose, as they can be forged, and
-points to the `aether-extra-cryptography` package. Plenty of older downloads
-come with nothing else. Grove says such a line is "not checked", which is
-neither a match nor a failure.
-
-Nothing is missing upstream: taking on that package is Grove's to decide.
-
 ### What the look waits on (2026-12-23)
 
 - **An app cannot choose the window's appearance.** With Dark chosen on a
@@ -535,13 +526,9 @@ a page cannot be selected and a long page is slow to add to. It is F2.5's
   F2 did nothing** — mended by aether-ui `3dbe27d8`, which the pin now has.
 - **GTK did not know half of the keys as they are written** (`Space`, `Cmd+[`,
   `Cmd+Option+P`): mended by `796ba4b3`.
-- **On GTK a grid has `Ctrl+A`, `Space` and `Ctrl` with an arrow before a
-  shortcut does**, though `window_on_key` says a shortcut comes first. So from
-  a keyboard Select all, Invert selection, the picture viewer and Up did
-  nothing while the list had the focus. The window's `GtkShortcutController`
-  has `GTK_SHORTCUT_SCOPE_GLOBAL`, which GTK asks after the window's own
-  controllers; `GTK_SHORTCUT_SCOPE_LOCAL` in `aeui_attach_shortcut` mends it.
-  The driver compared strings until `796ba4b3`, and so it did not show.
+- **On GTK a grid had `Ctrl+A`, `Space` and `Ctrl` with an arrow before a
+  shortcut did**: mended by `59c7c9e4`, which the pin has. The driver compared
+  strings until `796ba4b3`, and so it had not shown.
 - **On GTK a sheet hears no shortcut**: it is a window of its own, and only the
   main one has the controller. Alt with an arrow does not step through a
   comparison there; its buttons do.

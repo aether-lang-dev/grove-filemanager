@@ -1027,14 +1027,22 @@ off a Mac it writes Ctrl for Cmd and Alt for Option, as a key comes in.
 - A command's key is written once, and not twice.
 
 The driver's real keys go through the X server on Linux now, and brought out
-that Ctrl+A, Ctrl+Shift+A, Space and Ctrl+↑ do nothing there while the list has
-the focus. They did nothing before, too. It is aether-ui's to mend, in one word
-(GAPS.md), and until it is, `spec_keys`, `spec_picture` and `spec_rightclick`
-fail on Linux. A spec with a window up has an X screen of its own, as two on
-one took each other's keys.
+that Ctrl+A, Ctrl+Shift+A, Space and Ctrl+↑ did nothing there while the list had
+the focus, and never had. Mended in aether-ui (`59c7c9e4`). A spec with a window
+up has an X screen of its own, as two on one took each other's keys.
 
-301 unit and 244 window specs on a Mac, 297 and 216 on Windows. On Linux, 301
-and 242 with that word changed.
+## MD5 and SHA-1 (2026-12-24)
+
+A list of MD5 or SHA-1 checksums said "not checked". It is checked now, by two
+modules of aether-extra-cryptography, and the line at the bottom says that both
+can be forged: a match means the file came whole, not that nobody changed it.
+Grove does not offer to make them.
+
+A checksum pasted into the Checksums window is compared with its own kind,
+which its length tells. An MD5 pasted there used to match "none of these",
+whatever the file was.
+
+`spec_checksums` (8) and `spec_hashes` (5).
 
 ## Known shortfalls
 
