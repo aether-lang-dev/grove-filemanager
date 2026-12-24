@@ -1,0 +1,41 @@
+// spec_dates — a file's date by the clocks here, not by Greenwich's. Run in
+// another time zone: see run_tests.sh.
+
+import std.spec
+import std.string
+import std.time
+import model
+import pathname
+
+const NOON = 1782043200    // 2026-06-21 12:00 UTC
+
+entry(at: long) -> model.Entry {
+    e = model.entry_blank()
+    e.mtime = at
+    return e
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "a date") {
+        spec.it_when(1 - pathname.windows(), "is as the clocks here have it", "Windows has its zone from its settings") callback {
+            spec.assert_eq(time.local_offset(NOON), 32400, "nine hours on, in Tokyo")
+            spec.assert_str_eq(model.hhmm(NOON), "21:00", "in the evening")
+            spec.assert_str_eq(model.ymd(NOON + 4 * 3600), "2026-06-22", "and four hours later is tomorrow")
+        }
+        spec.it("begins its day at midnight here") callback {
+            long off = time.local_offset(NOON)
+            long midnight = 1782000000 - off
+            long now = midnight + 7200
+            spec.assert_str_eq(model.format_date(midnight - 1800, now), "yesterday 23:30", "before it")
+            spec.assert_str_eq(model.group_of(entry(midnight - 1800), model.GROUP_DATE, now), "Yesterday", "and under that heading")
+            spec.assert_str_eq(model.format_date(midnight + 60, now), "today 00:01", "after it")
+            spec.assert_str_eq(model.group_of(entry(midnight + 60), model.GROUP_DATE, now), "Today", "and that")
+        }
+        spec.it("of the year before is not this year's") callback {
+            spec.assert_str_eq(model.group_of(entry(NOON - 100 * 86400), model.GROUP_DATE, NOON), "This year", "March")
+            spec.assert_str_eq(model.group_of(entry(NOON - 200 * 86400), model.GROUP_DATE, NOON), "Older", "December")
+        }
+    }
+    return spec.run_summary(fw)
+}

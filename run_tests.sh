@@ -65,7 +65,11 @@ second_volume() {
 }
 
 unit_one() {   # spec, name, index
-    (cd "$ROOT/tests/unit" && ae run "$1")
+    # The clocks of most who work on it are Greenwich's for half the year, which
+    # hides a date that is an hour out, or nine.
+    local zone="${TZ:-}"
+    [ "$2" = spec_dates ] && zone=Asia/Tokyo
+    (cd "$ROOT/tests/unit" && if [ -n "$zone" ]; then export TZ="$zone"; fi; ae run "$1")
 }
 
 ui_one() {     # spec, name, index

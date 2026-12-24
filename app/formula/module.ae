@@ -723,7 +723,8 @@ titled(s: string) -> string {
 // Seconds as a day: "2026-12-24", or a part of it. Nothing for no date.
 dated(t: float, part: int) -> Val {
     if t <= 0.0 || t > 253402300799.0 { return a_text("") }
-    d = time.from_unix(t as long)
+    long at = t as long
+    d = time.from_unix(at + time.local_offset(at))
     if part == 1 { return a_number(d.year as float) }
     if part == 2 { return a_number(d.month as float) }
     if part == 3 { return a_number(d.day as float) }

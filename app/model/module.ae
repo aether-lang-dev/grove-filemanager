@@ -20,7 +20,7 @@ exports(
     KIND_FILE, KIND_DIR, KIND_SYMLINK, KIND_OTHER,
     ROW_ENTRY, ROW_GROUP,
     Entry, entry_blank, entry_is_dir, entry_ext, kind_name,
-    format_size, format_date, hhmm, ymd, pad2,
+    format_size, format_date, hhmm, ymd, day_of, pad2,
     Folder, folder_new, folder_find, folder_index_of_path,
     list_folder, list_into, stat_folder, join, read_prefix, tag_read, tag_write,
     flatten_into, FLAT_MAX_DEPTH,
@@ -144,21 +144,27 @@ format_date(mtime: long, now: long) -> string {
     if age < 0 { age = 0 }
     if age < 60 { return "just now" }
     if age < 3600 { return "${age / 60} min ago" }
-    today_start = (now / day) * day
-    if mtime >= today_start { return "today ${hhmm(mtime)}" }
-    if mtime >= today_start - day { return "yesterday ${hhmm(mtime)}" }
+    ago = day_of(now) - day_of(mtime)
+    if ago <= 0 { return "today ${hhmm(mtime)}" }
+    if ago == 1 { return "yesterday ${hhmm(mtime)}" }
     if age < 7 * day { return "${age / day} days ago" }
     return ymd(mtime)
 }
 
-// "14:02", through the calendar's own clock.
+// A time as the clocks here have it, or had it then: in summer they differ.
+here(t: long) -> long { return t + time.local_offset(t) }
+
+// Which day it is here, counted from 1970.
+day_of(t: long) -> long { return here(t) / 86400 }
+
+// "14:02", by the clock on the wall.
 hhmm(t: long) -> string {
-    d = time.from_unix(t)
+    d = time.from_unix(here(t))
     return "${pad2(d.hour)}:${pad2(d.minute)}"
 }
 
 ymd(t: long) -> string {
-    d = time.from_unix(t)
+    d = time.from_unix(here(t))
     return "${d.year}-${pad2(d.month)}-${pad2(d.day)}"
 }
 
@@ -1139,11 +1145,12 @@ group_of(e: Entry, mode: int, now: long) -> string {
         day = 86400
         age = now - e.mtime
         if age < 0 { age = 0 }
-        if age < day { return "Today" }
-        if age < 2 * day { return "Yesterday" }
+        ago = day_of(now) - day_of(e.mtime)
+        if ago <= 0 { return "Today" }
+        if ago == 1 { return "Yesterday" }
         if age < 7 * day { return "Last 7 days" }
         if age < 30 * day { return "Last 30 days" }
-        if age < 365 * day { return "This year" }
+        if time.from_unix(here(now)).year == time.from_unix(here(e.mtime)).year { return "This year" }
         return "Older"
     }
     return ""
