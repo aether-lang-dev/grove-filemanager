@@ -357,14 +357,21 @@ Terminal.app through AppleScript on a Mac. On Linux `$TERMINAL`, or the first
 that is there of `xdg-terminal-exec` and eight more. On Windows PowerShell,
 which `start` gives a window of its own; it takes a line of 2,900 letters.
 
-### On Windows, what Aether 0.1020.0 does not do
+### On Windows, what Aether 0.1023.0 does not do
+
+Found on 0.1020.0. The first two and `path_dirname` were looked at again on
+0.1023.0 and are the same. All are with whoever is mending Aether now.
 
 - **Text is read in the machine's old code page.** Aether has a manifest that
   says UTF-8 (`runtime/windows/aether.manifest`), and `ae build` links it when
   `aether_manifest.o` is in its `lib`, but the Windows release has no such file
   and aether-ui's `build.sh` never links it. Without it a file called
   `café.txt` cannot be opened, and one that is made gets another name. Grove's
-  `build.sh` makes the object and passes it to gcc in `EXTRA_INCLUDES`. Fix:
+  `build.sh` makes the object and passes it to gcc in `EXTRA_INCLUDES`. The unit
+  specs go through `ae run`, so for them it has to be copied into the toolchain,
+  `build/manifest.o` to `lib/aether_manifest.o`, after each new release.
+  And before the first run: `ae run` keeps what it built, and does not build it
+  again for the object's sake (`AETHER_CACHE_DIR` gives it an empty place). Fix:
   put the object in the release, and link it in aether-ui.
 - **`fs.statvfs` always fails** ("no statvfs on Windows"). The drives are
   listed, and not how full they are; `GetDiskFreeSpaceExW` has all three
@@ -550,6 +557,6 @@ a page cannot be selected and a long page is slow to add to. It is F2.5's
   `widget_shown_rect` is empty and no drop lands; `run_tests.sh` uses a
   virtual screen there instead. And the driver's `/focus` marks a text field
   as having the focus without the field being sent real keys.
-- **A variable called `linux` does not build on Linux** (Aether 0.1020.0): it
+- **A variable called `linux` does not build on Linux** (Aether 0.1023.0): it
   goes into the C as it is, where gcc has it defined as 1. `unix` too, one
   would think.

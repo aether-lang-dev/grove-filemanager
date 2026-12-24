@@ -92,8 +92,10 @@ Windows: builds and runs, and the specs that can run with nobody logged on are
 green (`PROGRESS.md`, "Windows"); not yet looked at on a screen. Use an MSYS2
 MINGW64 shell.
 
-Aether: 0.1020.0 or later, as released: it is the first with
-[aether#4171](https://github.com/aether-lang-dev/aether/pull/4171). `build.sh`
+Aether: 0.1023.0 or later, as released. What Grove needs of it has been there
+since 0.1020.0, the first with
+[aether#4171](https://github.com/aether-lang-dev/aether/pull/4171); 0.1023.0 is
+what it is built and tested with. `build.sh`
 uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was
 built here from its commit, before the release.)
 

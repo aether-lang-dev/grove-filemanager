@@ -7,7 +7,7 @@ the code in the builder style, the order to build in, how to test, and what
 is known to be missing.
 
 Set up on 2026-12-19; steps 6 through 10 landed 2026-12-20 and 21. Aether
-is the installed one, 0.1020.0 or later; `build.sh` says so if it is not.
+is the installed one, 0.1023.0 or later; `build.sh` says so if it is not.
 aether-ui is the submodule `ext/aether-ui`
 (https://github.com/aether-lang-dev/aether-ui, pinned at df613acd, which
 has `ui.markdown`; see §11).

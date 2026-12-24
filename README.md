@@ -31,7 +31,7 @@ A desktop file explorer for macOS, Linux and Windows, written in
 
 ## Build and run
 
-It needs Aether 0.1020.0 or later (`ae version install v0.1020.0`).
+It needs Aether 0.1023.0 or later (`ae version install v0.1023.0`).
 
 ```sh
 git submodule update --init ext/aether-ui

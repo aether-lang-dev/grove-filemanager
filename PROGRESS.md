@@ -1089,3 +1089,10 @@ picture of it there has the wall as it should be.
 `GAPS.md` has every one, with the smallest API that would fix it. On screen:
 the icons are Grove's own and not the system's, since the toolkit can make an
 icon *widget* but not hand over its picture.
+
+## Aether 0.1023.0 (2026-12-24)
+
+`build.sh` asks for it now. 0.1021 to 0.1023 only add things, and Grove uses
+none of them yet. All green with it: 310 unit and 260 window specs on a Mac, 568
+in all on Linux, 306 and 229 on Windows. The Windows unit specs first failed on
+every accented name, for want of the manifest's object (`GAPS.md`).
