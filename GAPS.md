@@ -43,22 +43,14 @@ Grove draws icons of its own meanwhile, by kind (`app/icons`), on a canvas
 that floats over the start of the Name column (`app/iconstrip`). With this,
 that canvas could draw the system's instead.
 
-### A picture in a cell is in the way
+### A picture in a cell is always in the middle of it
 
-`datagrid_cell_picture` was the obvious way to put an icon in a row. Read in
-the toolkit's source on 2026-12-23, not tried:
+`datagrid_cell_picture` lets a press through to the cell, and on Windows covers
+only what it draws, since `a19be76f`, which the pin has. It is still centred,
+with no way to put it at the left, so it cannot go before a name; Grove's icons
+stay on their float.
 
-- The cell's click is on its text, and the picture is laid over the text, so
-  a press on the picture reaches nothing.
-- On Windows `image_from_bytes` makes the bitmap with no transparency
-  (`GdipCreateHBITMAPFromBitmap`), so a picture as wide as its cell would
-  cover the words in it.
-- On a Mac `aether_ui_image_set_size` adds two constraints each time and takes
-  none away, and the grid calls it for every picture at every redraw.
-- It is centred in the cell, with no way to put it at the left.
-
-Smallest change: `click_through` on the picture, as `datagrid_float` does, and
-a side for it to go to.
+Smallest change: a side for the picture to go to.
 
 ### A capture of a hidden window on Windows has the wrong things on top
 
