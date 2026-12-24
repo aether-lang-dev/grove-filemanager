@@ -11,7 +11,7 @@
 
 exports(
     load, refresh, navigate, go_up, can_back, can_forward, go_back,
-    go_forward, history_label, rebuild, set_sort, add_sort, clear_sort,
+    go_forward, go_in_history, history_name, history_label, rebuild, set_sort, add_sort, clear_sort,
     set_group, set_view_mode, set_icons, view_mode_name, gallery_px,
     cycle_gallery_size, apply_view_columns, cycle_view, layout_record,
     apply_layout, layout_apply, toggle_tree, toggle_expand,
@@ -323,14 +323,25 @@ navigate(a: *App, path: string) {
     if a.hpos < a.nhist - 1 {
         a.nhist = a.hpos + 1
     }
+    // A tab opened on a folder, or brought back with the app, has gone
+    // nowhere yet: where it began is the first place to go back to.
+    if a.nhist == 0 && string.length(a.path) > 0 && string.equals(a.path, path) == 0 { keep_place(a, a.path) }
+    keep_place(a, path)
+    arrive(a, path)
+}
+
+keep_place(a: *App, path: string) {
     if a.nhist == a.hist.len {
         wider = make([]string, a.nhist + 16)
         for (i = 0; i < a.nhist; i++) { wider[i] = a.hist[i] }
         a.hist = wider
     }
-    a.hist[a.nhist] = path
+    a.hist[a.nhist] = string.concat(path, "")
     a.nhist = a.nhist + 1
     a.hpos = a.nhist - 1
+}
+
+arrive(a: *App, path: string) {
     // A tab nobody has named is named by its folder, so going somewhere
     // can rename the tab — and the strip has to follow, or it goes on
     // showing the folder that was left. Only when it does: re-rendering
@@ -357,24 +368,35 @@ go_up(a: *App) {
 can_back(a: *App) -> int { return a.hpos > 0 }
 can_forward(a: *App) -> int { return a.hpos < a.nhist - 1 }
 
-go_back(a: *App) {
-    if can_back(a) == 0 { return }
+go_back(a: *App) { go_in_history(a, a.hpos - 1) }
+
+go_forward(a: *App) { go_in_history(a, a.hpos + 1) }
+
+// To one of the places this tab has been, by where it is in `hist`. Those
+// after it are kept, for Forward.
+go_in_history(a: *App, to: int) {
+    if to < 0 || to >= a.nhist || to == a.hpos { return }
     if frozen_here(a) == 1 {
         set_message(a, "This tab is frozen — its folder cannot change")
         return
     }
-    a.hpos = a.hpos - 1
-    load(a, a.hist[a.hpos])
+    a.hpos = to
+    arrive(a, a.hist[to])
 }
 
-go_forward(a: *App) {
-    if can_forward(a) == 0 { return }
-    if frozen_here(a) == 1 {
-        set_message(a, "This tab is frozen — its folder cannot change")
-        return
+// What a place in the history is called: its folder's name, and the one that
+// is in when another of them has the same.
+history_name(a: *App, at: int) -> string {
+    p = a.hist[at]
+    if pathname.is_root(p) == 1 { return p }
+    name = pathname.leaf(p)
+    for (i = 0; i < a.nhist; i++) {
+        q = a.hist[i]
+        if string.equals(p, q) == 0 && string.equals(name, pathname.leaf(q)) == 1 {
+            return "${name} in ${pathname.leaf(pathname.parent(p))}"
+        }
     }
-    a.hpos = a.hpos + 1
-    load(a, a.hist[a.hpos])
+    return name
 }
 
 history_label(a: *App) -> string {

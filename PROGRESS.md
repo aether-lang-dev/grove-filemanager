@@ -1170,3 +1170,16 @@ part of a click the driver makes, which had a Mac's specs fail when somebody
 was typing.
 
 Specs: `spec_model` (3 more), `spec_views` (3).
+
+## How far back (2026-12-24)
+
+A right click on Back or Forward in the toolbar has the last twenty places that
+way, the nearest first, and goes straight to the one chosen; the ones passed
+over are still there the other way. Two folders of the same name are told apart
+by what they are in.
+
+A tab opened on a folder, or brought back when Grove starts, had not kept that
+folder as somewhere it had been, so Back stopped one short of it. It does now,
+and a tab's name follows Back and Forward as it does any other way of going.
+
+Specs: `spec_rightclick` (1 more).

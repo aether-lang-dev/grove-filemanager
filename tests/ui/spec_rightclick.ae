@@ -223,6 +223,28 @@ main() {
             spec.assert_true(cell(box, "notes.txt") > 0, "and the first tab behind it")
         }
     }
+    spec.describe(fw, "a right click on Back") {
+        spec.it("has where this tab has been, and goes that far") callback {
+            uidriver.click_widget(cell(box, "notes.txt"))
+            uidriver.menu_activate(right_on(box, "Documents"), "Open in New Tab")
+            spec.assert_true(cell(box, "letter.txt") > 0, "in Documents")
+            back = uidriver.widget_id_of("button", "Back")
+            uidriver.window_key("Primary+Up")
+            spec.assert_true(cell(box, "notes.txt") > 0, "up one")
+            uidriver.window_key("Primary+Up")
+            spec.assert_true(cell(box, "grove-fixture") > 0, "and another")
+            m = popup_of(uidriver.post_body("/widget/${back}/secondary_click"))
+            t = menu_text(m)
+            spec.assert_contains(t, "\"items\":[\"grove-fixture\",\"Documents\"]", "the nearest first")
+            uidriver.menu_activate(m, "Documents")
+            spec.assert_true(cell(box, "letter.txt") > 0, "two back at once")
+            on = uidriver.widget_id_of("button", "Forward")
+            m = popup_of(uidriver.post_body("/widget/${on}/secondary_click"))
+            spec.assert_contains(menu_text(m), "\"items\":[\"grove-fixture\",\"spec_rightclick\"]", "and those are ahead now")
+            uidriver.window_key("Primary+W")
+            spec.assert_true(cell(box, "notes.txt") > 0, "and the first tab behind it")
+        }
+    }
     spec.describe(fw, "a link from the menu") {
         spec.it("is made beside the file, and undone") callback {
             m = right_on(box, "notes.txt")

@@ -289,6 +289,8 @@ queue_specs() {
             two = one
             for (i = 0; i < 40 && two < one + 2; i++) {
                 uidriver.click_widget(on)
+                // Longer each time: a busy machine does nothing in none.
+                sleep(i * 5)
                 uidriver.click_widget(on)
                 sleep(400)
                 two = count_in(to)

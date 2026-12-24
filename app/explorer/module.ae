@@ -3175,6 +3175,13 @@ tool_button(c: *Config, s: *session.Shared, id: string) {
         }
         _f = ui.style_flat(b)
         looks.dress(b, "tool")
+        way = 0
+        if string.equals(id, "nav.back") == 1 { way = -1 }
+        if string.equals(id, "nav.forward") == 1 { way = 1 }
+        if way != 0 {
+            tip = "${tip}  (right click: how far)"
+            ui.on_secondary_click(b) callback |_x: float, _y: float| { history_menu(s, way, b) }
+        }
         _t = ui.style_tooltip(b, tip)
         // Greyed when the command is.
         ui.command_attach(h, b)
@@ -3185,6 +3192,27 @@ tool_button(c: *Config, s: *session.Shared, id: string) {
         }
         return
     }
+}
+
+// Where Back or Forward would go, the nearest first, and further.
+const PLACES = 20
+
+history_menu(s: *session.Shared, way: int, on: ui.Widget) {
+    a = session.shell_active(s.shell as *session.Shell)
+    if a.hpos + way < 0 || a.hpos + way >= a.nhist { return }
+    if s.right_menu == 0 { s.right_menu = ui.menu("Right click") }
+    m = s.right_menu
+    ui.menu_clear(m)
+    for (k = 1; k <= PLACES; k++) {
+        at = a.hpos + way * k
+        if at < 0 || at >= a.nhist { break }
+        place_item(a, m, at)
+    }
+    ui.menu_popup(m, on)
+}
+
+place_item(a: *session.App, m: int, at: int) {
+    ui.menu_item(m, session.history_name(a, at), || { session.go_in_history(a, at) })
 }
 
 // ── The look ─────────────────────────────────────────────────────────
