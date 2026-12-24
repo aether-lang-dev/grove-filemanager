@@ -37,7 +37,10 @@ if [ ! -d "$UI/ui" ]; then
 fi
 
 SOURCE="$ROOT/app/main.ae"
-for arg in "$@"; do SOURCE="$arg"; done
+IF_CHANGED=
+for arg in "$@"; do
+    if [ "$arg" = --if-changed ]; then IF_CHANGED=1; else SOURCE="$arg"; fi
+done
 if [ ! -f "$SOURCE" ]; then
     echo "error: no such source file: $SOURCE" >&2
     exit 1
@@ -45,6 +48,15 @@ fi
 
 NAME="$(basename "$SOURCE" .ae)"
 [ "$NAME" = "main" ] && NAME="grove"
+
+# What it is made of, by what is in the files: their dates say nothing where the
+# tree was copied from another machine. With --if-changed, nothing is built when
+# the last build was of the same.
+MADE="$ROOT/build/.made_$NAME"
+now="$have $({ cksum < "$SOURCE"; cd "$ROOT"; find app build.sh ext/aether-ui/build.sh ext/aether-ui/ui ext/aether-ui/vg ext/aether-ui/backend ext/extra-cryptography -type f |
+    LC_ALL=C sort | tr '\n' '\0' | xargs -0 cksum; } | cksum)"
+if [ -n "$IF_CHANGED" ] && [ -x "$ROOT/build/$NAME" ] && [ "$(cat "$MADE" 2>/dev/null)" = "$now" ]; then exit 0; fi
+rm -f "$MADE"
 
 # aetherc resolves `import ui`, `import vg` and `import explorer` from
 # AETHER_LIB_DIR (aether #413): the toolkit checkout holds ui/ and vg/, this
@@ -81,4 +93,5 @@ esac
     exit 1
 }
 [ -x "$ROOT/build/$NAME" ] || { cat "$ROOT/build/.last_build.log" >&2; exit 1; }
+echo "$now" > "$MADE"
 echo "built: build/$NAME"

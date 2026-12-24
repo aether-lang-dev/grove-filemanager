@@ -173,23 +173,15 @@ run_unit() {
 }
 
 run_ui() {
-    # What the app is made of besides app/: the toolkit moves with its pin.
-    local TOOLKIT=("$ROOT/ext/aether-ui/ui" "$ROOT/ext/aether-ui/vg" "$ROOT/ext/aether-ui/backend")
-    # Build when the binary is missing OR any source is newer than it.
-    # Only checking for its existence meant a changed app was tested as
-    # the binary that was already there — green for the wrong reason.
-    if [ ! -x "$ROOT/build/grove" ] ||
-       [ -n "$(find "$ROOT/app" "${TOOLKIT[@]}" -type f -newer "$ROOT/build/grove")" ]; then
-        echo "── ui    building"
-        "$ROOT/build.sh" || { echo "build failed"; fails=$((fails + 1)); return 1; }
-    fi
+    # Built again whenever anything it is made of is not as it was: a changed
+    # app tested as the binary that was already there is green, or red, for the
+    # wrong reason.
+    "$ROOT/build.sh" --if-changed || { echo "build failed"; fails=$((fails + 1)); return 1; }
     # And the sample configuration, when a spec that drives it is to run.
     local spec
     for spec in $(grep -l "drives my-explorer" "$ROOT"/tests/ui/spec_*.ae); do
         case "$(basename "$spec" .ae)" in *"$ONLY"*) ;; *) continue ;; esac
-        [ -x "$ROOT/build/my-explorer" ] &&
-            [ -z "$(find "$ROOT/app" "${TOOLKIT[@]}" "$ROOT/my-explorer.ae" -type f -newer "$ROOT/build/my-explorer")" ] && break
-        "$ROOT/build.sh" "$ROOT/my-explorer.ae" || { echo "build failed"; fails=$((fails + 1)); return 1; }
+        "$ROOT/build.sh" --if-changed "$ROOT/my-explorer.ae" || { echo "build failed"; fails=$((fails + 1)); return 1; }
         break
     done
     run_kind ui
