@@ -11,10 +11,12 @@ exports(
     Look, look_new, look_stage, look_fit, look_actual, look_zoom, look_pan,
     look_turn, look_mirror, look_upright, look_box, look_wide, look_tall,
     look_spills, look_percent,
-    turned, halved, see_through, checks
+    turned, halved, see_through, checks, is_picture, smaller, boxed
 )
 
 import std.mem
+import std.string
+import model
 
 extern malloc(size: int) -> ptr
 
@@ -247,4 +249,48 @@ checks(w: int, h: int) -> ptr {
         _a = mem.set_byte_unchecked(out, i * 4 + 3, 255)
     }
     return out
+}
+
+// Does the name end as a picture's does?
+is_picture(name: string) -> int {
+    dot = model.index_of_last(name, ".")
+    if dot <= 0 { return 0 }
+    ext = string.to_lower(string.substring(name, dot + 1, string.length(name)))
+    kinds = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "tif", "heic"]
+    for (i = 0; i < kinds.len; i++) {
+        if string.equals(ext, kinds[i]) == 1 { return 1 }
+    }
+    return 0
+}
+
+// ── Made small ───────────────────────────────────────────────────────
+
+// Halved until once more would leave it smaller than `side`. Takes the pixels
+// it is given, and gives back what is the caller's to free.
+smaller(px: @keep ptr, w: int, h: int, side: int) -> (ptr, int, int) {
+    now = px
+    nw = w
+    nh = h
+    while (nw / 2 >= side || nh / 2 >= side) && nw > 1 && nh > 1 {
+        less = halved(now, nw, nh)
+        free(now)
+        if less == null { return null, 0, 0 }
+        now = less
+        nw = nw / 2
+        nh = nh / 2
+    }
+    return now, nw, nh
+}
+
+// How big a picture of w by h is in a square box, and never bigger than it is.
+boxed(w: int, h: int, box: int) -> (int, int) {
+    if w <= box && h <= box { return w, h }
+    if w >= h {
+        less = h * box / w
+        if less < 1 { less = 1 }
+        return box, less
+    }
+    less = w * box / h
+    if less < 1 { less = 1 }
+    return less, box
 }

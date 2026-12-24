@@ -25,17 +25,7 @@ const CHECK = 12
 const STEP = 60.0              // how far an arrow moves it
 
 // Is this the kind of file a picture viewer would open?
-looks_like_image(path: string) -> int {
-    name = pathname.leaf(path)
-    dot = model.index_of_last(name, ".")
-    if dot <= 0 { return 0 }
-    ext = string.to_lower(string.substring(name, dot + 1, string.length(name)))
-    kinds = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "tif", "heic"]
-    for (i = 0; i < kinds.len; i++) {
-        if string.equals(ext, kinds[i]) == 1 { return 1 }
-    }
-    return 0
-}
+looks_like_image(path: string) -> int { return picturing.is_picture(pathname.leaf(path)) }
 
 // One picture on its way from the disk. It is read and decoded off the
 // window's thread, and nothing else has hold of it until it lands.

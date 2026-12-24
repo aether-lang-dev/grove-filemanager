@@ -1,0 +1,61 @@
+// spec_thumbs — how big a small picture is, and how it is made smaller.
+
+import std.spec
+import std.mem
+import picturing
+
+extern malloc(size: int) -> ptr
+
+plain(w: int, h: int, v: int) -> ptr {
+    p = malloc(w * h * 4)
+    for (i = 0; i < w * h * 4; i++) { _s = mem.set_byte(p, i, v) }
+    return p
+}
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "a small picture") {
+        spec.it("is halved while it stays big enough") callback {
+            p, w, h = picturing.smaller(plain(400, 200, 90), 400, 200, 88)
+            spec.assert_eq(w, 100, "wide")
+            spec.assert_eq(h, 50, "high")
+            spec.assert_eq(mem.get_byte(p, 0), 90, "the same grey at the start")
+            spec.assert_eq(mem.get_byte(p, 100 * 50 * 4 - 1), 90, "and at the end")
+            free(p)
+        }
+        spec.it("is left as it is when it is small already") callback {
+            p, w, h = picturing.smaller(plain(64, 64, 7), 64, 64, 88)
+            spec.assert_eq(w, 64, "wide")
+            spec.assert_eq(h, 64, "high")
+            free(p)
+        }
+        spec.it("may be a line") callback {
+            p, w, h = picturing.smaller(plain(900, 1, 7), 900, 1, 88)
+            spec.assert_true(p != null, "there is one")
+            spec.assert_eq(h, 1, "a line still")
+            free(p)
+            fw_, fh = picturing.boxed(w, h, 44)
+            spec.assert_eq(fw_, 44, "across the box")
+            spec.assert_eq(fh, 1, "and to be seen")
+        }
+        spec.it("keeps its shape in the box, and is not blown up") callback {
+            w, h = picturing.boxed(100, 50, 44)
+            spec.assert_eq(w, 44, "wide")
+            spec.assert_eq(h, 22, "high")
+            tw, th = picturing.boxed(50, 100, 44)
+            spec.assert_eq(tw, 22, "a tall one")
+            spec.assert_eq(th, 44, "fills it the other way")
+            sw, sh = picturing.boxed(16, 12, 44)
+            spec.assert_eq(sw, 16, "a little one")
+            spec.assert_eq(sh, 12, "is its own size")
+        }
+    }
+    spec.describe(fw, "what is a picture") {
+        spec.it("is said by the end of its name") callback {
+            spec.assert_eq(picturing.is_picture("a.JPG"), 1, "in capitals too")
+            spec.assert_eq(picturing.is_picture("a.txt"), 0, "not a text")
+            spec.assert_eq(picturing.is_picture(".png"), 0, "nor a hidden file of that name")
+        }
+    }
+    return spec.run_summary(fw)
+}

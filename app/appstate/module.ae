@@ -97,6 +97,7 @@ struct Saved {
     has_theme: int         // 1 when the file says, if only that nothing is
     folder_sizes: int
     file_icons: int        // -1 until it was said
+    thumbnails: int        // and so
 
     // the named sets: one name and one active index per set, and every
     // set's paths end to end in `set_paths`
@@ -134,6 +135,7 @@ saved_new() -> *Saved {
     s.has_theme = 0
     s.folder_sizes = -1
     s.file_icons = -1
+    s.thumbnails = -1
     s.set_names = make([]string, 0)
     s.set_active = make([]int, 0)
     s.set_counts = make([]int, 0)
@@ -315,6 +317,8 @@ state_read(path: string) -> *Saved {
     if fsv != null { s.folder_sizes = json.json_get_int(fsv) }
     fiv, _fiv = json.object_get(doc, "file_icons")
     if fiv != null { s.file_icons = json.json_get_int(fiv) }
+    tnv, _tnv = json.object_get(doc, "thumbnails")
+    if tnv != null { s.thumbnails = json.json_get_int(tnv) }
     sv, _v = json.object_get(doc, "searches")
     if sv != null {
         n = json.json_array_size(sv)
@@ -467,6 +471,7 @@ state_write(path: string, s: *Saved) -> string {
     }
     _fz = json.set(root, "folder_sizes", json.from_int(s.folder_sizes))
     _fi = json.set(root, "file_icons", json.from_int(s.file_icons))
+    _tn = json.set(root, "thumbnails", json.from_int(s.thumbnails))
     sets = json.arr()
     for (i = 0; i < s.set_names.len; i++) {
         st = json.obj()

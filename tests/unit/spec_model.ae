@@ -437,6 +437,30 @@ prefix_specs() {
             spec.assert_true(string.length(e) > 0, "it says so")
         }
     }
+    spec.describe(fw, "the folders beside one") {
+        spec.it("are folders only, in order, and those nearest it") callback {
+            top = join(dir, "beside")
+            for (i = 1; i <= 12; i++) { _m = fs.mkdir_p(join(top, "d${i}")) }
+            _h = fs.mkdir_p(join(top, ".dot"))
+            _w = fs.write(join(top, "d0"), "a file")
+            f = model.list_folder(top)
+            all, before, after = model.siblings(f, "d2", 0, 40)
+            spec.assert_eq(all.len, 12, "no file, nothing hidden")
+            spec.assert_str_eq(all[1], "d2", "in natural order")
+            spec.assert_eq(before + after, 0, "all of them")
+            some, b2, a2 = model.siblings(f, "d6", 0, 4)
+            spec.assert_eq(some.len, 4, "no more than asked")
+            spec.assert_str_eq(some[2], "d6", "with this one among them")
+            spec.assert_eq(b2, 3, "some before")
+            spec.assert_eq(a2, 5, "some after")
+            end, b3, a3 = model.siblings(f, "d12", 0, 4)
+            spec.assert_str_eq(end[3], "d12", "the last")
+            spec.assert_eq(b3, 8, "the rest before it")
+            spec.assert_eq(a3, 0, "none after")
+            dots, _b4, _a4 = model.siblings(f, "d1", 1, 40)
+            spec.assert_eq(dots.len, 13, "hidden ones when they are shown")
+        }
+    }
     spec.describe(fw, "tags on the file") {
         spec.it("are read back, and go where the file goes") callback {
             p = join(dir, "tagged.txt")

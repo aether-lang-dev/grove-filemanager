@@ -14,13 +14,6 @@ import std.os (os_getenv, platform)
 import uidriver
 import keynames
 
-// Windows shows no window of a program started over ssh with nobody logged on,
-// and then nothing is under the pointer and nothing has the focus.
-no_desktop() -> int {
-    if string.equals(platform(), "windows") == 0 { return 0 }
-    return 1 - uidriver.wait_body_contains("/windows", "\"mapped\":true", 20)
-}
-
 a_unix() -> int { return 1 - string.equals(platform(), "windows") }
 
 top() -> string { return os_getenv("EXPLORER_START") }
@@ -116,7 +109,6 @@ press(label: string) {
 main() {
     fw = spec.init()
     uidriver.wait_server()
-    if spec.skip_all_if(fw, no_desktop(), "no desktop to put the window on: log on to Windows") == 1 { return }
     sleep(500)
     box = listing()
 
@@ -197,6 +189,51 @@ main() {
         }
     }
 
+    spec.describe(fw, "a right click in the path") {
+        spec.it("has the folders beside that one, and goes to them") callback {
+            uidriver.click_widget(cell(box, "notes.txt"))
+            uidriver.menu_activate(right_on(box, "Documents"), "Open in New Tab")
+            spec.assert_true(cell(box, "letter.txt") > 0, "in Documents")
+            v, _e = json.parse(uidriver.get_body("/widgets"))
+            left = uidriver.widget_int_field_by_id(box, "x")
+            low = 0
+            id = 0
+            for (i = 0; i < json.json_array_size(v); i++) {
+                w = json.json_array_get_raw(v, i)
+                if string.equals(uidriver.field_str(w, "text"), "Documents") == 0 { continue }
+                if string.equals(uidriver.field_str(w, "type"), "button") == 0 { continue }
+                // Not the place at the left, and not the tab, which is above.
+                if uidriver.field_int(w, "x") <= left || uidriver.field_int(w, "y") <= low { continue }
+                low = uidriver.field_int(w, "y")
+                id = uidriver.field_int(w, "id")
+            }
+            json.json_free(v)
+            _p = uidriver.post_body("/widget/${id}/secondary_click?x=5&y=5")
+            m = 0
+            for (i = 0; i < 40 && m == 0; i++) { sleep(100); m = uidriver.menu_handle_with("✓ Documents") }
+            t = menu_text(m)
+            spec.assert_contains(t, "   Pictures", "the one after it")
+            spec.assert_eq(string.contains(t, "notes.txt"), 0, "and no files")
+            uidriver.menu_activate(m, "   Pictures")
+            // It is up for real on Linux, where only a person's choosing puts it
+            // away, and it has the keys until then.
+            _x = uidriver.post_body("/window/key?combo=Escape&real=1")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "letter.txt", 1) == 1 && cell(box, "letter.txt") > 0, 0, "somewhere else now")
+            uidriver.window_key("Primary+W")
+            spec.assert_true(cell(box, "notes.txt") > 0, "and the first tab behind it")
+        }
+    }
+    spec.describe(fw, "a link from the menu") {
+        spec.it("is made beside the file, and undone") callback {
+            m = right_on(box, "notes.txt")
+            spec.assert_contains(menu_text(m), "\"Make Link\"", "offered")
+            uidriver.menu_activate_item("Make Hard Link")
+            spec.assert_eq(there("${top()}/Link to notes.txt", 1), 1, "made")
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(there("${top()}/Link to notes.txt", 0), 1, "and undone")
+            spec.assert_eq(fs.exists("${top()}/notes.txt"), 1, "the file is as it was")
+        }
+    }
     spec.describe(fw, "an action") {
         spec.it_when(a_unix(), "runs once for every one that is selected", "the sample's own commands are sh's") callback {
             uidriver.click_widget(cell(box, "file1.txt"))

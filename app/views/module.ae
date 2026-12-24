@@ -187,6 +187,7 @@ icon_wall(app: *session.App) {
         weight(1)
         wall_grid(app)
     }
+    app.on_wall_draw = |x: ptr| { draw_wall(x as *session.App) }
     wall.wall_make(app)
 }
 

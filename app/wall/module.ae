@@ -19,14 +19,18 @@ import model
 import looks
 import icons
 import flowing
+import inside
+import picturing
+import thumbs
 import pathname
-import state (App, entry_at, C_NAME)
+import state (App, Shell, entry_at, C_NAME)
 
 const ICONS_VIEW = 2
 const TILES = 5            // the view that is tiles
 const WALLS = 4            // how many sizes of icon there are
 const BAR = 18             // room for the scroll bar
 const HEAD_H = 26
+const WORTH = 32           // an icon smaller than this is no place for a picture
 const TYPE = 12.0          // how big the names are
 const LINE = 15            // and how far apart their lines
 const MOST_NAMES = 4000    // cut to fit and remembered
@@ -187,6 +191,9 @@ wall_draw(a: *App, styled: fn, second: fn) {
         _m = ui.datagrid_float_move(a.wall, a.wall_float, top, 0, 0, 0, w, h)
         ui.canvas_size(c, w, h)
     }
+    if a.shared.thumbs == null { a.shared.thumbs = thumbs.thumbs_new(|| { again(a) }) as ptr }
+    little = a.shared.thumbs as *thumbs.Thumbs
+    thumbs.thumbs_begin(little)
     ui.canvas_clear(c)
     // Its own ground, all of it: the words in the cells are under it.
     ground = looks.ground(a.shared.look)
@@ -210,6 +217,38 @@ wall_draw(a: *App, styled: fn, second: fn) {
         y = y + high
     }
     ui.canvas_redraw(c)
+    thumbs.thumbs_go(little)
+}
+
+// Some have come: whichever pane they are for is drawn again.
+again(a: @keep *App) {
+    sh = a.shared.shell as *Shell
+    if sh == null { ask_again(a); return }
+    ask_again(sh.left)
+    ask_again(sh.right)
+}
+
+ask_again(a: *App) {
+    if wall_up(a) == 1 && a.on_wall_draw != null { call(a.on_wall_draw, a) }
+}
+
+// The icon, or for a picture the picture, in a square at x, y.
+face(a: *App, c: int, r: int, x: int, y: int, side: int, accent: int, ink: int, back: int) {
+    e = entry_at(a, r)
+    if a.shared.thumbnails == 1 && side >= WORTH && e.sized == 1 && e.kind != model.KIND_DIR && picturing.is_picture(e.name) == 1 && inside.is_inside(e.path) == 0 {
+        // Twice what it is in points, for the screens that have that.
+        th = thumbs.thumbs_ask(a.shared.thumbs as *thumbs.Thumbs, e.path, e.size, e.mtime, side * 2)
+        if th != null {
+            w, h = picturing.boxed(th.w, th.h, side)
+            left = x + (side - w) / 2
+            top = y + (side - h) / 2
+            // A line round it, or a white one has no edge.
+            if th.clear == 0 { fill(c, looks.mix(ink, back, 25), left - 1, top - 1, w + 2, h + 2) }
+            ui.canvas_draw_image_scaled_ptr(c, left as float, top as float, w as float, h as float, th.w, th.h, th.px, th.w * th.h * 4)
+            return
+        }
+    }
+    icons.icon_draw(c, icons.icon_kind(e), x as float, y as float, side as float, accent)
 }
 
 one(a: *App, c: int, s: Shape, st: string, under: string, r: int, x: int, y: int, w: int, h: int, accent: int, ground: int) {
@@ -217,9 +256,8 @@ one(a: *App, c: int, s: Shape, st: string, under: string, r: int, x: int, y: int
     back = last_in(st, "background: #", ground)
     if back != ground { fill(c, back, x + 2, y + 1, w - 4, h - 2) }
     ink = last_in(st, "color: #", looks.ink(a.shared.look))
-    kind = icons.icon_kind(e)
     if s.beside == 1 {
-        icons.icon_draw(c, kind, (x + 8) as float, (y + (h - s.icon) / 2) as float, s.icon as float, accent)
+        face(a, c, r, x + 8, y + (h - s.icon) / 2, s.icon, accent, ink, back)
         left = x + 8 + s.icon + 8
         room = w - s.icon - 24
         words, _rest = fitted(a, e.name, room, 1)
@@ -230,7 +268,7 @@ one(a: *App, c: int, s: Shape, st: string, under: string, r: int, x: int, y: int
         } else { say(c, words, left as float, y + h / 2 + 4, ink, 0) }
         return
     }
-    icons.icon_draw(c, kind, (x + (w - s.icon) / 2) as float, (y + 5) as float, s.icon as float, accent)
+    face(a, c, r, x + (w - s.icon) / 2, y + 5, s.icon, accent, ink, back)
     one_, two = fitted(a, e.name, w - 12, 2)
     at = y + 5 + s.icon + 13
     middle(a, c, one_, x, w, at, ink)

@@ -1,0 +1,232 @@
+// thumbs — pictures made small, to be drawn where their icons would be.
+//
+// What is asked for and not to hand is read and decoded off the window's
+// thread, two at a time, and the walls that are up are drawn again when some
+// of it lands. Only what was asked for by the last drawing or two is read, so
+// a folder that is scrolled through quickly is not all read. What has been
+// made is kept, up to a size, and what has not been drawn for longest goes
+// first.
+//
+// One is known by the file's path, size and time, and by how big it is
+// wanted: a picture that is saved again is another.
+
+exports(Thumbs, Thumb, thumbs_new, thumbs_begin, thumbs_ask, thumbs_go, thumbs_many)
+
+import std.string
+import std.fs
+import std.list
+import std.map
+import std.mem
+import ui
+import vg
+import vg.grammar.element
+import picturing
+
+const BIGGEST = 67108864   // a file of more than this keeps its icon
+const ROOM = 167772160     // how much is kept, in bytes
+const HANDS = 2            // how many are at it
+const BATCH = 4            // and how many each does before they are shown
+const LATELY = 3           // how many drawings ago is still wanted
+
+const WANTED = 0
+const COMING = 1
+const READY = 2
+const NONE = 3             // it is not a picture this computer can read
+
+struct Thumb {
+    key: string
+    path: string
+    side: int              // no side of it need be more
+    state: int
+    px: ptr
+    w: int
+    h: int
+    clear: int             // it can be seen through
+    drawn: int             // the last drawing it was asked for in
+}
+
+// What one of the hands decodes with. Made on the window's thread and used
+// by one at a time.
+struct Hand {
+    el: ptr
+    node: ptr
+    busy: int
+    todo: ptr[]
+    n: int
+}
+
+struct Thumbs {
+    by: ptr                // key -> *Thumb
+    all: ptr               // every one there is
+    bytes: long
+    drawing: int           // counts them
+    hands: ptr[]
+    again: fn              // draw the walls again
+}
+
+thumbs_new(again: @keep fn) -> *Thumbs {
+    t = heap.new(Thumbs)
+    t.by = map.map_new()
+    t.all = list.list_new()
+    t.bytes = 0
+    t.drawing = 0
+    t.again = again
+    t.hands = make([]ptr, HANDS)
+    scene = vg.scene_new(null, null)      // never drawn; a node has to be in one
+    for (i = 0; i < HANDS; i++) {
+        h = heap.new(Hand)
+        h.el = element.element_new(null)
+        h.node = vg.mk_node(scene, h.el)
+        h.busy = 0
+        h.todo = make([]ptr, BATCH)
+        h.n = 0
+        t.hands[i] = h as ptr
+    }
+    return t
+}
+
+thumb_key(path: string, size: long, mtime: long, side: int) -> string {
+    return "${side} ${size} ${mtime} ${path}"
+}
+
+// How many are ready.
+thumbs_many(t: *Thumbs) -> int {
+    n = 0
+    for (i = 0; i < list.list_size(t.all); i++) {
+        th = list.list_get_raw(t.all, i) as *Thumb
+        if th.state == READY { n = n + 1 }
+    }
+    return n
+}
+
+// ── While a wall is drawn ────────────────────────────────────────────
+
+thumbs_begin(t: *Thumbs) { t.drawing = t.drawing + 1 }
+
+// The one for a file, or null when there is none, or none yet.
+thumbs_ask(t: *Thumbs, path: string, size: long, mtime: long, side: int) -> *Thumb {
+    key = thumb_key(path, size, mtime, side)
+    if map.map_has(t.by, key) == 1 {
+        th = map.map_get_raw(t.by, key) as *Thumb
+        th.drawn = t.drawing
+        if th.state == READY { return th }
+        return null
+    }
+    th = heap.new(Thumb)
+    th.key = string.concat(key, "")
+    th.path = string.concat(path, "")
+    th.side = side
+    th.state = WANTED
+    if size > BIGGEST || size <= 0 { th.state = NONE }
+    th.px = null
+    th.w = 0
+    th.h = 0
+    th.clear = 0
+    th.drawn = t.drawing
+    _p = map.map_put_raw(t.by, th.key, th as ptr)
+    _a = list.list_add_raw(t.all, th as ptr)
+    return null
+}
+
+// ── Making them ──────────────────────────────────────────────────────
+
+// Set the idle hands to what is wanted.
+thumbs_go(t: *Thumbs) {
+    forget_unwanted(t)
+    for (k = 0; k < t.hands.len; k++) {
+        h = t.hands[k] as *Hand
+        if h.busy == 1 { continue }
+        h.n = 0
+        for (i = 0; i < list.list_size(t.all) && h.n < BATCH; i++) {
+            th = list.list_get_raw(t.all, i) as *Thumb
+            if th.state != WANTED { continue }
+            th.state = COMING
+            h.todo[h.n] = th as ptr
+            h.n = h.n + 1
+        }
+        if h.n == 0 { return }
+        h.busy = 1
+        start(t as ptr, h as ptr)
+    }
+}
+
+start(tp: @keep ptr, hp: @keep ptr) {
+    job = ui.background(|| { work(hp as *Hand); return null }) callback |_r: ptr| { landed(tp as *Thumbs, hp as *Hand) }
+    if job == 0 { work(hp as *Hand); landed(tp as *Thumbs, hp as *Hand) }
+}
+
+work(h: *Hand) {
+    for (i = 0; i < h.n; i++) { made(h, h.todo[i] as *Thumb) }
+}
+
+made(h: *Hand, th: *Thumb) {
+    data, len, err = fs.read_binary(th.path)
+    if string.length(err) != 0 { return }
+    if vg.image_bytes_str(h.node, data, len) == 0 { return }
+    px = element.element_raster_pixels(h.el)
+    w = element.element_raster_w(h.el)
+    tall = element.element_raster_h(h.el)
+    // Its pixels are ours from here, and the element is empty for the next.
+    element.element_set_raster(h.el, px, w, tall, 0)
+    element.element_set_raster(h.el, null, 0, 0, 0)
+    th.px, th.w, th.h = picturing.smaller(px, w, tall, th.side)
+    if th.px != null { th.clear = picturing.see_through(th.px, th.w, th.h) }
+}
+
+landed(t: *Thumbs, h: *Hand) {
+    for (i = 0; i < h.n; i++) {
+        th = h.todo[i] as *Thumb
+        th.state = NONE
+        if th.px != null {
+            th.state = READY
+            t.bytes = t.bytes + weight(th)
+        }
+    }
+    h.busy = 0
+    again = t.again
+    call(again)
+    trim(t)
+    thumbs_go(t)
+}
+
+weight(th: *Thumb) -> long { return (th.w as long) * th.h * 4 }
+
+// ── Letting go ───────────────────────────────────────────────────────
+
+drop(t: *Thumbs, i: int) {
+    th = list.list_get_raw(t.all, i) as *Thumb
+    list.list_remove(t.all, i)
+    map.map_remove(t.by, th.key)
+    if th.px != null {
+        t.bytes = t.bytes - weight(th)
+        free(th.px)
+    }
+    heap.free(th)
+}
+
+// What was asked for and scrolled past before anybody got to it. It is asked
+// for again if it comes back.
+forget_unwanted(t: *Thumbs) {
+    for (i = list.list_size(t.all) - 1; i >= 0; i--) {
+        th = list.list_get_raw(t.all, i) as *Thumb
+        if th.state == WANTED && th.drawn + LATELY < t.drawing { drop(t, i) }
+    }
+}
+
+// Down to the room there is, but never one that is on the screen. A canvas
+// has its own copy of what it was given.
+trim(t: *Thumbs) {
+    while t.bytes > ROOM {
+        old = -1
+        was = t.drawing - LATELY
+        for (i = 0; i < list.list_size(t.all); i++) {
+            th = list.list_get_raw(t.all, i) as *Thumb
+            if th.state == READY && th.drawn < was {
+                old = i
+                was = th.drawn
+            }
+        }
+        if old < 0 { return }
+        drop(t, old)
+    }
+}

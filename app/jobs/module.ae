@@ -6,7 +6,7 @@
 
 exports(
     copy_selected, cut_selected, paste, run_batch, tag_selection, tags_for,
-    rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected, trash_paths, clear_parts,
+    rename_at, rename_path, new_folder, new_file, duplicate_selected, link_selected, trash_selected, trash_paths, clear_parts,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, job_stop, undo_last, redo_last,
     WAIT_SHOWN, jobs_waiting, jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end,
@@ -250,6 +250,21 @@ duplicate_selected(a: *App) {
         src, _e = list.get_string(paths, i)
         fsops.plan_add(p, fsops.OP_COPY, string.concat(src, ""),
             model.join(a.path, pathname.leaf(src)), fsops.CLASH_KEEP)
+    }
+    queue_plan(a, p, 0, 0)
+}
+
+// A link to each, here: `op` is which kind.
+link_selected(a: *App, op: int) {
+    if keep_out(a) == 1 { return }
+    paths = selected_paths(a)
+    n = list.list_size(paths)
+    if n == 0 { return }
+    p = fsops.plan_new()
+    for (i = 0; i < n; i++) {
+        src, _e = list.get_string(paths, i)
+        fsops.plan_add(p, op, string.concat(src, ""),
+            model.join(a.path, fsops.link_name(pathname.leaf(src))), fsops.CLASH_KEEP)
     }
     queue_plan(a, p, 0, 0)
 }

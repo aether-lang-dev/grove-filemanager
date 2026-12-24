@@ -32,7 +32,7 @@ exports(
     select_matching, invert_selection, cursor_row,
     open_cursor, activate_row, status_text, set_status, set_message,
     history_label, selected_paths, entry_of, copy_selected, cut_selected, paste,
-    rename_at, rename_path, tag_selection, new_folder, new_file, duplicate_selected,
+    rename_at, rename_path, tag_selection, new_folder, new_file, duplicate_selected, link_selected,
     trash_selected, clear_parts, put_back_picked, delete_paths, undo_last, queue_plan, save_text, job_busy, job_text,
     job_fraction, job_paused, job_pause, job_stop, redo_last, WAIT_SHOWN, jobs_waiting,
     jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end, look_again, watch_pane, take_dropped, tags_for, begin_batch,
@@ -93,7 +93,7 @@ import tabbing (
 )
 import jobs (
     copy_selected, cut_selected, paste, run_batch, tag_selection, tags_for,
-    rename_at, rename_path, new_folder, new_file, duplicate_selected, trash_selected, clear_parts,
+    rename_at, rename_path, new_folder, new_file, duplicate_selected, link_selected, trash_selected, clear_parts,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, job_stop, undo_last, redo_last,
     WAIT_SHOWN, jobs_waiting, jobs_wait_text, jobs_wait_up, jobs_wait_drop, jobs_end,

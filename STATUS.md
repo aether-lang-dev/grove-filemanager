@@ -74,6 +74,8 @@ What is left, in the plan's order:
   side by side: there is one queue, so nothing fights over a disk.
 - **File icons** — in front of every name, drawn here by kind, and large in
   the icon view. The system's own wait on the toolkit (GAPS.md).
+- **Thumbnails** — a picture is itself in the icons and the tiles, read off the
+  window's thread, only when it is on the screen; View ▸ Thumbnails.
 - **Columns** — a Columns menu shows and hides them, permissions among them;
   their order and widths are remembered, for both panes, and a configuration
   can say them (`columns_at`).
@@ -88,8 +90,8 @@ on an open question to aether-ui; closing it is a one-word edit).
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
 
-Windows: builds and runs, and the specs that can run with nobody logged on are
-green (`PROGRESS.md`, "Windows"); not yet looked at on a screen. Use an MSYS2
+Windows: builds and runs, and its specs are green (`PROGRESS.md`, "Windows");
+not yet looked at on a screen. Use an MSYS2
 MINGW64 shell.
 
 Aether: 0.1023.0 or later, as released. What Grove needs of it has been there
@@ -138,7 +140,8 @@ paint over `ui.background` (names first, then sizes and order), not
 EdenExplorer's worker protocol, which is the divergence worth naming: the
 plan's "streamed async listing" became the session's two-pass listing,
 and the search slices chain the same way; **breadcrumb drop targets**,
-with the sidebar, tabs and folders' rows as well.
+with the sidebar, tabs and folders' rows as well; and, on a right click, the
+folders beside a segment's (2026-12-24).
 
 The **folder-size column** landed on 2026-12-23: off until asked for
 (View, Folder Sizes), added up in the background.

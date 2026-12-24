@@ -6,15 +6,8 @@ import std.spec
 import std.string
 import std.json
 import std.fs
-import std.os (os_getenv, platform)
+import std.os (os_getenv)
 import uidriver
-
-// Windows shows no window of a program started over ssh with nobody logged on,
-// and then nothing is under the pointer and nothing has the focus.
-no_desktop() -> int {
-    if string.equals(platform(), "windows") == 0 { return 0 }
-    return 1 - uidriver.wait_body_contains("/windows", "\"mapped\":true", 20)
-}
 
 of(id: int, f: string) -> int { return uidriver.widget_int_field_by_id(id, f) }
 
@@ -121,6 +114,36 @@ blue_in(t: string, down: int) -> int {
     return 0
 }
 
+// What is drawn in the middle of a file's icon: "red" and "blue" are the
+// fixture's two pictures, anything else is "other".
+face(t: string) -> string {
+    id = cell(t)
+    if id == 0 { return "no ${t}" }
+    x = of(id, "x") + of(id, "w") / 2 - canvas("x")
+    y = of(id, "y") + 5 + 22 - canvas("y")
+    v, _e = json.parse(uidriver.get_body("/canvas/${canvas("canvas")}/pixel?x=${x}&y=${y}&w=${canvas("w")}&h=${canvas("h")}"))
+    p = uidriver.field_int(v, "pixel")
+    json.json_free(v)
+    r = (p >> 16) & 255
+    g = (p >> 8) & 255
+    b = p & 255
+    if near(r, 200) && near(g, 60) && near(b, 60) { return "red" }
+    if near(r, 60) && near(g, 90) && near(b, 200) { return "blue" }
+    return "other"
+}
+
+near(a: int, b: int) -> bool { return a - b < 25 && b - a < 25 }
+
+soon(t: string, want: string) -> string {
+    got = ""
+    for (i = 0; i < 30; i++) {
+        got = face(t)
+        if string.equals(got, want) == 1 { return got }
+        sleep(100)
+    }
+    return got
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -208,8 +231,38 @@ main() {
             spec.assert_true(cell("Documents") != 0, "and back")
         }
     }
+    spec.describe(fw, "a picture on the wall") {
+        spec.it("is itself, and not the icon of one") callback {
+            spec.assert_str_eq(soon("photo.png", "red"), "red", "photo.png is red all over")
+            spec.assert_str_eq(soon("notes.txt", "other"), "other", "a text is not")
+        }
+        spec.it("is the new one when it is saved again") callback {
+            dir = string.concat(os_getenv("GROVE_FIXTURE"), "")
+            fs.copy("${dir}/Pictures/holiday.png", "${dir}/photo.png")
+            uidriver.window_key("Primary+R")
+            spec.assert_str_eq(soon("photo.png", "blue"), "blue", "holiday.png's blue")
+        }
+        spec.it("has the icon when it cannot be read") callback {
+            fs.write("${os_getenv("GROVE_FIXTURE")}/photo.png", "not a picture")
+            uidriver.window_key("Primary+R")
+            spec.assert_str_eq(soon("photo.png", "other"), "other", "no picture")
+        }
+        spec.it("has it when that is what is wanted, and that is remembered") callback {
+            uidriver.window_key("Primary+R")
+            dir = string.concat(os_getenv("GROVE_FIXTURE"), "")
+            fs.copy("${dir}/Pictures/holiday.png", "${dir}/photo.png")
+            uidriver.window_key("Primary+R")
+            spec.assert_str_eq(soon("photo.png", "blue"), "blue", "a picture again")
+            uidriver.menu_activate_item("Thumbnails")
+            spec.assert_str_eq(soon("photo.png", "other"), "other", "off")
+            kept, _e = fs.read(os_getenv("GROVE_STATE"))
+            spec.assert_eq(string.contains(kept, "\"thumbnails\":0"), 1, "in the settings")
+            uidriver.menu_activate_item("Thumbnails")
+            spec.assert_str_eq(soon("photo.png", "blue"), "blue", "and on")
+        }
+    }
     spec.describe(fw, "a file on the wall") {
-        spec.it_when(1 - no_desktop(), "is picked by a right click on it", "no desktop to put the window on: log on to Windows") callback {
+        spec.it("is picked by a right click on it") callback {
             g = grid()
             id = cell("file1.txt")
             x = of(id, "x") + 30 - of(g, "x")
@@ -217,7 +270,7 @@ main() {
             uidriver.post_ok("/widget/${boxed(g)}/secondary_click?x=${x}&y=${y}", "a right click")
             spec.assert_eq(picked("file1.txt"), 1, "it is the one the menu is about")
         }
-        spec.it_when(1 - no_desktop(), "can be dragged into a folder", "no desktop to put the window on: log on to Windows") callback {
+        spec.it("can be dragged into a folder") callback {
             g = grid()
             a = cell("file2.txt")
             b = cell("Documents")

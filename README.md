@@ -10,10 +10,9 @@ A desktop file explorer for macOS, Linux and Windows, written in
   reopened and kept as named sets. The window splits in two, with copy and
   move across.
 - **Ways to look at a folder:** details, list, icons in four
-  sizes, tiles, a tree in the grid, a
-  flat view of everything below, a gallery, and a disk map (a cushioned
-  treemap beside an outline). A layout can be saved for a folder and the ones
-  below it.
+  sizes and tiles, with pictures as themselves, a tree in the grid, a flat view
+  of everything below, a gallery, and a disk map (a cushioned treemap beside an
+  outline). A layout can be saved for a folder and the ones below it.
 - **A preview** of text, Markdown, pictures and bytes.
 - **Search** by name, contents, size and date, with searches that can be saved.
 - **Copies and moves in a queue** that can be paused, stopped and undone. What

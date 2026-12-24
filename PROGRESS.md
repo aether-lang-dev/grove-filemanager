@@ -1111,3 +1111,45 @@ most, which some ten thousand tagged or trashed files are past, and writes
 nothing while both copies are damaged.
 
 Specs: `spec_appstate` (4 more), `spec_recovery` (2).
+
+## Thumbnails among the icons (2026-12-24)
+
+In the icon view (but for the small ones) and in the tiles a picture is drawn
+as itself. `app/thumbs` has them made: two at a time off the window's thread,
+only for what the last drawings asked for, halved until they are near the size
+they are wanted at, and kept up to 160 MB, the longest unseen going first. One
+is known by path, size and time, so a picture that is saved again is made again.
+What cannot be read keeps its icon, and so does a file of more than 64 MB and
+anything in an archive. View > Thumbnails turns them off, and `thumbnails_at(0)`
+in a configuration.
+
+600 pictures of 1600 by 1200 scrolled through took 8.2 GB at first: aether-ui's
+decoder let go of nothing on a Mac when it was not on the window's thread, which
+the viewer has had too since it was written. With that mended, 620 MB.
+
+Specs: `spec_thumbs` (5), `spec_wall` (4 more).
+
+## Right clicks and drops tested on Windows (2026-12-24)
+
+aether-ui `a1830384` answers what is under a point in a window that is not on a
+screen, so `spec_rightclick`, `spec_dropping`, and what was left out of
+`spec_wall` and `spec_compare`, run on Windows with nobody logged on. They pass.
+Nobody has yet looked at Grove on a Windows screen.
+
+## The folders beside one, and links (2026-12-24)
+
+A right click on a segment of the path has the folders beside that one, the one
+you are in marked, and goes to the one chosen. They are read off the window's
+thread, in natural order, without the hidden ones unless those are shown, and
+of more than forty the forty nearest, with a line saying how many more there
+are. The top of a disk has none, and neither has a folder in an archive.
+
+File > Make Link puts a symbolic link beside each thing selected, "Link to
+notes.txt", and Make Hard Link another name for the same file. Both can be
+undone, which takes the link away and leaves what it is to. A link that cannot
+be made says so and is not swapped for the other kind, as the code did that had
+been there unused; on Windows a symbolic one wants Developer Mode.
+
+Specs: `spec_model` (1 more), `spec_fsops` (2), `spec_rightclick` (2).
+
+The pin is now aether-ui `a922003e`, whose decoder gives its memory back.

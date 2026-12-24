@@ -126,6 +126,8 @@ struct Shared {
     tag_cache: ptr         // path -> tags as read; emptied by every load
     folder_sizes: int      // 1 to add up what is in every folder shown
     file_icons: int        // 1 for an icon in front of every name
+    thumbnails: int        // 1 for pictures as themselves among the icons
+    thumbs: ptr            // the *thumbs.Thumbs, once a wall has been drawn
     dir_sizes: ptr         // path -> bytes, "+" after it when not all was read
     col_quiet: int         // 1 while the app is moving them itself
     columns: string[]      // the details view's, as columns.columns_text has
@@ -320,6 +322,8 @@ struct App {
     filter: int            // a ui_state_s handle, this pane's filter
     path_bar: ptr          // the *pathbar.Bar to type a path into
     after_navigate: fn     // the chrome's hook, run once a folder is under way
+    crumb_row: ui.Widget   // the bar that box is in, which is never refilled
+    crumb_made: int        // how many times it has been filled
     crumb_full: int        // the breadcrumb's middle folded open
     last_message: string   // what the last operation said
     notice: string         // the last message, kept on the status line
@@ -348,6 +352,7 @@ struct App {
     icon_size: int         // how large the second has them: 0 to 3
     wall: ptr              // the grid the icons and the tiles are in: see wall
     wall_box: ui.Widget
+    on_wall_draw: fn       // and draw what is on it again
     on_wall: fn            // the chrome's hook: make it, the first time it is wanted
     wall_float: ui.Widget
     wall_canvas: int
@@ -435,6 +440,8 @@ shared_new() -> *Shared {
     s.tag_cache = map.map_new()
     s.folder_sizes = 0
     s.file_icons = 1
+    s.thumbnails = 1
+    s.thumbs = null
     s.dir_sizes = map.map_new()
     s.columns = make([]string, 0)
     s.col_quiet = 0
@@ -565,6 +572,8 @@ app_new(path: string, shared: *Shared) -> *App {
     a.filter = 0
     a.path_bar = null
     a.after_navigate = null
+    a.crumb_row = ui.NO_WIDGET
+    a.crumb_made = 0
     a.crumb_full = 0
     a.last_message = ""
     a.browse_folder = null
@@ -582,6 +591,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.wall = null
     a.wall_box = ui.NO_WIDGET
     a.on_wall = null
+    a.on_wall_draw = null
     a.wall_float = ui.NO_WIDGET
     a.wall_canvas = 0
     a.wall_ruler = ui.NO_WIDGET

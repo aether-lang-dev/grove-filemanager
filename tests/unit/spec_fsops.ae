@@ -394,6 +394,42 @@ undoing() {
             spec.assert_str_eq(err, "", "no error")
             spec.assert_str_eq(body_of(b), "two", "and came back")
         }
+        spec.it("a link is taken away, what it is to is not") callback {
+            to = model.join(dir, fsops.link_name("sub"))
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_LINK, model.join(dir, "sub"), to, fsops.CLASH_KEEP)
+            w, err = fsops.apply(p, null)
+            if w == 0 && pathname.windows() == 1 {
+                spec.assert_contains(err, "Developer Mode", "Windows would not, and it says why")
+            } else {
+                spec.assert_str_eq(err, "", "made")
+                spec.assert_eq(fs.is_symlink(to), 1, "a symbolic one")
+                spec.assert_str_eq(body_of(model.join(to, "inside.txt")), "three", "to the folder")
+                _w2, e2 = fsops.apply(fsops.inverse(p), null)
+                spec.assert_str_eq(e2, "", "undone")
+                spec.assert_eq(fs.exists(to), 0, "the link went")
+                spec.assert_str_eq(body_of(model.join(model.join(dir, "sub"), "inside.txt")), "three", "alone")
+            }
+        }
+        spec.it("a hard link is the same file, and only of a file") callback {
+            to = model.join(dir, fsops.link_name("beta.txt"))
+            p = fsops.plan_new()
+            fsops.plan_add(p, fsops.OP_HARD_LINK, b, to, fsops.CLASH_KEEP)
+            _w, err = fsops.apply(p, null)
+            spec.assert_str_eq(err, "", "made")
+            spec.assert_eq(fs.is_symlink(to), 0, "not a symbolic one")
+            fs.write(b, "changed")
+            spec.assert_str_eq(body_of(to), "changed", "what is written to one is in the other")
+            fs.write(b, "two")
+            _w2, _e2 = fsops.apply(fsops.inverse(p), null)
+            spec.assert_eq(fs.exists(to), 0, "undone")
+            spec.assert_str_eq(body_of(b), "two", "with the file still there")
+            q = fsops.plan_new()
+            fsops.plan_add(q, fsops.OP_HARD_LINK, model.join(dir, "sub"), to, fsops.CLASH_KEEP)
+            w3, e3 = fsops.apply(q, null)
+            spec.assert_eq(w3, 0, "not of a folder")
+            spec.assert_contains(e3, "only a file", "and it says so")
+        }
         spec.it("a change of case goes back too") callback {
             p = fsops.plan_new()
             fsops.plan_add(p, fsops.OP_RENAME, a, model.join(dir, "ALPHA.txt"), fsops.CLASH_NONE)

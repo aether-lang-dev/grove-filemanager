@@ -23,15 +23,15 @@
 
 exports(
     CLASH_NONE, CLASH_REPLACE, CLASH_SKIP, CLASH_KEEP,
-    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_DELETE, ASIDE,
+    OP_COPY, OP_MOVE, OP_RENAME, OP_NEW_DIR, OP_NEW_FILE, OP_TRASH, OP_LINK, OP_HARD_LINK, OP_DELETE, ASIDE,
     OP_PACK, OP_UNPACK, plan_pack,
     Change, change_new,
     Clash, clash_new,
     Plan, plan_new, plan_add, plan_clashes, plan_resolve,
     apply, run_slice, plan_close, plan_copied, plan_total, plan_finished, plan_rest, inverse, plan_target,
     do_rename, do_new_folder, do_new_file, do_copy, do_move, do_trash,
-    do_duplicate, do_link, do_delete_permanent,
-    unique_name, trash_dir, put_back,
+    do_duplicate, do_delete_permanent,
+    unique_name, link_name, trash_dir, put_back,
     describe_plan
 )
 
@@ -55,7 +55,8 @@ const OP_RENAME = 2
 const OP_NEW_DIR = 3
 const OP_NEW_FILE = 4
 const OP_TRASH = 5
-const OP_LINK = 6
+const OP_LINK = 6          // a symbolic link to src
+const OP_HARD_LINK = 10    // another name for the file at src
 // What a file is called while it waits for another to leave its new name.
 const ASIDE = ".renaming-"
 
@@ -473,10 +474,18 @@ apply_one(p: *Plan, i: int) -> string {
         return ""
     }
     else if c.op == OP_LINK {
-        // Symbolic first, and a hard link where the filesystem will not
-        // take one.
+        // Never a hard link instead: that is not what was asked for.
         err = fs.symlink(c.src, dst)
-        if string.length(err) != 0 { err = fs.hard_link(c.src, dst) }
+        if string.length(err) != 0 {
+            err = "No link to ${pathname.leaf(c.src)} could be made here"
+            if pathname.windows() == 1 { err = "${err}: Windows asks for Developer Mode, or an administrator" }
+        }
+    }
+    else if c.op == OP_HARD_LINK {
+        k, _s, _m, _e = pathname.look(c.src)
+        if k != model.KIND_FILE { return "${pathname.leaf(c.src)} is not a file, and only a file can have a hard link" }
+        err = fs.hard_link(c.src, dst)
+        if string.length(err) != 0 { err = "No hard link to ${pathname.leaf(c.src)} could be made here" }
     }
     else if c.op == OP_MOVE && other_volume(c.src, dst) == 1 {
         if fs.exists(dst) == 1 && fs.dir_exists(dst) == 1 {
@@ -590,8 +599,12 @@ op_word(op: int) -> string {
     if op == OP_NEW_FILE { return "New file" }
     if op == OP_TRASH { return "Trash" }
     if op == OP_DELETE { return "Delete" }
+    if op == OP_HARD_LINK { return "Hard link" }
     return "Link"
 }
+
+// What a link to this is called, beside it.
+link_name(name: string) -> string { return "Link to ${name}" }
 
 // ── The operations on their own ──────────────────────────────────────
 //
@@ -668,17 +681,6 @@ do_duplicate(paths: ptr, dir: string, on_clash: int) -> (int, string) {
         src, _se = list.get_string(paths, i)
         name = pathname.leaf(src)
         plan_add(p, OP_COPY, src, model.join(dir, unique_name(dir, name)), on_clash)
-    }
-    return apply(p, null)
-}
-
-do_link(paths: ptr, destdir: string, on_clash: int) -> (int, string) {
-    p = plan_new()
-    n = list.list_size(paths)
-    for (i = 0; i < n; i++) {
-        src, _se = list.get_string(paths, i)
-        name = pathname.leaf(src)
-        plan_add(p, OP_LINK, src, model.join(destdir, name), on_clash)
     }
     return apply(p, null)
 }

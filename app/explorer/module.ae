@@ -31,7 +31,7 @@
 exports(
     explorer, Config, Cmd, cfg_new,
     start_in, window_size, show_hidden_at_start, folders_first_at, size_units_at,
-    columns_at, folder_sizes_at, file_icons_at, appearance, accent, colour_at, toolbar_at,
+    columns_at, folder_sizes_at, file_icons_at, thumbnails_at, appearance, accent, colour_at, toolbar_at,
     key, colour_rule, place, favourite, action, hide_action, rename_action,
     group_actions, action_when, apply_mods, saved_search, tab_set,
     run_explorer, expand,
@@ -141,6 +141,7 @@ struct Config {
     columns: string        // "name, size", or "" for all of them
     folder_sizes: int
     file_icons: int
+    thumbnails: int
     appearance: string     // "system", "light" or "dark"
     accent: string
     theme: string[]        // "light bars #e9dfca"
@@ -210,6 +211,7 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.columns = ""
     c.folder_sizes = 0
     c.file_icons = 1
+    c.thumbnails = 1
     c.appearance = "system"
     c.accent = "blue"
     c.theme = make([]string, 0)
@@ -331,6 +333,12 @@ folder_sizes_at(_ctx: ptr, on: int) {
 file_icons_at(_ctx: ptr, on: int) {
     c = _ctx as *Config
     c.file_icons = on
+}
+
+// 0 for pictures with the icon of one, in the icons and the tiles.
+thumbnails_at(_ctx: ptr, on: int) {
+    c = _ctx as *Config
+    c.thumbnails = on
 }
 
 size_units_at(_ctx: ptr, units: int) {
@@ -644,6 +652,7 @@ run_explorer(c: *Config) {
     app.shared.size_units = c.units
     app.shared.folder_sizes = c.folder_sizes
     app.shared.file_icons = c.file_icons
+    app.shared.thumbnails = c.thumbnails
     // Before the window, so that everything in it is made wearing it.
     looks.own_from(app.shared.look, c.theme)
     looks.look_set(app.shared.look, looks.mode_from(c.appearance), c.accent)
@@ -1071,6 +1080,7 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
             }
             app.filter_field = ff
         }
+        app.crumb_row = plainbar
         looks.dress(plainbar, "bar")
         pathbar.path_bar_list(app.path_bar as *pathbar.Bar)
 
@@ -1747,6 +1757,7 @@ rebuild_crumb(app: *session.App) {
     if app.path_bar != null { pathbar.path_bar_close(app.path_bar as *pathbar.Bar) }
     session.spot_clear(app.shared, session.SPOT_CRUMB, app)
     clear_children(box)
+    app.crumb_made = app.crumb_made + 1
     path = app.path
     if string.length(path) == 0 { return }
     root = pathname.root_of(path)
@@ -1787,6 +1798,45 @@ rebuild_crumb(app: *session.App) {
 crumb_to(app: *session.App, box: Widget, label: string, path: string) {
     b = btn(box as int, label) callback { session.navigate(app, path) }
     session.spot_add(app.shared, session.SPOT_CRUMB, app, 0, b, path)
+    ui.on_secondary_click(b) callback |_x: float, _y: float| { beside_menu(app, path) }
+}
+
+// The folders beside a segment's, under it: a right click away.
+const BESIDE = 40
+
+beside_menu(app: *session.App, path: string) {
+    if pathname.is_root(path) == 1 { return }
+    where = pathname.parent(path)
+    if inside.is_inside(where) == 1 { return }
+    here = pathname.leaf(path)
+    hidden = app.show_hidden
+    made = app.crumb_made
+    // A folder on a slow disk is not waited for by the window.
+    _job = ui.background(|| { return model.list_folder(where) as ptr }) callback |got: ptr| {
+        f = got as *model.Folder
+        names, before, after = model.siblings(f, here, hidden, BESIDE)
+        heap.free(f)
+        // Gone somewhere else meanwhile, and the segment with it.
+        if app.crumb_made != made { return }
+        s = app.shared
+        if s.right_menu == 0 { s.right_menu = ui.menu("Right click") }
+        m = s.right_menu
+        ui.menu_clear(m)
+        if before > 0 { ui.menu_item_disabled(m, "${before} more before") }
+        for (i = 0; i < names.len; i++) { beside_item(app, m, where, names[i], string.equals(names[i], here)) }
+        if after > 0 { ui.menu_item_disabled(m, "${after} more after") }
+        if names.len == 0 { ui.menu_item_disabled(m, "No folders can be read here") }
+        // Not from the segment, which going there does away with: on Linux
+        // the menu is that widget's child, and crashes once it has gone.
+        ui.menu_popup(m, app.crumb_row)
+    }
+}
+
+beside_item(app: *session.App, m: int, where: string, name: string, now: int) {
+    mark = "   "
+    if now == 1 { mark = "✓ " }
+    to = model.join(where, name)
+    ui.menu_item(m, "${mark}${name}", || { session.navigate(app, to) })
 }
 
 // The path up to and including segment `i`.
@@ -2138,6 +2188,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.flat")
     add_item(viewm, c, "view.folder_sizes")
     add_item(viewm, c, "view.file_icons")
+    add_item(viewm, c, "view.thumbnails")
     add_item(viewm, c, "view.toggle_preview")
     add_item(viewm, c, "palette.open")
     add_item(viewm, c, "view.toggle_panes")
@@ -2207,6 +2258,8 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "edit.paste")
     add_item(filem, c, "edit.copy_path")
     add_item(filem, c, "edit.duplicate")
+    add_item(filem, c, "file.link")
+    add_item(filem, c, "file.hard_link")
     ui.menu_separator(filem)
     add_item(filem, c, "file.trash")
     add_item(filem, c, "file.put_back")
@@ -2440,6 +2493,14 @@ declare_commands(c: *Config, shell: *session.Shell) {
             session.refresh(shell.right)
             session.tab_save(session.shell_active(shell))
         }))
+    register(c, "view.thumbnails", "Thumbnails", "", "View",
+        ui.command("Thumbnails", "", || {
+            sh = shell.left.shared
+            sh.thumbnails = 1 - sh.thumbnails
+            session.refresh(shell.left)
+            session.refresh(shell.right)
+            session.tab_save(session.shell_active(shell))
+        }))
     register(c, "view.group_none", "No grouping", "Cmd+Shift+G", "View",
         ui.command("No grouping", "", || { session.set_group(session.shell_active(shell), model.GROUP_NONE) }))
     register(c, "view.group_kind", "Group by kind", "", "View",
@@ -2477,6 +2538,10 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Paste", "", || { session.paste(session.shell_active(shell)) }))
     register(c, "edit.duplicate", "Duplicate", "Cmd+D", "Edit",
         ui.command("Duplicate", "", || { session.duplicate_selected(session.shell_active(shell)) }))
+    register(c, "file.link", "Make Link", "", "File",
+        ui.command("Make Link", "", || { session.link_selected(session.shell_active(shell), fsops.OP_LINK) }))
+    register(c, "file.hard_link", "Make Hard Link", "", "File",
+        ui.command("Make Hard Link", "", || { session.link_selected(session.shell_active(shell), fsops.OP_HARD_LINK) }))
     register(c, "file.new_folder", "New Folder", "Cmd+Shift+N", "File",
         ui.command("New Folder", "", || { session.new_folder(session.shell_active(shell)) }))
     register(c, "file.trash", "Move to Trash", "Cmd+Backspace", "File",
@@ -2798,7 +2863,7 @@ register_user_actions(c: *Config, shell: *session.Shell) {
 
 // ── The right click ──────────────────────────────────────────────────
 
-const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal pane.send_across | edit.cut edit.copy edit.duplicate edit.copy_path | edit.rename tools.rename edit.tag stash.add stash.take | tools.unpack tools.zip tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
+const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path | edit.rename tools.rename edit.tag stash.add stash.take | tools.unpack tools.zip tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
 const RIGHT_FOLDER = "file.new_folder edit.paste | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path | actions"
 const RIGHT_TAB = "tab.new tab.duplicate | tab.rename tab.pin tab.lock tab.freeze | tab.close tab.close_others tab.reopen"
 

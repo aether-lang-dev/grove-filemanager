@@ -114,6 +114,11 @@ but there is no way to ask, and no thumbnail at a size.
 Smallest API: `ui.image_thumbnail(path, max_px) -> string` (base64 PNG),
 cached by the toolkit with a size cap.
 
+Grove makes its own now (`app/thumbs`), from the whole picture, decoded. Two
+things a system's thumbnail would add: a camera's file has a small one in it
+that is quicker to read, and there is no asking whether a file is only in the
+cloud, so showing its folder as icons may well fetch it (not tried).
+
 ### Reveal in Finder / open with a chosen app
 
 `open_url(path)` opens with the default application only.
@@ -509,6 +514,22 @@ report. `undo_last` and `put_back_picked` are called that to stay clear.
 - **A field of one line cannot be asked for its keys.** `onkey` is for text
   areas and does nothing, without a word, on a `textfield`. `window_on_key`
   and the focus do instead (`listen`, in `explorer`).
+
+### A menu outlives what it hangs from, on Linux (2026-12-24)
+
+`menu_popup(m, anchor)` makes the menu a child of the anchor in GTK. When the
+anchor is destroyed while the menu is up, the next `menu_clear` is a crash
+(`gtk_widget_unparent` from `aether_ui_menu_clear`). Found with the menu of a
+path's segment, which choosing from it rebuilds; that menu hangs from the bar
+now. A picture's in the gallery still hangs from the picture.
+
+### A menu item has no check mark of its own (2026-12-24)
+
+The looks, the columns and the folders beside one are marked with a "✓ " at
+the front of the item's words, and three spaces before the others, because a
+menu item in aether-ui is only words. What is on or off in the View menu
+(hidden files, thumbnails, the preview) has no mark at all: those are commands,
+whose words are also the palette's. Wanted: `command_set_checked(cp, on)`.
 
 ### A label with several kinds of word in it (2026-12-23)
 

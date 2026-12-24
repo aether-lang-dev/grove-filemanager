@@ -167,7 +167,7 @@ main() {
         spec.it("on a file offers what can be done with one") callback {
             session.set_selected(a, row_named(a, "a.txt"), 1)
             spec.assert_str_eq(offered(c, sh, a, "file", 0),
-                "file.open | edit.cut edit.copy edit.duplicate edit.copy_path | edit.rename edit.tag stash.add | tools.zip tools.checksums | my.one | file.trash",
+                "file.open | edit.cut edit.copy edit.duplicate file.link edit.copy_path | edit.rename edit.tag stash.add | tools.zip tools.checksums | my.one | file.trash",
                 "no tab, no extracting, and one line between")
         }
         spec.it("offers more with a key held") callback {
