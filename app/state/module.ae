@@ -15,7 +15,7 @@ exports(
     set_message, plural, set_status, status_text, count_visible, plural_l,
     active_tab, tab_count, tab_active, tab_path_at, tab_name_at,
     tab_label_at, tab_can_close_at, tab_is_pinned_at, tab_is_locked_at,
-    tab_is_frozen_at, tab_of_search, stash_up, in_archive, keep_out, real_folder
+    tab_is_frozen_at, tab_of_search, stash_up, tag_up, in_archive, keep_out, real_folder
 )
 
 import std.string
@@ -166,6 +166,8 @@ struct Shared {
     // what the app has learned about files itself, which the disk does not
     // tell it: tags, and when something appeared
     tags: ptr              // path -> tags, where the file could not carry them
+    tagged: ptr            // path -> tags, every file with one that Grove knows of
+    tagged_new: int        // 1 when a listing showed one it did not
     tag_cache: ptr         // path -> tags as read; emptied by every load
     folder_sizes: int      // 1 to add up what is in every folder shown
     file_icons: int        // 1 for an icon in front of every name
@@ -262,6 +264,8 @@ struct Shared {
     on_shelves: fn         // the chrome's hook: one of them changed
     marks_strip: ptr       // the `each` the bookmarks are drawn by
     stash_btn: ui.Widget
+    tag_box: ui.Widget     // the sidebar's tags, and the names drawn in it
+    tag_drawn: string
     spots: ptr             // what takes a drop: a list of *dropping.Spot
     carry: ptr             // the drag under way: a *dropping.Carry
 
@@ -476,6 +480,8 @@ shared_new() -> *Shared {
     s.shell = null
     s.on_clash = null
     s.tags = map.map_new()
+    s.tagged = map.map_new()
+    s.tagged_new = 0
     s.tag_cache = map.map_new()
     s.folder_sizes = 0
     s.file_icons = 1
@@ -546,6 +552,8 @@ shared_new() -> *Shared {
     s.on_shelves = null
     s.marks_strip = null
     s.stash_btn = ui.NO_WIDGET
+    s.tag_box = ui.NO_WIDGET
+    s.tag_drawn = "-"
     s.spots = null
     s.carry = null
     s.searches = list.list_new()
@@ -855,6 +863,12 @@ stash_up(a: *App) -> int {
     return string.equals(a.folder.path, "stash")
 }
 
+// The tag this pane is showing the files of, or "". Shown the same way.
+tag_up(a: *App) -> string {
+    if a.in_results == 0 || string.starts_with(a.folder.path, "tag:") == 0 { return "" }
+    return string.substring(a.folder.path, 4, string.length(a.folder.path))
+}
+
 // ── In an archive ────────────────────────────────────────────────────
 
 // Is the folder on the screen one in an archive?
@@ -887,8 +901,10 @@ status_text(a: *App) -> string {
             x = s as *search.Search
             return "Searching… ${a.folder.count} match${plural_l(x.matches)} · ${x.files_seen} files scanned"
         }
-        if stash_up(a) == 1 {
-            held = "The stash · ${a.folder.count} item${plural(a.folder.count)}"
+        if stash_up(a) == 1 || string.length(tag_up(a)) > 0 {
+            held = "The stash"
+            if stash_up(a) == 0 { held = "Tagged ${tag_up(a)}" }
+            held = "${held} · ${a.folder.count} item${plural(a.folder.count)}"
             if string.length(a.notice) > 0 { return "${a.notice} · ${held}" }
             return held
         }

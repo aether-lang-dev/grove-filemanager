@@ -72,6 +72,7 @@ struct Saved {
     // where it landed, where it was — because a path can hold any character
     // a separator could be.
     tags: string[]
+    tagged: string[]       // the same, of every tagged file it knows of
     trashed: string[]
 
     // the searches saved while the app was open, in the same record the
@@ -123,6 +124,7 @@ saved_new() -> *Saved {
     s.closed = make([]string, 0)
     s.layouts = make([]string, 0)
     s.tags = make([]string, 0)
+    s.tagged = make([]string, 0)
     s.trashed = make([]string, 0)
     s.searches = make([]string, 0)
     s.keys = make([]string, 0)
@@ -304,6 +306,7 @@ state_read(path: string) -> *Saved {
         }
     }
     s.tags = read_strings(doc, "tags")
+    s.tagged = read_strings(doc, "tagged")
     s.trashed = read_strings(doc, "trashed")
     s.renames = read_strings(doc, "renames")
     s.encodings = read_strings(doc, "encodings")
@@ -444,6 +447,9 @@ state_write(path: string, s: *Saved) -> string {
     tags = json.arr()
     for (i = 0; i < s.tags.len; i++) { _tg = json.push(tags, json.str(s.tags[i])) }
     _tgs = json.set(root, "tags", tags)
+    tagged = json.arr()
+    for (i = 0; i < s.tagged.len; i++) { _td = json.push(tagged, json.str(s.tagged[i])) }
+    _tds = json.set(root, "tagged", tagged)
     trashed = json.arr()
     for (i = 0; i < s.trashed.len; i++) { _tr = json.push(trashed, json.str(s.trashed[i])) }
     _trs = json.set(root, "trashed", trashed)

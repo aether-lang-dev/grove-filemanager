@@ -1342,3 +1342,24 @@ Specs: `spec_raster`, and `spec_icons` in both places.
 aether-ui `a9e3fc0b` the same evening: **a short list fills its pane**, with the
 scroll bar at the foot of it. The case in `spec_window` that had been skipped since
 the start is on, and passes.
+
+## Tags in the sidebar, and off again (2026-12-24)
+
+- **The tags in use are in the sidebar**, each with a dot of its chip's colour. A
+  click shows every file that has it, from any folder, as the stash is shown, so
+  everything that works on files works there; another click puts the folder back.
+  Files dropped on a tag get it.
+- **A tag comes off**: Take a Tag Off… in the Edit menu, and in a right click on
+  something that has one, with the likely tag filled in. Until now one could only be
+  put on. Several can be typed at once, "work, red".
+- A tag is on the file, so nobody has a list of them. Grove keeps one of the files it
+  tagged or has seen tagged in a listing, follows them through a rename, a move and
+  the trash, and asks the disk again before showing them. One that has gone is
+  forgotten, unless its folder has gone too, which may be a disk that is unplugged.
+- **Each disk has a bar** of how full it is. One that will not say has none (all of
+  them on Windows, until **[4205]**).
+
+Not done: tagging is not something Undo takes back.
+
+Specs: `spec_tagging`, and the parts without a window in `spec_model`, `spec_drives`
+and `spec_appstate`.

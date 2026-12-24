@@ -832,6 +832,10 @@ run_explorer(c: *Config) {
                             }
                             _fw = ui.fill_width(stashrow)
                             session.spot_add(app.shared, session.SPOT_STASH, null, 0, stashrow, "")
+                            // The tags in use, once there are any.
+                            tagbox = vstack(3) { }
+                            _ft = ui.fill_width(tagbox)
+                            app.shared.tag_box = tagbox
                             divider()
                             text("This computer") { font_bold() }
                             drives_section(shell)
@@ -1225,9 +1229,23 @@ begin_tag_name(app: *session.App) {
     ui.focus(app.shared.name_field)
 }
 
+begin_untag_name(app: *session.App) {
+    if app.shared.name_bar == ui.NO_WIDGET { return }
+    if session.selected_count(app) == 0 { session.set_message(app, "Select what to take a tag off first"); return }
+    app.shared.name_action = 11
+    app.shared.name_row = -1
+    if app.shared.name_label != ui.NO_WIDGET {
+        ui.set_text(app.shared.name_label, "Take off the tag")
+    }
+    ui.set_text(app.shared.name_field, session.tag_of_picked(app))
+    ui.set_hidden(app.shared.name_bar, 0)
+    ui.focus(app.shared.name_field)
+}
+
 begin_search_name(app: *session.App) {
     if app.shared.name_bar == ui.NO_WIDGET { return }
     if session.stash_up(app) == 1 { session.set_message(app, "The stash is kept without saving"); return }
+    if string.length(session.tag_up(app)) > 0 { session.set_message(app, "A tag is in the sidebar already"); return }
     app.shared.name_action = 3
     app.shared.name_row = -1
     if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Save this search as") }
@@ -1250,6 +1268,8 @@ commit_name(app: *session.App, typed: string) {
         add_search_item(app, typed, session.saved_search_count(app) - 1)
     } else if app.shared.name_action == 4 {
         session.tag_selection(app, typed)
+    } else if app.shared.name_action == 11 {
+        session.untag_selection(app, typed)
     } else if app.shared.name_action == 5 {
         session.bookmark_rename(app, app.shared.name_row, typed)
     } else if app.shared.name_action == 6 {
@@ -1290,6 +1310,7 @@ fill_selection_menu(c: *Config, shell: *session.Shell) {
     add_item(editm, c, "selection.unlike")
     add_item(editm, c, "edit.clear_selection")
     add_item(editm, c, "edit.tag")
+    add_item(editm, c, "edit.untag")
     ui.menu_separator(editm)
     add_item(editm, c, "stash.add")
     add_item(editm, c, "stash.show")
@@ -1624,6 +1645,9 @@ refresh_shelves(shell: *session.Shell) {
     s = shell.shared
     session.stash_fill(shell.left)
     session.stash_fill(shell.right)
+    session.tag_fill(shell.left)
+    session.tag_fill(shell.right)
+    draw_tags(shell)
     session.spot_clear(s, session.SPOT_MARK, null)
     if s.marks_strip != null { each_update(s.marks_strip, keeping.shelf_shown(s.bookmarks)) }
     if s.stash_btn != ui.NO_WIDGET {
@@ -1632,6 +1656,41 @@ refresh_shelves(shell: *session.Shell) {
         if n == 0 { label = "Stash: empty" }
         ui.set_button_label(s.stash_btn, label)
     }
+}
+
+// The tags in the sidebar: a dot of the colour its chips have, and the name.
+// Drawn again only when there is another name or one fewer.
+draw_tags(shell: *session.Shell) {
+    s = shell.shared
+    s.tagged_new = 0
+    if s.tag_box == ui.NO_WIDGET { return }
+    names = session.tag_names(s)
+    now = keeping.said(names, ",")
+    if string.equals(now, s.tag_drawn) == 1 { return }
+    s.tag_drawn = now
+    session.spot_clear(s, session.SPOT_TAG, null)
+    ui.clear_children(s.tag_box)
+    ui.set_hidden(s.tag_box, 0)
+    if names.len == 0 { ui.set_hidden(s.tag_box, 1); return }
+    divider(s.tag_box as int)
+    _h = ui.style_font_bold(ui.text(s.tag_box as int, "Tags"))
+    for (i = 0; i < names.len; i++) { tag_row(shell, s.tag_box as int, names[i]) }
+}
+
+tag_row(shell: *session.Shell, parent: int, name: string) {
+    c = looks.tag_rgb(model.tag_colour(name))
+    row = hstack(parent, 0) {
+        height(SIDE_ROW)
+        dot = text("●")
+        _c = ui.style_text_color(dot, ((c / 65536) % 256) / 255.0, ((c / 256) % 256) / 255.0, (c % 256) / 255.0)
+        b = btn(short_name(name)) callback { session.tag_show(session.shell_active(shell), name) }
+        side_button(b)
+        tooltip(b as int, "Everything tagged ${name}")
+        rest = hstack(0) { weight(1) height(SIDE_ROW) }
+        _k = ui.on_click(rest) callback { session.tag_show(session.shell_active(shell), name) }
+    }
+    _fw = ui.fill_width(row)
+    session.spot_add(shell.shared, session.SPOT_TAG, null, 0, row, name)
 }
 
 begin_group_name(app: *session.App) {
@@ -1665,6 +1724,7 @@ struct Shown {
     box: Widget
     list: drives.Drive[]
     notes: ui.Widget[]     // what each says of its room
+    bars: ui.Widget[]      // and shows of it
     asking: int
 }
 
@@ -1678,6 +1738,7 @@ drives_section(shell: *session.Shell) {
     _fw = ui.fill_width(d.box)
     d.list = make([]drives.Drive, 0)
     d.notes = make([]ui.Widget, 0)
+    d.bars = make([]ui.Widget, 0)
     d.asking = 0
     drives_draw(shell, d, drives.drives_now())
     _t = ui.timer(DRIVES_MS, || { drives_ask(shell, d) })
@@ -1705,15 +1766,22 @@ drives_draw(shell: *session.Shell, d: *Shown, now: drives.Drive[]) {
         session.spot_clear(shell.shared, session.SPOT_DRIVE, null)
         ui.clear_children(d.box)
         d.notes = make([]ui.Widget, now.len)
+        d.bars = make([]ui.Widget, now.len)
         for (i = 0; i < now.len; i++) {
             place_row(shell, d.box as int, short_name(now[i].name), now[i].path, session.SPOT_DRIVE)
+            d.bars[i] = progressbar(d.box as int, drives.drive_full(now[i]))
+            // One that will not say has no bar, rather than an empty one.
+            if now[i].total == 0 { ui.set_hidden(d.bars[i], 1) }
             d.notes[i] = ui.text(d.box as int, drive_says(now[i]))
             _s = ui.style_font_size(d.notes[i], 11.0)
         }
     } else {
         for (i = 0; i < now.len; i++) {
             says = drive_says(now[i])
-            if string.equals(says, drive_says(d.list[i])) == 0 { ui.set_text(d.notes[i], says) }
+            if string.equals(says, drive_says(d.list[i])) == 0 {
+                ui.set_text(d.notes[i], says)
+                _p = ui.set_progress(d.bars[i], drives.drive_full(now[i]))
+            }
         }
     }
     d.list = now
@@ -2725,6 +2793,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
         }))
     register(c, "edit.tag", "Tag Selection…", "", "Edit",
         ui.command("Tag Selection…", "", || { begin_tag_name(session.shell_active(shell)) }))
+    register(c, "edit.untag", "Take a Tag Off…", "", "Edit",
+        ui.command("Take a Tag Off…", "", || { begin_untag_name(session.shell_active(shell)) }))
     register(c, "edit.rename", "Rename", "F2", "Edit",
         ui.command("Rename", "", || { begin_rename(session.shell_active(shell)) }))
 
@@ -2969,7 +3039,7 @@ register_user_actions(c: *Config, shell: *session.Shell) {
 
 // ── The right click ──────────────────────────────────────────────────
 
-const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path | edit.rename tools.rename edit.tag stash.add stash.take | tools.unpack tools.zip tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
+const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path | edit.rename tools.rename edit.tag edit.untag stash.add stash.take | tools.unpack tools.zip tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
 const RIGHT_FOLDER = "file.new_folder file.new_file edit.paste | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path | actions"
 const RIGHT_TAB = "tab.new tab.duplicate | tab.rename tab.pin tab.lock tab.freeze | tab.close tab.close_others tab.reopen"
 
@@ -2996,6 +3066,7 @@ suits(shell: *session.Shell, a: *session.App, id: string) -> int {
     if string.equals(id, "tools.rename") == 1 && n < 2 { return 0 }
     if string.equals(id, "tools.compare") == 1 && (n != 2 || k != model.KIND_FILE) { return 0 }
     if string.equals(id, "tools.checksums") == 1 && k == model.KIND_DIR { return 0 }
+    if string.equals(id, "edit.untag") == 1 && string.length(session.tag_of_picked(a)) == 0 { return 0 }
     if string.equals(id, "stash.add") == 1 && session.stash_up(a) == 1 { return 0 }
     if string.equals(id, "stash.take") == 1 && session.stash_up(a) == 0 { return 0 }
     if string.equals(id, "file.put_back") == 1 && string.equals(a.path, fsops.trash_dir()) == 0 { return 0 }
@@ -3478,6 +3549,7 @@ render_waiting(s: *session.Shared, i: int, parent: Widget) {
 // name being typed.
 watch_tick(shell: *session.Shell) {
     s = shell.shared
+    if s.tagged_new == 1 && session.dragging(s) == 0 { draw_tags(shell) }
     busy = 0
     if session.lanes_busy(s) > 0 || session.dragging(s) == 1 { busy = 1 }
     f = ui.focused_widget()

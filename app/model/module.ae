@@ -32,7 +32,7 @@ exports(
     size_band, size_band_index, size_band_name, date_rank, group_of, kind_label,
     Row, row_new, ViewOpts, view_opts_new, passes_filter, build_rows,
     ColourRule, colour_rule_new, colour_for,
-    tag_colour, tag_first,
+    tag_colour, tag_first, tags_have, tags_add, tags_without, tags_gather,
     Kid, build_tree_rows,
     COL_NAME, COL_SIZE, COL_KIND, COL_MTIME, COL_EXT, COL_HIDDEN, COL_MODE, mode_text
 )
@@ -427,6 +427,61 @@ tag_first(tags: string) -> string {
     return string.substring(tags, 0, j)
 }
 
+// Is it one of them?
+tags_have(tags: string, name: string) -> int {
+    return string.contains(",${tags},", ",${name},")
+}
+
+// With what was typed added, "work" or "work, red", none of them twice.
+tags_add(tags: string, typed: string) -> string {
+    now = string.concat(tags, "")
+    parts = string.split(typed, ",")
+    for (i = 0; i < string.string_array_size(parts); i++) {
+        t = string.trim(string.string_array_get(parts, i))
+        if string.length(t) == 0 || tags_have(now, t) == 1 { continue }
+        if string.length(now) == 0 { now = string.concat(t, "") } else { now = "${now},${t}" }
+    }
+    return now
+}
+
+// Without what was typed, the rest in their order.
+tags_without(tags: string, typed: string) -> string {
+    off = tags_add("", typed)
+    now = ""
+    parts = string.split(tags, ",")
+    for (i = 0; i < string.string_array_size(parts); i++) {
+        t = string.string_array_get(parts, i)
+        if tags_have(off, t) == 0 { now = tags_add(now, t) }
+    }
+    return now
+}
+
+// Names in natural order, with those of one more file put in.
+tags_gather(names: string[], tags: string) -> string[] {
+    parts = string.split(tags, ",")
+    for (i = 0; i < string.string_array_size(parts); i++) {
+        t = string.string_array_get(parts, i)
+        if string.length(t) == 0 { continue }
+        at = 0
+        same = 0
+        while at < names.len && same == 0 {
+            c = natural_cmp(names[at], t, 1)
+            // "Work" and "work" are two tags, side by side.
+            if c == 0 { c = string.compare(names[at], t) }
+            if c == 0 { same = 1 }
+            if c >= 0 { break }
+            at = at + 1
+        }
+        if same == 1 { continue }
+        more = make([]string, names.len + 1)
+        for (k = 0; k < at; k++) { more[k] = names[k] }
+        more[at] = string.concat(t, "")
+        for (k = at; k < names.len; k++) { more[k + 1] = names[k] }
+        names = more
+    }
+    return names
+}
+
 // Fill a folder the CALLER already owns. `list_folder` hands back a fresh
 // one, which is right for a spec and wrong for a worker: a result crosses
 // the thread boundary as a borrowed pointer, and the app must keep it. So
@@ -533,8 +588,14 @@ tag_read(path: string) -> string {
     return v
 }
 
-// 1 when the file took them, 0 when it would not.
+// 1 when the file took them, 0 when it would not. None at all leaves no
+// attribute behind.
 tag_write(path: string, tags: string) -> int {
+    if string.length(tags) == 0 {
+        _r, gone, _g = fs.removexattr(path, TAG_ATTR)
+        if gone == fs.KIND_OK { return 1 }
+        return 0
+    }
     _n, kind, _e = fs.setxattr(path, TAG_ATTR, string.bytes(tags))
     if kind == fs.KIND_OK { return 1 }
     return 0

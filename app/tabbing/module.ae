@@ -30,7 +30,7 @@ import keeping
 import inside
 import state (
     Shell,
-    App, set_message, set_status, status_text, tab_path_at, stash_up
+    App, set_message, set_status, status_text, tab_path_at, stash_up, tag_up
 )
 import listing (
     load, refresh, rebuild, layout_record
@@ -185,6 +185,7 @@ show_banner(a: *App) {
         ui.set_hidden(a.res_bar, 0)
         if a.res_label != ui.NO_WIDGET {
             if stash_up(a) == 1 { ui.set_text(a.res_label, "The stash") }
+            else if string.length(tag_up(a)) > 0 { ui.set_text(a.res_label, "Tagged ${tag_up(a)}") }
             else { ui.set_text(a.res_label, "Search results · ${a.res_query}") }
         }
     } else {
@@ -589,6 +590,7 @@ tab_save(a: *App) {
         s.theme = looks.own_flat(a.shared.look)
     }
     s.tags = pairs_of(a.shared.tags)
+    s.tagged = pairs_of(a.shared.tagged)
     s.trashed = pairs_of(a.shared.trashed)
     nsearches = saved_search_count(a)
     s.searches = make([]string, nsearches)
@@ -670,6 +672,7 @@ memory_restore(a: *App) {
     a.shared.kept_keys = saved.keys
     if saved.sidebar >= 0 { a.shared.sidebar = saved.sidebar }
     pairs_into(a.shared.tags, saved.tags)
+    pairs_into(a.shared.tagged, saved.tagged)
     pairs_into(a.shared.trashed, saved.trashed)
     // The sets come back with their own names and their paths. The names
     // their tabs wore are not kept — a set is a name and a list of

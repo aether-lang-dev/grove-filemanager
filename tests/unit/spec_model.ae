@@ -528,6 +528,27 @@ prefix_specs() {
             _e = fs.rename(p, q)
             spec.assert_str_eq(model.tag_read(q), "red,work", "moved by something that is not Grove")
             spec.assert_eq(model.tag_write(join(dir, "nowhere"), "red"), 0, "a file that is not there takes none")
+            spec.assert_eq(model.tag_write(q, ""), 1, "all of them off")
+            _v, kind, _x = fs.getxattr(q, "dev.aether-lang.grove.tags")
+            spec.assert_true(kind != fs.KIND_OK, "and nothing left on the file")
+        }
+        spec.it("are added and taken off by name") callback {
+            spec.assert_str_eq(model.tags_add("", " work , red,"), "work,red", "as they were typed")
+            spec.assert_str_eq(model.tags_add("work", "red,work"), "work,red", "none twice")
+            spec.assert_str_eq(model.tags_add("work", " , "), "work", "nothing typed adds nothing")
+            spec.assert_str_eq(model.tags_without("a,red,b", "red"), "a,b", "from the middle")
+            spec.assert_str_eq(model.tags_without("red", "red, b"), "", "the last one")
+            spec.assert_str_eq(model.tags_without("reddish", "red"), "reddish", "a whole name, not a part")
+            spec.assert_eq(model.tags_have("work,reddish", "red"), 0, "nor found by a part")
+        }
+        spec.it("are gathered in order, once each") callback {
+            all = make([]string, 0)
+            all = model.tags_gather(all, "work,b10")
+            all = model.tags_gather(all, "b2,work")
+            all = model.tags_gather(all, "")
+            all = model.tags_gather(all, "Work")
+            spec.assert_eq(all.len, 4, "four names")
+            spec.assert_str_eq("${all[0]} ${all[1]} ${all[2]} ${all[3]}", "b2 b10 Work work", "as names sort")
         }
     }
     fs.remove_tree(dir)

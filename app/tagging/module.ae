@@ -1,0 +1,179 @@
+// tagging — tags put on files and taken off them, and every file with one.
+//
+// A tag is on the file itself, so nothing but the disk can say for certain
+// who has one, and a disk is slow to ask. Grove remembers where it gave or
+// saw a tag, follows those files as it moves them, and looks at each again
+// before showing it. A file tagged by another copy of Grove is known here
+// once it has been seen in a listing.
+//
+// On the screen a tag is a list of results like the stash's, so everything
+// that works on files works on it.
+
+exports(
+    tag_selection, tag_paths, untag_selection, tag_names, tag_show, tag_fill,
+    tag_of_picked
+)
+
+import std.list
+import std.map
+import std.string
+import pathname
+import model
+import fsops
+import state (
+    App, Shared, set_message, plural, selected_paths, keep_out, tag_up,
+    set_status, status_text
+)
+import listing (rebuild, refresh, reload, tags_for)
+import tabbing (tab_save)
+import jobs (shelves_changed)
+import shelving (list_open, list_fill, list_close)
+
+// ── On and off ───────────────────────────────────────────────────────
+
+// "red" or "red, work", on everything selected.
+tag_selection(a: *App, typed: string) {
+    if list.list_size(selected_paths(a)) == 0 { set_message(a, "Nothing selected to tag"); return }
+    tag_paths(a, selected_paths(a), typed)
+}
+
+tag_paths(a: *App, paths: ptr, typed: string) {
+    if string.length(model.tags_add("", typed)) == 0 || keep_out(a) == 1 { return }
+    n = 0
+    for (i = 0; i < list.list_size(paths); i++) {
+        p, _e = list.get_string(paths, i)
+        now = tags_for(a, p)
+        n = n + put(a, p, now, model.tags_add(now, typed))
+    }
+    if n == 0 { set_message(a, "Tagged ${model.tags_add("", typed)} already"); return }
+    settle(a)
+    set_message(a, "Tagged ${n} item${plural(n)}")
+}
+
+untag_selection(a: *App, typed: string) {
+    if string.length(model.tags_add("", typed)) == 0 || keep_out(a) == 1 { return }
+    paths = selected_paths(a)
+    n = 0
+    for (i = 0; i < list.list_size(paths); i++) {
+        p, _e = list.get_string(paths, i)
+        now = tags_for(a, p)
+        n = n + put(a, p, now, model.tags_without(now, typed))
+    }
+    if n == 0 { set_message(a, "Nothing selected is tagged ${string.trim(typed)}"); return }
+    settle(a)
+    set_message(a, "Took ${string.trim(typed)} off ${n} item${plural(n)}")
+}
+
+// One file's tags, from `was` to `now`: 1 when they are different. A place
+// that takes none — some network and FAT volumes, a file that is not ours to
+// change — has them kept in the app's own state, by path.
+put(a: *App, path: string, was: string, now: string) -> int {
+    if string.equals(was, now) == 1 { return 0 }
+    s = a.shared
+    p = string.concat(path, "")
+    if map.map_has(s.tags, p) == 1 { map.map_remove(s.tags, p) }
+    if model.tag_write(p, now) == 0 && string.length(now) > 0 { map.map_put(s.tags, p, now) }
+    map.map_put(s.tag_cache, p, now)
+    if string.length(now) > 0 { map.map_put(s.tagged, p, now) }
+    else if map.map_has(s.tagged, p) == 1 { map.map_remove(s.tagged, p) }
+    return 1
+}
+
+settle(a: *App) {
+    tab_save(a)
+    shelves_changed(a)
+    if a.in_results == 1 && string.length(tag_up(a)) > 0 { return }
+    // It may belong in another group now.
+    if a.opts.group == model.GROUP_TAG { rebuild(a); return }
+    refresh(a)
+    set_status(a, status_text(a))
+}
+
+// The tag to offer to take off: the one being looked at, or the first of the
+// first file selected that has any.
+tag_of_picked(a: *App) -> string {
+    up = tag_up(a)
+    if string.length(up) > 0 { return up }
+    paths = selected_paths(a)
+    for (i = 0; i < list.list_size(paths); i++) {
+        p, _e = list.get_string(paths, i)
+        t = model.tag_first(tags_for(a, p))
+        if string.length(t) > 0 { return t }
+    }
+    return ""
+}
+
+// ── Every file with one ──────────────────────────────────────────────
+
+// The names in use, in order. What is in the trash does not keep a name up.
+tag_names(s: *Shared) -> string[] {
+    out = make([]string, 0)
+    n = map.map_size(s.tagged)
+    keys, _k = map.keys(s.tagged)
+    for (i = 0; i < n; i++) {
+        k = map.keys_get(keys, i)
+        if in_trash(k) == 1 { continue }
+        v, _v = map.get_string(s.tagged, k)
+        out = model.tags_gather(out, v)
+    }
+    map.map_keys_free(keys)
+    return out
+}
+
+in_trash(path: string) -> int {
+    return string.starts_with(path, "${fsops.trash_dir()}/")
+}
+
+// Show what has it, or put the folder back when it is showing.
+tag_show(a: *App, name: string) {
+    if string.equals(tag_up(a), name) == 1 { list_close(a); reload(a); return }
+    have = with_tag(a, name)
+    if list.list_size(have) == 0 {
+        set_message(a, "Nothing is tagged ${name} now")
+        tab_save(a)
+        shelves_changed(a)
+        return
+    }
+    list_open(a, "tag:${name}", name)
+    tab_save(a)
+    shelves_changed(a)
+}
+
+// Onto the screen of a pane that is showing one.
+tag_fill(a: *App) {
+    name = tag_up(a)
+    if string.length(name) == 0 { return }
+    have = with_tag(a, string.concat(name, ""))
+    if list.list_size(have) == 0 { list_close(a); return }
+    list_fill(a, have)
+}
+
+// The files that have it, each asked again. One that has gone is forgotten,
+// unless the folder it was in has gone too: that may be a disk that is not
+// plugged in.
+with_tag(a: *App, name: string) -> ptr {
+    s = a.shared
+    out = list.list_new()
+    known = list.list_new()
+    n = map.map_size(s.tagged)
+    keys, _k = map.keys(s.tagged)
+    for (i = 0; i < n; i++) {
+        v, _v = map.get_string(s.tagged, map.keys_get(keys, i))
+        if model.tags_have(v, name) == 1 { list.list_add(known, string.concat(map.keys_get(keys, i), "")) }
+    }
+    map.map_keys_free(keys)
+    for (i = 0; i < n && i < list.list_size(known); i++) {
+        p, _p = list.get_string(known, i)
+        if in_trash(p) == 1 { continue }
+        _kind, _size, _when, err = pathname.look(p)
+        if string.length(err) > 0 {
+            _k2, _s2, _w2, away = pathname.look(pathname.parent(p))
+            if string.length(away) == 0 { map.map_remove(s.tagged, p) }
+            continue
+        }
+        // As it is on the disk now, whatever was read before.
+        if map.map_has(s.tag_cache, p) == 1 { map.map_remove(s.tag_cache, p) }
+        if model.tags_have(tags_for(a, p), name) == 1 { list.list_add(out, p) }
+    }
+    return out
+}

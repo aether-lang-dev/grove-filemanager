@@ -14,7 +14,7 @@ import search
 import tabs
 import state (
     App, clear_selection, set_status, status_text, plural_l, active_tab,
-    tab_of_search, stash_up
+    tab_of_search, stash_up, tag_up
 )
 import listing (
     rebuild, end_results, reload
@@ -194,6 +194,7 @@ stop_search(a: *App) {
 close_results(a: *App) {
     if a.in_results == 0 { return }
     stash = stash_up(a)
+    if string.length(tag_up(a)) > 0 { stash = 1 }
     end_results(a)
     clear_selection(a)
     a.cursel = -1

@@ -1,7 +1,7 @@
 // drives — the disks a person would go to, and how full each is. No window
 // in it; what the machine has mounted is read here and drawn by the explorer.
 
-exports(Drive, drive_wanted, drives_among, drives_now, drives_same, drive_name)
+exports(Drive, drive_wanted, drives_among, drives_now, drives_same, drive_name, drive_full)
 
 import std.string
 import std.fs
@@ -12,6 +12,12 @@ struct Drive {
     name: string       // what a person calls it
     total: long        // in kilobytes
     free: long
+}
+
+// How full it is, from 0 to 1. One that does not say is not shown as full.
+drive_full(v: Drive) -> float {
+    if v.total <= 0 || v.free < 0 || v.free > v.total { return 0.0 }
+    return ((v.total - v.free) as float) / (v.total as float)
 }
 
 // The root, and what a person has plugged in or connected to: under /Volumes

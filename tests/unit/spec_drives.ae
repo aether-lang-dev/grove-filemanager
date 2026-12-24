@@ -33,6 +33,14 @@ main() {
             spec.assert_str_eq(joined(drives.drives_among(l)), "/ /Volumes/A /Volumes/AB ", "a name that only starts the same is its own")
             spec.assert_eq(drives.drive_wanted("/Volumes/"), 0, "the folder they are in is not one")
         }
+        spec.it("are as full as they are") callback {
+            v = drives.Drive { path: "/", name: "/", total: 400, free: 100 }
+            spec.assert_true(drives.drive_full(v) == 0.75, "three quarters")
+            v.free = 0
+            spec.assert_true(drives.drive_full(v) == 1.0, "to the brim")
+            v.total = 0
+            spec.assert_true(drives.drive_full(v) == 0.0, "one that does not say")
+        }
         spec.it("are read from the machine, the root first among them") callback {
             now = drives.drives_now()
             spec.assert_true(now.len >= 1, "there is one")

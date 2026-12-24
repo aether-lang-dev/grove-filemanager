@@ -13,7 +13,7 @@ exports(
     Look, look_new, look_wear, look_set, look_refresh, dress, tool_ink,
     FOLLOW, LIGHT, DARK, mode_name, mode_from,
     ACCENTS, accent_name, accent_rgb, mix, hex,
-    cell_plain, cell_group, cell_selected, cell_drop, cell_chip,
+    cell_plain, cell_group, cell_selected, cell_drop, cell_chip, tag_rgb,
     cell_bad, cell_good, cell_band, cell_faint, cell_changed, cell_gone,
     cell_added, cell_blank, page_ink,
     PARTS, part_name, part_from, part_rgb, part_set, own_flat, own_from,
@@ -382,8 +382,8 @@ cell_drop(k: *Look) -> string {
     return "background: ${hex(accent_rgb(k.accent))}; color: #ffffff"
 }
 
-// A tag's chip: the same tint of the same colour, on either ground.
-cell_chip(k: *Look, which: int) -> string {
+// A tag's own colour, by its number.
+tag_rgb(which: int) -> int {
     c = 0x0ea5e9
     if which == 0 { c = 0x3b82f6 }
     if which == 1 { c = 0x22c55e }
@@ -391,6 +391,12 @@ cell_chip(k: *Look, which: int) -> string {
     if which == 3 { c = 0xef4444 }
     if which == 4 { c = 0xa855f7 }
     if which == 5 { c = 0xf97316 }
+    return c
+}
+
+// A tag's chip: the same tint of the same colour, on either ground.
+cell_chip(k: *Look, which: int) -> string {
+    c = tag_rgb(which)
     pct = 18
     if k.dark == 1 { pct = 35 }
     return "background: ${hex(mix(c, ground(k), pct))}"

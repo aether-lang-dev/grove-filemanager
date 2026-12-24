@@ -39,7 +39,7 @@ import wall
 import state (
     NCOLS, C_NAME, App, entry_at, is_selected, set_selected, clear_selection,
     set_message, set_status, status_text, count_visible, active_tab,
-    tab_label_at, stash_up, in_archive
+    tab_label_at, stash_up, tag_up, in_archive
 )
 
 // ── Loading ──────────────────────────────────────────────────────────
@@ -445,6 +445,15 @@ tags_for(a: *App, path: string) -> string {
         t = k
     }
     map.map_put(a.shared.tag_cache, path, t)
+    // What has one is remembered, for the sidebar to find it by.
+    known, _n = map.get_string(a.shared.tagged, path)
+    if string.length(t) > 0 && string.equals(known, t) == 0 {
+        map.map_put(a.shared.tagged, path, t)
+        a.shared.tagged_new = 1
+    } else if string.length(t) == 0 && map.map_has(a.shared.tagged, path) == 1 {
+        map.map_remove(a.shared.tagged, path)
+        a.shared.tagged_new = 1
+    }
     return t
 }
 
@@ -1192,8 +1201,9 @@ open_cursor(a: *App) {
 // other — and there is no new history entry either, because the folder did
 // not change and there is nowhere new to come back from.
 reload(a: *App) {
-    // The stash is its own to fill, and stays up while it is worked on.
-    if stash_up(a) == 1 {
+    // The stash is its own to fill, and stays up while it is worked on. So
+    // is a tag's list.
+    if stash_up(a) == 1 || string.length(tag_up(a)) > 0 {
         if a.shared.on_shelves != null { call(a.shared.on_shelves, a) }
         return
     }

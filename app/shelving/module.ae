@@ -12,7 +12,7 @@ exports(
     bookmark_add, bookmark_go, bookmark_remove, bookmark_rename, bookmark_move,
     bookmark_group, bookmark_tabs,
     stash_add, stash_take, stash_clear, stash_show, stash_fill, stash_bring,
-    stash_paths, bring, pick_save, pick_restore, pick_forget
+    stash_paths, bring, list_open, list_fill, list_close, pick_save, pick_restore, pick_forget
 )
 
 import std.fs
@@ -186,23 +186,14 @@ stash_clear(a: *App) {
 // Show it, or put the folder back when it is showing.
 stash_show(a: *App) {
     // Listed again: something may have been copied in behind it.
-    if stash_up(a) == 1 { close(a); reload(a); return }
+    if stash_up(a) == 1 { list_close(a); reload(a); return }
     gone = prune(a)
     if keeping.shelf_count(a.shared.stash) == 0 {
         set_message(a, "The stash is empty")
         if gone > 0 { kept(a) }
         return
     }
-    end_results(a)
-    a.browse_folder = a.folder
-    // A search still delivering to this pane is an older one now.
-    a.search_id = a.search_id + 1
-    a.in_results = 1
-    a.res_query = "the stash"
-    a.folder = model.folder_new("stash")
-    t = active_tab(a)
-    if t != null { t.search_folder = a.folder; t.in_results = 1 }
-    a.notice = ""
+    list_open(a, "stash", "the stash")
     kept(a)
     if gone > 0 { set_message(a, "${gone} that had gone left the stash") }
 }
@@ -213,11 +204,34 @@ stash_fill(a: *App) {
     _g = prune(a)
     s = a.shared.stash
     n = keeping.shelf_count(s)
-    if n == 0 { close(a); return }
+    if n == 0 { list_close(a); return }
+    paths = list.list_new()
+    for (i = 0; i < n; i++) { list.list_add(paths, string.concat(keeping.shelf_path(s, i), "")) }
+    list_fill(a, paths)
+}
+
+// ── A list of files from anywhere, as results ────────────────────────
+
+// Made ready, with nothing in it yet. `id` is what its folder has for a path.
+list_open(a: *App, id: string, query: string) {
+    end_results(a)
+    a.browse_folder = a.folder
+    // A search still delivering to this pane is an older one now.
+    a.search_id = a.search_id + 1
+    a.in_results = 1
+    a.res_query = string.concat(query, "")
+    a.folder = model.folder_new(id)
+    t = active_tab(a)
+    if t != null { t.search_folder = a.folder; t.in_results = 1 }
+    a.notice = ""
+}
+
+list_fill(a: *App, paths: ptr) {
+    n = list.list_size(paths)
     f = a.folder
     f.entries = make([]model.Entry, n)
     for (i = 0; i < n; i++) {
-        path = keeping.shelf_path(s, i)
+        path, _p = list.get_string(paths, i)
         k, size, mtime, _e = pathname.look(path)
         e = model.entry_blank()
         e.name = string.concat(pathname.leaf(path), "")
@@ -242,7 +256,7 @@ stash_fill(a: *App) {
     set_status(a, status_text(a))
 }
 
-close(a: *App) {
+list_close(a: *App) {
     end_results(a)
     clear_selection(a)
     a.cursel = -1
