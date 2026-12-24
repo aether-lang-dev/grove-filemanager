@@ -105,7 +105,7 @@ look_specs() {
     uidriver.wait_server()
     spec.describe(fw, "the look") {
         spec.it("goes dark, all of it, and back") callback {
-            uidriver.menu_activate_item("   Dark")
+            uidriver.menu_activate_item("Dark")
             sleep(500)
             cell = grid_up("notes.txt")
             spec.assert_str_eq(colour(cell, "bg"), "#1e2023", "a cell's ground")
@@ -121,7 +121,7 @@ look_specs() {
             uidriver.click_widget(uidriver.widget_id_last_of("button", "Cancel"))
             sleep(400)
             uidriver.window_key("Primary+Shift+D")
-            uidriver.menu_activate_item("   Light")
+            uidriver.menu_activate_item("Light")
             sleep(500)
             cell = grid_up("notes.txt")
             spec.assert_str_eq(colour(cell, "bg"), "#ffffff", "light again")
@@ -129,7 +129,7 @@ look_specs() {
             spec.assert_str_eq(colour(grid_up("data.log"), "fg"), "#6b7280", "the rule as well")
         }
         spec.it("is as the system is, and follows it") callback {
-            uidriver.menu_activate_item("   As the System")
+            uidriver.menu_activate_item("As the System")
             uidriver.post_ok("/appearance?dark=1", "the system goes dark")
             sleep(500)
             spec.assert_str_eq(colour(grid_up("notes.txt"), "bg"), "#1e2023", "so does this")
@@ -141,7 +141,7 @@ look_specs() {
             uidriver.click_widget(grid_up("notes.txt"))
             sleep(300)
             was = colour(grid_up("notes.txt"), "bg")
-            uidriver.menu_activate_item("   Purple")
+            uidriver.menu_activate_item("Purple")
             sleep(500)
             now = colour(grid_up("notes.txt"), "bg")
             spec.assert_true(string.equals(was, now) == 0, "${was}, then ${now}")

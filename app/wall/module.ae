@@ -9,7 +9,7 @@
 
 exports(
     wall_up, wall_ready, wall_fit, wall_make, wall_draw, wall_size_name, wall_cells,
-    grid_now, row_under, cursor_to, WALLS, TILES
+    grid_now, row_under, row_place, cursor_to, WALLS, TILES
 )
 
 import std.string
@@ -87,6 +87,21 @@ row_under(a: *App, x: int, y: int) -> int {
     if wall_up(a) == 0 || r < 0 { return r }
     if a.flow == null { return -1 }
     return flowing.flow_row(flow_of(a), r, c)
+}
+
+// Where row `r` is in it: its top left. (0, 0) when it is not on the screen.
+row_place(a: *App, r: int) -> (int, int) {
+    g = grid_now(a)
+    if g == null { return 0, 0 }
+    _x, _y, w, h = ui.widget_rect(ui.datagrid_widget(g))
+    for (y = 1; y < h; y = y + 6) {
+        for (x = 2; x < w; x = x + 40) {
+            if row_under(a, x, y) == r { return x, y }
+            // A line of a listing is one row all along.
+            if wall_up(a) == 0 { break }
+        }
+    }
+    return 0, 0
 }
 
 cursor_to(a: *App, r: int) {

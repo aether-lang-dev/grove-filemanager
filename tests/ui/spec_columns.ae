@@ -151,9 +151,9 @@ column_specs() {
     spec.describe(fw, "the columns") {
         spec.it("one that is hidden is shown from the menu, and what is in it") callback {
             spec.assert_eq(grid_cell("Permissions"), 0, "not there to begin with")
-            uidriver.menu_activate_item("   Permissions")
-            uidriver.menu_activate_item("✓ Kind")
-            uidriver.menu_activate_item("✓ Tags")
+            uidriver.menu_activate_item("Permissions")
+            uidriver.menu_activate_item("Kind")
+            uidriver.menu_activate_item("Tags")
             sleep(400)
             spec.assert_true(grid_up("Permissions") != 0, "its header")
             // Windows has none to show, and the column is empty there.

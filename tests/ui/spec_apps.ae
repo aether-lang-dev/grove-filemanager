@@ -1,0 +1,246 @@
+// spec_apps — the rest of the mouse, and other programs: a middle click, Back
+// and Forward on the mouse, files on the system's clipboard, the right click's
+// menu from a key, and closing while files are being written. The clipboard is
+// one of the driver's own (AETHER_UI_TEST_CLIPBOARD), not the person's.
+//
+// It needs a window up: see run_tests.sh.
+
+import std.spec
+import std.string
+import std.json
+import std.fs
+import std.os (os_getenv)
+import uidriver
+import keynames
+import pathname
+
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+grid_cell(t: string) -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    g = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "role"), "grid") == 1 {
+            par = uidriver.field_int(w, "parent")
+            pw = 0
+            if par != 0 { pw = uidriver.widget_int_field_by_id(par, "w") }
+            if pw >= 100 { g = uidriver.field_int(w, "id") }
+        }
+    }
+    if g == 0 { json.json_free(v); return 0 }
+    gx = uidriver.widget_int_field_by_id(g, "x")
+    gy = uidriver.widget_int_field_by_id(g, "y")
+    gw = uidriver.widget_int_field_by_id(g, "w")
+    gh = uidriver.widget_int_field_by_id(g, "h")
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), t) == 0 { continue }
+        x = uidriver.field_int(w, "x")
+        y = uidriver.field_int(w, "y")
+        if x < gx || x > gx + gw { continue }
+        if y < gy || y > gy + gh { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
+grid_up(t: string) -> int {
+    for (i = 0; i < 20; i++) {
+        id = grid_cell(t)
+        if id != 0 { return id }
+        sleep(100)
+    }
+    return 0
+}
+
+at(name: string) -> string { return "${os_getenv("EXPLORER_START")}/${name}" }
+
+of(id: int, f: string) -> int { return uidriver.widget_int_field_by_id(id, f) }
+
+// The box the listing is in: what a middle click in it is sent to.
+box_of(name: string) -> int {
+    g = grid_up(name)
+    while g > 0 {
+        r = uidriver.post_body("/widget/${g}/secondary_click?x=5&y=5")
+        if string.contains(r, "\"fired\":true") == 1 { return g }
+        g = of(g, "parent")
+    }
+    return 0
+}
+
+middle_on(box: int, name: string) {
+    id = grid_up(name)
+    _p = uidriver.post_body("/widget/${box}/middle_click?x=${of(id, "x") - of(box, "x") + 6}&y=${of(id, "y") - of(box, "y") + 6}")
+    sleep(400)
+}
+
+tabs_open() -> int {
+    v = all_widgets()
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), "×") == 1 && uidriver.field_int(w, "y") < 120 && uidriver.field_int(w, "w") > 0 { n = n + 1 }
+    }
+    json.json_free(v)
+    return n
+}
+
+// The × of the tab furthest along.
+last_tab() -> int {
+    v = all_widgets()
+    far = 0
+    id = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "text"), "×") == 0 || uidriver.field_int(w, "y") >= 120 { continue }
+        if uidriver.field_int(w, "w") > 0 && uidriver.field_int(w, "x") > far { far = uidriver.field_int(w, "x"); id = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return id
+}
+
+pick(name: string) {
+    uidriver.click_widget(grid_up(name))
+    sleep(300)
+}
+
+settled(path: string, want: int) -> int {
+    for (i = 0; i < 60; i++) {
+        if fs.exists(path) == want { return 1 }
+        sleep(50)
+    }
+    return 0
+}
+
+says(t: string) -> int { return uidriver.wait_body_contains("/widgets", t, 40) }
+
+clip() -> string { return uidriver.get_body("/clipboard/files") }
+
+// A copy that is going on when the window is told to close.
+const MANY = 6000
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    sleep(500)
+    copy = "Copy  ${keynames.here("Cmd+C")}"
+    cut = "Cut  ${keynames.here("Cmd+X")}"
+    paste = "Paste  ${keynames.here("Cmd+V")}"
+    box = box_of("notes.txt")
+
+    spec.describe(fw, "a middle click") {
+        spec.it("opens a folder in a tab behind, and closes a tab") callback {
+            was = tabs_open()
+            middle_on(box, "Documents")
+            spec.assert_eq(tabs_open() > was, 1, "one more")
+            spec.assert_true(grid_up("notes.txt") > 0, "and still where we were")
+            n = tabs_open()
+            tab = of(last_tab(), "parent")
+            _p = uidriver.post_body("/widget/${tab}/middle_click")
+            sleep(400)
+            spec.assert_eq(tabs_open() < n, 1, "one fewer")
+            spec.assert_true(grid_up("notes.txt") > 0, "the one behind")
+        }
+        spec.it("on a file does nothing") callback {
+            was = tabs_open()
+            middle_on(box, "app.py")
+            spec.assert_eq(tabs_open(), was, "no tab")
+        }
+    }
+    spec.describe(fw, "Back and Forward on the mouse") {
+        spec.it("go where this tab has been") callback {
+            _w = uidriver.post_body("/widget/${grid_up("Pictures")}/click")
+            uidriver.window_key("Return")
+            sleep(500)
+            spec.assert_eq(grid_cell("notes.txt"), 0, "in Pictures")
+            uidriver.post_ok("/window/nav?dir=back", "back")
+            spec.assert_true(grid_up("notes.txt") > 0, "and out")
+            uidriver.post_ok("/window/nav?dir=forward", "forward")
+            sleep(500)
+            spec.assert_eq(grid_cell("notes.txt"), 0, "and in")
+            uidriver.post_ok("/window/nav?dir=forward", "nothing further")
+            uidriver.post_ok("/window/nav?dir=back", "back")
+            spec.assert_true(grid_up("notes.txt") > 0, "out again")
+        }
+    }
+    spec.describe(fw, "the system's clipboard") {
+        spec.it("has what is copied here") callback {
+            pick("notes.txt")
+            uidriver.menu_activate_item(copy)
+            sleep(200)
+            spec.assert_contains(pathname.ours(clip()), "/notes.txt", "for another program to paste")
+        }
+        spec.it("and what another program put there is pasted here") callback {
+            fs.mkdir_p(at("Elsewhere"))
+            _w = fs.write(at("Elsewhere/from there.txt"), "x")
+            p = string.replace_all(pathname.theirs(at("Elsewhere/from there.txt")), " ", "%20")
+            uidriver.post_ok("/clipboard/files?paths=${p}", "a copy in another program")
+            uidriver.menu_activate_item(paste)
+            spec.assert_eq(settled(at("from there.txt"), 1), 1, "here now")
+            spec.assert_eq(fs.exists(at("Elsewhere/from there.txt")), 1, "and there still")
+        }
+        spec.it("knows its own cut from another's copy") callback {
+            sleep(300)
+            pick("from there.txt")
+            uidriver.menu_activate_item(cut)
+            sleep(200)
+            _w = uidriver.post_body("/widget/${grid_up("Empty Folder")}/click")
+            uidriver.window_key("Return")
+            sleep(500)
+            uidriver.menu_activate_item(paste)
+            spec.assert_eq(settled(at("Empty Folder/from there.txt"), 1), 1, "moved in")
+            spec.assert_eq(settled(at("from there.txt"), 0), 1, "and gone from where it was")
+            uidriver.menu_activate_item(paste)
+            spec.assert_eq(says("There are no files to paste"), 1, "a cut is pasted once")
+            uidriver.post_ok("/window/nav?dir=back", "back")
+            spec.assert_true(grid_up("notes.txt") > 0, "where we were")
+        }
+    }
+    spec.describe(fw, "the right click's menu from a key") {
+        spec.it("is beside the row the cursor is on") callback {
+            id = grid_up("notes.txt")
+            pick("notes.txt")
+            uidriver.window_key("Shift+F10")
+            sleep(300)
+            v, _e = json.parse(uidriver.get_body("/popup"))
+            y = uidriver.field_int(v, "y")
+            json.json_free(v)
+            top = of(id, "y") - of(box, "y")
+            println("      the menu at ${y}, the row at ${top}")
+            spec.assert_true(y >= top && y <= top + 30, "at its height")
+        }
+    }
+    // Last: it closes the window.
+    spec.describe(fw, "closing the window") {
+        spec.it("is asked about while files are being written") callback {
+            fs.mkdir_p(at("Elsewhere/many"))
+            for (i = 0; i < MANY; i++) { _w = fs.write(at("Elsewhere/many/f${i}"), "x") }
+            uidriver.window_key("Primary+R")
+            sleep(500)
+            pick("Elsewhere")
+            uidriver.menu_activate_item("Duplicate  ${keynames.here("Cmd+D")}")
+            // Held where it is, so that how fast a disk is does not matter.
+            uidriver.menu_activate_item("Pause or resume the job")
+            uidriver.post_ok("/window/1/close", "the close button")
+            spec.assert_eq(says("Files are still being written"), 1, "it asks")
+            id = uidriver.widget_id_last_of("button", "Go On")
+            uidriver.click_widget(id)
+            sleep(300)
+            spec.assert_true(uidriver.widget_id_by_text("notes.txt") > 0, "and is still here")
+            uidriver.menu_activate_item("Pause or resume the job")
+            for (i = 0; i < 400 && fs.exists(at("Elsewhere (1)/many/f${MANY - 1}")) == 0; i++) { sleep(100) }
+            sleep(1500)
+            uidriver.post_ok("/window/1/close", "once it is done")
+            sleep(1000)
+            spec.assert_eq(string.contains(uidriver.get_body("/windows"), "\"live\":true"), 0, "it closes without a word")
+        }
+    }
+    return spec.run_summary(fw)
+}

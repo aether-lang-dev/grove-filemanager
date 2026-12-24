@@ -39,7 +39,7 @@ exports(
     // selection lets through, and the templates the user's own actions
     // run with.
     cmd_make, cmd_make_cond, actions_listed, cmd_ok, template_expand, SelParts,
-    action_each, action_ask, action_confirm, action_held, right_click_at,
+    action_each, action_ask, action_confirm, action_held, action_under, right_click_at,
     right_ids, wants, declare_commands
 )
 
@@ -126,6 +126,7 @@ struct Cmd {
     ask: string        // what to ask for, "" for nothing: it is ${answer}
     ask_start: string  // and what is in the field to begin with
     confirm: string    // what to say first, "" to go straight ahead
+    under: string      // the menu inside the menu it goes in, "" for none
 }
 
 struct Config {
@@ -167,6 +168,8 @@ struct Config {
     nkeys: int
     keymap: ptr        // the keys, and under them the commands: build_keymap
     by_name: ptr
+    subs: ptr          // the menus inside a menu that is made afresh: see menu_place
+    marked: string     // which switches were on when the menus were last marked
     heard: ptr         // the keys already listened for
     tools_up: ptr      // each tool's button, by its command
     rules: model.ColourRule[]
@@ -186,7 +189,7 @@ cmd_make(id: string, label: string, accel: string, kind: string, arg: string, gr
         id: id, label: label, accel: keynames.here(accel), kind: kind, arg: arg,
         group: group, hidden: 0,
         cond: 0, cond_kind: "", cond_find: "",
-        held: 0, each: 0, ask: "", ask_start: "", confirm: ""
+        held: 0, each: 0, ask: "", ask_start: "", confirm: "", under: ""
     }
 }
 
@@ -201,7 +204,7 @@ cmd_make_cond(id: string, label: string, accel: string, kind: string,
         id: id, label: label, accel: keynames.here(accel), kind: kind, arg: arg,
         group: group, hidden: 0,
         cond: cond, cond_kind: cond_kind, cond_find: cond_find,
-        held: 0, each: 0, ask: "", ask_start: "", confirm: ""
+        held: 0, each: 0, ask: "", ask_start: "", confirm: "", under: ""
     }
 }
 
@@ -212,6 +215,8 @@ cfg_new(title: string, w: int, h: int) -> *Config {
     c.height = h
     c.start = ""
     c.start_hidden = 0
+    c.subs = map.map_new()
+    c.marked = ""
     c.folders_first = 1
     c.units = 1024
     c.columns = ""
@@ -488,6 +493,23 @@ action_held(_ctx: ptr, id: string, keys: string) {
     mod_push(c, "held\t${id}\t${keys}")
 }
 
+put_under(c: *Config, name: string, ids: string) {
+    words = string.split(ids, " ")
+    for (w = 0; w < string.string_array_size(words); w++) {
+        i = cmd_index(c, string.string_array_get(words, w))
+        if i >= 0 { c.cmds[i].under = name }
+    }
+}
+
+// Put it in a menu inside the menu, with whatever else is under that name, in
+// the Actions menu and in a right click; "" takes it out of one. The app's own
+// Compress and Copy as Text are made so.
+//   action_under("tools.read_only", "Permissions")
+action_under(_ctx: ptr, id: string, name: string) {
+    c = _ctx as *Config
+    mod_push(c, "under\t${id}\t${name}")
+}
+
 mod_push(c: *Config, rec: string) {
     wider = make([]string, c.nmods + 1)
     for (i = 0; i < c.nmods; i++) { wider[i] = c.mods[i] }
@@ -500,6 +522,9 @@ mod_push(c: *Config, rec: string) {
 // the ids it named things by. Runs after declare_commands — and before
 // register_user_actions, so a hidden user action never gets a handle.
 apply_mods(c: *Config) {
+    // The app's own come first, so that a configuration can say otherwise.
+    put_under(c, "Copy as Text", "edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url")
+    put_under(c, "Compress", "tools.zip tools.targz")
     for (m = 0; m < c.nmods; m++) {
         rec = c.mods[m]
         parts = string.string_split(rec, "\t")
@@ -526,6 +551,8 @@ apply_mods(c: *Config) {
                     if n > 3 { c.cmds[at].ask_start = string.string_array_get(parts, 3) }
                 } else if string.equals(word, "confirm") == 1 {
                     if n > 2 { c.cmds[at].confirm = string.string_array_get(parts, 2) }
+                } else if string.equals(word, "under") == 1 {
+                    if n > 2 { c.cmds[at].under = string.string_array_get(parts, 2) }
                 } else if string.equals(word, "held") == 1 {
                     if n > 2 { c.cmds[at].held = held_bits(string.string_array_get(parts, 2)) }
                 }
@@ -929,7 +956,7 @@ run_explorer(c: *Config) {
             if a.on_pane_click != null { call(a.on_pane_click, a) }
             // The commands are about the tab that is in front.
             session.tab_goto(a, i)
-            right_menu(c, shell, a, "tab", a.pane)
+            right_menu(c, shell, a, "tab", a.pane, -1, -1)
         }
         app.on_pane_click = |x: ptr| { session.shell_set_active(shell, 0) }
         app2.on_pane_click = |x: ptr| { session.shell_set_active(shell, 1) }
@@ -978,7 +1005,10 @@ run_explorer(c: *Config) {
         // The Actions menu's tick, beside it: same shape, same reason —
         // a closure made here captures the locals that outlive it, where
         // one made inside a function would capture its own parameters.
-        _atick = ui.timer(150, || { actions_tick(c, shell) })
+        _atick = ui.timer(150, || {
+            actions_tick(c, shell)
+            marks_put(c, shell)
+        })
         _otick = ui.timer(150, || { ops_tick(shell.shared) })
         _wtick = ui.timer(1000, || { watch_tick(shell) })
         ui.on_file_drop(|paths: ptr, n: int| {
@@ -988,6 +1018,9 @@ run_explorer(c: *Config) {
             }
             session.take_dropped(session.shell_active(shell), got)
         })
+
+        ui.window_on_nav(0, |dir: int| { session.go_in_history(session.shell_active(shell), session.shell_active(shell).hpos + dir) })
+        ui.window_may_close(0, || { return may_close(shell) })
 
         build_menu_bar(c, shell)
         build_keymap(c, shell)
@@ -1004,6 +1037,31 @@ run_explorer(c: *Config) {
     }
     // The window has gone.
     session.jobs_end(app.shared)
+}
+
+// Asked before the window closes: not while files are being written, unless told
+// to stop. What was half done is ended cleanly, as when a job is stopped.
+may_close(shell: *session.Shell) -> int {
+    s = shell.shared
+    if session.lanes_busy(s) == 0 { return 1 }
+    if s.sheet != 0 { return 0 }
+    sh = ui.sheet_create("Still working", 420, 130)
+    body = vstack(12) {
+        _t = text_wrapped("Files are still being written. Closing now stops that; what is finished stays.", 380)
+        hstack(8) {
+            btn("Go On") callback { session.sheet_close(s, sh) }
+            btn("Stop and Close") callback {
+                session.sheet_close(s, sh)
+                session.jobs_end(s)
+                ui.app_quit()
+            }
+        }
+    }
+    _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    ui.sheet_set_body(sh, body)
+    session.sheet_show(s, sh)
+    return 0
 }
 
 // Show or hide the second pane, and give whichever pane is now on the
@@ -1136,11 +1194,13 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
             app.grid = views.details_grid(app)
         }
         app.grid_box = gbox
+        ui.on_middle_click(gbox) callback |x: float, y: float| { middle_in_grid(app, x as int, y as int) }
         ui.on_secondary_click(gbox) callback |x: float, y: float| {
             right_in_grid(c, shell, app, x as int, y as int)
         }
         wbox = vstack(0) { weight(1) }
         app.wall_box = wbox
+        ui.on_middle_click(wbox) callback |x: float, y: float| { middle_in_grid(app, x as int, y as int) }
         app.on_wall = |x: ptr| { views.icon_wall(x as *session.App) }
         ui.set_hidden(wbox, 1)
         ui.on_secondary_click(wbox) callback |x: float, y: float| {
@@ -1184,6 +1244,9 @@ render_tab(app: *session.App, item: ptr, i: int, parent: Widget) {
     session.spot_add(app.shared, session.SPOT_TAB, app, i, box, "")
     ui.on_secondary_click(box) callback |_x: float, _y: float| {
         if app.shared.on_right_tab != null { call(app.shared.on_right_tab, app, i) }
+    }
+    ui.on_middle_click(box) callback |_x: float, _y: float| {
+        if session.tab_can_close_at(app, i) == 1 { session.tab_close(app, i) }
     }
 }
 
@@ -1605,6 +1668,7 @@ place_row(shell: *session.Shell, parent: int, label: string, path: string, kind:
     // As wide as the sidebar, whatever the bookmarks beside it do.
     _fw = ui.fill_width(row)
     session.spot_add(shell.shared, kind, null, 0, row, path)
+    ui.on_middle_click(row) callback |_x: float, _y: float| { open_behind(session.shell_active(shell), path) }
 }
 
 // A name that fits the sidebar; the whole path is in the tooltip.
@@ -1638,6 +1702,10 @@ render_bookmark(shell: *session.Shell, item: ptr, _shown: int, parent: Widget) {
         _x = btn("×") callback { session.bookmark_remove(session.shell_active(shell), i) }
     }
     session.spot_add(shell.shared, session.SPOT_MARK, null, i, box, "")
+    if m.kind == keeping.LOOSE && m.folders.len == 0 {
+        to = string.concat(m.path, "")
+        ui.on_middle_click(box) callback |_x: float, _y: float| { open_behind(session.shell_active(shell), to) }
+    }
 }
 
 // Either has changed: the sidebar, and any pane that is showing the stash.
@@ -1921,6 +1989,7 @@ rebuild_crumb(app: *session.App) {
 crumb_to(app: *session.App, box: Widget, label: string, path: string) {
     b = btn(box as int, label) callback { session.navigate(app, path) }
     session.spot_add(app.shared, session.SPOT_CRUMB, app, 0, b, path)
+    ui.on_middle_click(b) callback |_x: float, _y: float| { open_behind(app, path) }
     ui.on_secondary_click(b) callback |_x: float, _y: float| { beside_menu(app, b, path) }
 }
 
@@ -1954,10 +2023,9 @@ beside_menu(app: *session.App, on: ui.Widget, path: string) {
 }
 
 beside_item(app: *session.App, m: int, where: string, name: string, now: int) {
-    mark = "   "
-    if now == 1 { mark = "✓ " }
     to = model.join(where, name)
-    ui.menu_item(m, "${mark}${name}", || { session.navigate(app, to) })
+    ui.menu_item(m, name, || { session.navigate(app, to) })
+    if now == 1 { ui.menu_item_set_checked(m, name, 1) }
 }
 
 // The path up to and including segment `i`.
@@ -2291,10 +2359,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.details")
     add_item(viewm, c, "view.list")
     add_item(viewm, c, "view.icons")
-    add_item(viewm, c, "view.icons_small")
-    add_item(viewm, c, "view.icons_medium")
-    add_item(viewm, c, "view.icons_large")
-    add_item(viewm, c, "view.icons_huge")
+    sub_menu(viewm, c, "Icon Size", "view.icons_small view.icons_medium view.icons_large view.icons_huge")
     add_item(viewm, c, "view.tiles")
     add_item(viewm, c, "view.map")
     add_item(viewm, c, "view.gallery")
@@ -2303,30 +2368,20 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(viewm, c, "view.tree")
     add_item(viewm, c, "view.tree_depth")
     add_item(viewm, c, "view.tree_collapse")
-    add_item(viewm, c, "view.save_layout")
-    add_item(viewm, c, "view.clear_layout")
     add_item(viewm, c, "view.flat")
     add_item(viewm, c, "view.folder_sizes")
     add_item(viewm, c, "view.file_icons")
     add_item(viewm, c, "view.thumbnails")
     ui.menu_separator(viewm)
-    add_item(viewm, c, "filter.fuzzy")
-    add_item(viewm, c, "filter.start")
-    add_item(viewm, c, "filter.end")
-    add_item(viewm, c, "filter.case")
-    add_item(viewm, c, "filter.accents")
+    sub_menu(viewm, c, "Group By", "view.group_none view.group_kind view.group_date view.group_size view.group_ext view.group_tag")
+    sub_menu(viewm, c, "The Filter", "filter.fuzzy filter.start filter.end filter.case filter.accents")
+    sub_menu(viewm, c, "Layout", "view.save_layout view.clear_layout")
+    ui.menu_separator(viewm)
     add_item(viewm, c, "view.toggle_sidebar")
     add_item(viewm, c, "view.toggle_preview")
     add_item(viewm, c, "palette.open")
     add_item(viewm, c, "view.toggle_panes")
     add_item(viewm, c, "view.swap_panes")
-    ui.menu_separator(viewm)
-    add_item(viewm, c, "view.group_none")
-    add_item(viewm, c, "view.group_kind")
-    add_item(viewm, c, "view.group_date")
-    add_item(viewm, c, "view.group_size")
-    add_item(viewm, c, "view.group_ext")
-    add_item(viewm, c, "view.group_tag")
     ui.menu_bar_add(bar, viewm)
 
     // Which columns there are, each with a mark when it is shown.
@@ -2380,15 +2435,13 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "file.new_file")
     add_item(filem, c, "file.open")
     add_item(filem, c, "file.open_tab")
+    add_item(filem, c, "file.show_there")
     ui.menu_separator(filem)
     add_item(filem, c, "edit.rename")
     add_item(filem, c, "edit.copy")
     add_item(filem, c, "edit.cut")
     add_item(filem, c, "edit.paste")
-    add_item(filem, c, "edit.copy_path")
-    add_item(filem, c, "edit.copy_name")
-    add_item(filem, c, "edit.copy_quoted")
-    add_item(filem, c, "edit.copy_url")
+    sub_menu(filem, c, "Copy as Text", "edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url")
     add_item(filem, c, "edit.duplicate")
     add_item(filem, c, "file.copy_to")
     add_item(filem, c, "file.move_to")
@@ -2450,6 +2503,129 @@ add_item(menu_handle: int, c: *Config, id: string) {
         if h != null { ui.menu_item_command(menu_handle, h) }
         return
     }
+}
+
+// A menu inside a menu, of these commands. None when all of them are hidden.
+sub_menu(parent: int, c: *Config, name: string, ids: string) {
+    words = string.split(ids, " ")
+    m = 0
+    for (w = 0; w < string.string_array_size(words); w++) {
+        id = string.string_array_get(words, w)
+        i = cmd_index(c, id)
+        if i < 0 || c.cmds[i].hidden == 1 { continue }
+        if m == 0 { m = ui.menu(name) }
+        add_item(m, c, id)
+    }
+    if m != 0 { ui.menu_add_menu(parent, m) }
+}
+
+// Where command `i` goes in a menu that is being filled afresh: in `m`, or in
+// the menu inside it that `action_under` named, which is put in `m` the first
+// time. `seen` has those that were. Returns 1 when something was put in `m`,
+// after a line if `line` is 1.
+menu_place(c: *Config, m: int, i: int, seen: ptr, line: int) -> int {
+    h = cmd_handle(c, i)
+    if h == null { return 0 }
+    name = c.cmds[i].under
+    if string.length(name) == 0 {
+        if line == 1 { ui.menu_separator(m) }
+        ui.menu_item_command(m, h)
+        return 1
+    }
+    sub = 0
+    known = "${m}\t${name}"
+    if map.map_has(c.subs, known) == 1 {
+        at, _a = map.get_string(c.subs, known)
+        sub, _s = string.to_int(at)
+    } else {
+        sub = ui.menu(name)
+        map.map_put(c.subs, known, "${sub}")
+    }
+    fresh = 1 - map.map_has(seen, name)
+    if fresh == 1 {
+        map.map_put(seen, name, "1")
+        ui.menu_clear(sub)
+        if line == 1 { ui.menu_separator(m) }
+        ui.menu_add_menu(m, sub)
+    }
+    ui.menu_item_command(sub, h)
+    return fresh
+}
+
+// ── The marks ────────────────────────────────────────────────────────
+
+const SWITCHES = "view.toggle_hidden view.details view.list view.icons view.icons_small view.icons_medium view.icons_large view.icons_huge view.tiles view.map view.gallery view.tree view.flat view.folder_sizes view.file_icons view.thumbnails view.toggle_sidebar view.toggle_preview view.toggle_panes view.group_none view.group_kind view.group_date view.group_size view.group_ext view.group_tag filter.fuzzy filter.start filter.end filter.case filter.accents tab.pin tab.lock tab.freeze"
+
+// Is what this command switches on, in the pane that is being looked at?
+switch_on(shell: *session.Shell, id: string) -> int {
+    a = session.shell_active(shell)
+    s = shell.shared
+    o = a.opts
+    if string.starts_with(id, "view.group_") == 1 {
+        g = model.GROUP_NONE
+        if string.equals(id, "view.group_kind") == 1 { g = model.GROUP_KIND }
+        if string.equals(id, "view.group_date") == 1 { g = model.GROUP_DATE }
+        if string.equals(id, "view.group_size") == 1 { g = model.GROUP_SIZE }
+        if string.equals(id, "view.group_ext") == 1 { g = model.GROUP_EXT }
+        if string.equals(id, "view.group_tag") == 1 { g = model.GROUP_TAG }
+        return yes(o.group == g)
+    }
+    if string.starts_with(id, "view.icons") == 1 {
+        if a.view_mode != 2 { return 0 }
+        if string.equals(id, "view.icons_small") == 1 { return yes(a.icon_size == 0) }
+        if string.equals(id, "view.icons_medium") == 1 { return yes(a.icon_size == 1) }
+        if string.equals(id, "view.icons_large") == 1 { return yes(a.icon_size == 2) }
+        if string.equals(id, "view.icons_huge") == 1 { return yes(a.icon_size == 3) }
+        return 1
+    }
+    if string.starts_with(id, "tab.") == 1 {
+        i = session.tab_active(a)
+        if string.equals(id, "tab.pin") == 1 { return session.tab_is_pinned_at(a, i) }
+        if string.equals(id, "tab.lock") == 1 { return session.tab_is_locked_at(a, i) }
+        return session.tab_is_frozen_at(a, i)
+    }
+    if string.equals(id, "view.details") == 1 { return yes(a.view_mode == 0) }
+    if string.equals(id, "view.list") == 1 { return yes(a.view_mode == 1) }
+    if string.equals(id, "view.gallery") == 1 { return yes(a.view_mode == 3) }
+    if string.equals(id, "view.map") == 1 { return yes(a.view_mode == 4) }
+    if string.equals(id, "view.tiles") == 1 { return yes(a.view_mode == wall.TILES) }
+    if string.equals(id, "view.toggle_hidden") == 1 { return a.show_hidden }
+    if string.equals(id, "view.tree") == 1 { return a.tree }
+    if string.equals(id, "view.flat") == 1 { return a.flat }
+    if string.equals(id, "view.toggle_preview") == 1 { return a.show_preview }
+    if string.equals(id, "view.toggle_panes") == 1 { return yes(shell.n == 2) }
+    if string.equals(id, "view.toggle_sidebar") == 1 { return s.sidebar }
+    if string.equals(id, "view.folder_sizes") == 1 { return s.folder_sizes }
+    if string.equals(id, "view.file_icons") == 1 { return s.file_icons }
+    if string.equals(id, "view.thumbnails") == 1 { return s.thumbnails }
+    if string.equals(id, "filter.fuzzy") == 1 { return o.fuzzy }
+    if string.equals(id, "filter.start") == 1 { return o.match_start }
+    if string.equals(id, "filter.end") == 1 { return o.match_end }
+    if string.equals(id, "filter.case") == 1 { return o.case_sensitive }
+    if string.equals(id, "filter.accents") == 1 { return o.ignore_accents }
+    return 0
+}
+
+yes(b: bool) -> int {
+    if b { return 1 }
+    return 0
+}
+
+// The marks in the menus, put right. Asked on the tick, as the Actions menu is,
+// and before a right click; it costs a look unless something has changed.
+marks_put(c: *Config, shell: *session.Shell) {
+    words = string.split(SWITCHES, " ")
+    now = ""
+    n = string.string_array_size(words)
+    for (w = 0; w < n; w++) { now = "${now}${switch_on(shell, string.string_array_get(words, w))}" }
+    if string.equals(now, c.marked) == 1 { return }
+    for (w = 0; w < n; w++) {
+        on = string.char_at(now, w)
+        if string.length(c.marked) == n && string.char_at(c.marked, w) == on { continue }
+        h = cmd_handle(c, cmd_index(c, string.string_array_get(words, w)))
+        if h != null { ui.command_set_checked(h, on - 48) }
+    }
+    c.marked = now
 }
 
 // ── The commands ─────────────────────────────────────────────────────
@@ -2627,7 +2803,7 @@ declare_commands(c: *Config, shell: *session.Shell) {
             session.refresh(shell.right)
             session.tab_save(session.shell_active(shell))
         }))
-    filter_command(c, shell, "fuzzy", "Filter: Letters Apart or Together")
+    filter_command(c, shell, "fuzzy", "Filter: Letters May Be Apart")
     filter_command(c, shell, "start", "Filter: Match the Start")
     filter_command(c, shell, "end", "Filter: Match the End")
     filter_command(c, shell, "case", "Filter: Match Capitals")
@@ -2666,6 +2842,13 @@ declare_commands(c: *Config, shell: *session.Shell) {
             p = string.concat(first_picked(a), "")
             if string.length(p) > 0 { session.go_to_file(a, p) }
         }))
+    there = "Show in the File Manager"
+    if pathname.mac() == 1 { there = "Show in Finder" }
+    if pathname.windows() == 1 { there = "Show in Explorer" }
+    register(c, "file.show_there", there, "", "File",
+        ui.command(there, "", || { show_there(session.shell_active(shell)) }))
+    register(c, "view.menu", "Menu for What Is Selected", "Shift+F10", "View",
+        ui.command("Menu for What Is Selected", "", || { menu_by_key(c, shell, session.shell_active(shell)) }))
     register(c, "edit.copy_path", "Copy Path", "Cmd+Option+C", "Edit",
         ui.command("Copy Path", "", || { copy_paths(session.shell_active(shell)) }))
 
@@ -3039,8 +3222,8 @@ register_user_actions(c: *Config, shell: *session.Shell) {
 
 // ── The right click ──────────────────────────────────────────────────
 
-const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path | edit.rename tools.rename edit.tag edit.untag stash.add stash.take | tools.unpack tools.zip tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
-const RIGHT_FOLDER = "file.new_folder file.new_file edit.paste | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path | actions"
+const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal file.show_there pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url | edit.rename tools.rename edit.tag edit.untag stash.add stash.take | tools.unpack tools.zip tools.targz tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
+const RIGHT_FOLDER = "file.new_folder file.new_file edit.paste | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path file.show_there | actions"
 const RIGHT_TAB = "tab.new tab.duplicate | tab.rename tab.pin tab.lock tab.freeze | tab.close tab.close_others tab.reopen"
 
 // Could this do anything, with what is selected and where we are? 0 leaves it
@@ -3074,12 +3257,12 @@ suits(shell: *session.Shell, a: *session.App, id: string) -> int {
     if string.starts_with(id, "file.new_f") == 1 && nowhere == 1 { return 0 }
     if string.equals(id, "edit.paste") == 1 {
         if nowhere == 1 || archived == 1 { return 0 }
-        if list.list_size(a.shared.clipboard) == 0 { return 2 }
+        if session.can_paste(a) == 0 { return 2 }
     }
     if string.equals(id, "tab.reopen") == 1 || string.equals(id, "tab.close") == 1 { return 1 }
     // What is in an archive is only read, and copied out.
     if archived == 1 {
-        for_reading = "file.open file.open_tab view.picture edit.copy edit.copy_path pane.copy_over pane.send_across tools.compare edit.select_all view.toggle_hidden nav.reload"
+        for_reading = "file.open file.open_tab view.picture edit.copy edit.copy_path edit.copy_name pane.copy_over pane.send_across tools.compare edit.select_all view.toggle_hidden nav.reload"
         if string.starts_with(id, "tab.") == 1 { return 1 }
         return string.contains(" ${for_reading} ", " ${id} ")
     }
@@ -3155,22 +3338,54 @@ push_int(was: int[], n: int) -> int[] {
     return out
 }
 
-// Made afresh each time it opens, from what is so then.
-right_menu(c: *Config, shell: *session.Shell, a: *session.App, place: string, on: ui.Widget) {
+// Made afresh each time it opens, from what is so then: under the pointer, or
+// at (x, y) in `on` when they are not -1.
+right_menu(c: *Config, shell: *session.Shell, a: *session.App, place: string, on: ui.Widget, x: int, y: int) {
     s = shell.shared
     if s.right_menu == 0 { s.right_menu = ui.menu("Right click") }
     m = s.right_menu
     ui.menu_clear(m)
     ids = right_ids(c, shell, a, place, ui.modifiers())
     if ids.len == 0 { return }
+    marks_put(c, shell)
+    seen = map.map_new()
+    line = 0
     for (i = 0; i < ids.len; i++) {
         k = ids[i]
-        if k == -1 { ui.menu_separator(m); continue }
-        if k < 0 { ui.menu_item_disabled(m, c.cmds[-2 - k].label); continue }
-        h = cmd_handle(c, k)
-        if h != null { ui.menu_item_command(m, h) }
+        if k == -1 { line = 1; continue }
+        if k < 0 {
+            if line == 1 { ui.menu_separator(m) }
+            line = 0
+            ui.menu_item_disabled(m, c.cmds[-2 - k].label)
+            continue
+        }
+        if menu_place(c, m, k, seen, line) == 1 { line = 0 }
     }
-    ui.menu_popup(m, on)
+    map.map_free(seen)
+    if x < 0 { ui.menu_popup(m, on) } else { ui.menu_popup_at(m, on, x as float, y as float) }
+}
+
+// The same from a key, beside the row the cursor is on; for the folder when
+// nothing is selected.
+menu_by_key(c: *Config, shell: *session.Shell, a: *session.App) {
+    if a.view_mode == 3 || a.view_mode == 4 { return }
+    box = a.grid_box
+    if wall.wall_up(a) == 1 { box = a.wall_box }
+    if session.selected_count(a) == 0 {
+        right_menu(c, shell, a, "folder", box, 30, HEADERS + 10)
+        return
+    }
+    x, y = wall.row_place(a, a.cursel)
+    bx, by, _bw, _bh = ui.widget_rect(box)
+    gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(wall.grid_now(a)))
+    right_menu(c, shell, a, "file", box, x + gx - bx + 30, y + gy - by + 10)
+}
+
+// In the system's own file manager: the first that is selected, or the folder.
+show_there(a: *session.App) {
+    p = string.concat(first_picked(a), "")
+    if string.length(p) == 0 { p = string.concat(a.path, "") }
+    if ui.reveal(pathname.theirs(p)) == 0 { session.set_message(a, "${pathname.leaf(p)} could not be shown there") }
 }
 
 // A right click on row `r` of a pane, -1 for none. One that is not selected is
@@ -3190,7 +3405,7 @@ right_on(c: *Config, shell: *session.Shell, a: *session.App, r: int, on: ui.Widg
     session.set_status(a, session.status_text(a))
     place = "file"
     if r < 0 { place = "folder" }
-    right_menu(c, shell, a, place, on)
+    right_menu(c, shell, a, place, on, -1, -1)
 }
 
 copy_command(c: *Config, shell: *session.Shell, id: string, name: string, how: string) {
@@ -3206,6 +3421,30 @@ icon_command(c: *Config, shell: *session.Shell, id: string, size: int) {
     register(c, id, name, "", "View", ui.command(name, "", || { session.set_icons(session.shell_active(shell), size) }))
 }
 
+// A middle click opens a folder in a tab behind this one, as a browser does.
+open_behind(a: *session.App, path: string) {
+    if inside.is_inside(path) == 0 && inside.archive_at(path) == 0 {
+        st, _sk, _se = fs.stat(path, 1)
+        if st.kind != fs.STAT_KIND_DIR { return }
+    }
+    _t = session.tab_open(a, path, 1, 1)
+}
+
+middle_in_grid(a: *session.App, x: int, y: int) {
+    r = row_at_place(a, x, y)
+    if r < 0 || r >= a.nrows || a.rows[r].kind != model.ROW_ENTRY { return }
+    open_behind(a, session.entry_at(a, r).path)
+}
+
+// The row at a place in the box of the listing.
+row_at_place(a: *session.App, x: int, y: int) -> int {
+    box = a.grid_box
+    if wall.wall_up(a) == 1 { box = a.wall_box }
+    bx, by, _bw, _bh = ui.widget_rect(box)
+    gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(wall.grid_now(a)))
+    return wall.row_under(a, bx + x - gx, by + y - gy)
+}
+
 // In the listing, by where it is: the headers have the Columns menu.
 right_in_grid(c: *Config, shell: *session.Shell, a: *session.App, x: int, y: int) {
     box = a.grid_box
@@ -3217,7 +3456,7 @@ right_in_grid(c: *Config, shell: *session.Shell, a: *session.App, x: int, y: int
         ui.menu_popup(shell.shared.cols_menu, a.grid_box)
         return
     }
-    r = wall.row_under(a, bx + x - gx, by + y - gy)
+    r = row_at_place(a, x, y)
     right_on(c, shell, a, r, box)
 }
 
@@ -3270,16 +3509,15 @@ actions_rebuild(c: *Config, shell: *session.Shell) {
     if a == null { return }
     ui.menu_clear(m)
     n = 0
+    seen = map.map_new()
     for (i = 0; i < c.ncmds; i++) {
         cm = c.cmds[i]
         if cm.hidden == 1 { continue }
         if actions_listed(cm) == 0 { continue }
         if cmd_ok(a, cm) == 0 { continue }
-        h = cmd_handle(c, i)
-        if h == null { continue }
-        ui.menu_item_command(m, h)
-        n = n + 1
+        n = n + menu_place(c, m, i, seen, 0)
     }
+    map.map_free(seen)
     if n == 0 { ui.menu_item_disabled(m, "No actions match the selection") }
     a.actions_dirty = 0
 }
@@ -3305,9 +3543,8 @@ fill_columns_menu(c: *Config, shell: *session.Shell) {
     cols = columns.columns_from(shell.shared.columns)
     for (i = 0; i < session.NCOLS; i++) {
         if i == columns.SHOWN_ALWAYS { continue }
-        mark = "   "
-        if cols[columns.columns_place(cols, i)].shown == 1 { mark = "✓ " }
-        column_item(c, shell, m, "${mark}${session.col_title(i)}", i)
+        column_item(c, shell, m, session.col_title(i), i)
+        ui.menu_item_set_checked(m, session.col_title(i), cols[columns.columns_place(cols, i)].shown)
     }
     ui.menu_separator(m)
     ui.menu_item(m, "As They Were", || {
@@ -3431,9 +3668,8 @@ fill_look_menu(shell: *session.Shell) {
 
 look_item(shell: *session.Shell, m: int, label: string, mode: int, name: string) {
     k = shell.shared.look
-    mark = "   "
-    if k.mode == mode && string.equals(k.accent, name) == 1 { mark = "✓ " }
-    ui.menu_item(m, "${mark}${label}", || { choose_look(shell, mode, name) })
+    ui.menu_item(m, label, || { choose_look(shell, mode, name) })
+    if k.mode == mode && string.equals(k.accent, name) == 1 { ui.menu_item_set_checked(m, label, 1) }
 }
 
 open_theme(shell: *session.Shell) {

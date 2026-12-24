@@ -73,14 +73,13 @@ meanwhile: reading, copying, searching and adding up are done beside it.
 Grove is young. Before you move in:
 
 - **There is no installer.** You build it, which is a few commands, below.
-- **Files cannot be dragged or pasted out to other apps**, such as Finder or a mail.
-  Dragging in from them works.
+- **Files cannot be dragged out to other apps**, such as Finder or a mail. They can be
+  copied here and pasted there, and dragged in.
 - **The trash is Grove's own affair.** It is the folder `.Trash` in your home, which is
   also the Mac's, but neither Finder's Put Back nor the Recycle Bin knows what Grove
   put there; Grove's Put Back does. A file on another disk is copied over to it.
 - **Tags are Grove's too**, not Finder's.
 - **A copy is dated when it was made**, not when the original was.
-- **Quitting during a job does not ask first.** The job is ended cleanly.
 - **Windows has had the least use.** It passes the tests there, and has not been
   lived in.
 

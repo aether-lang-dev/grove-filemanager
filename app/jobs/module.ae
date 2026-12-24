@@ -5,7 +5,7 @@
 // it afterwards.
 
 exports(
-    copy_selected, cut_selected, paste, run_batch,
+    copy_selected, cut_selected, paste, can_paste, run_batch,
     rename_at, rename_path, new_folder, new_file, duplicate_selected, link_selected, trash_selected, trash_paths, clear_parts,
     delete_paths, put_back_picked, begin_batch, resolve_and_apply, job_busy,
     job_text, job_fraction, job_paused, job_pause, jobs_pause, job_stop, jobs_stop,
@@ -26,7 +26,7 @@ import fsops
 import keeping
 import state (
     Shared, App, Shell, clear_selection, selected_paths, set_message, tag_up,
-    plural, set_status, status_text, keep_out, entry_at,
+    plural, set_status, status_text, keep_out, in_archive, entry_at,
     LANES, Lane, lane, lanes_busy
 )
 import listing (
@@ -42,30 +42,62 @@ import tabbing (
 // whole batch, look at every destination BEFORE anything is written, and
 // only then write. A clash stops the batch and asks once.
 
-// What the clipboard holds, and whether it was cut.
-copy_selected(a: *App) {
-    list.list_clear(a.shared.clipboard)
-    paths = selected_paths(a)
-    n = list.list_size(paths)
-    for (i = 0; i < n; i++) {
-        p, _e = list.get_string(paths, i)
-        list.list_add(a.shared.clipboard, p)
-    }
-    a.shared.cut = 0
-    set_message(a, "Copied ${n} item${plural(n)}")
-}
+// What the clipboard holds, and whether it was cut. The system's has the files
+// as well, for a paste in another program.
+copy_selected(a: *App) { clip(a, 0, "Copied") }
 
 cut_selected(a: *App) {
     if keep_out(a) == 1 { return }
-    list.list_clear(a.shared.clipboard)
+    clip(a, 1, "Cut")
+}
+
+clip(a: *App, cut: int, did: string) {
+    s = a.shared
+    list.list_clear(s.clipboard)
     paths = selected_paths(a)
     n = list.list_size(paths)
+    if n == 0 { set_message(a, "Nothing is selected"); return }
+    out = make([]string, n)
     for (i = 0; i < n; i++) {
         p, _e = list.get_string(paths, i)
-        list.list_add(a.shared.clipboard, p)
+        out[i] = pathname.theirs(string.concat(p, ""))
+        list.list_add(s.clipboard, p)
     }
-    a.shared.cut = 1
-    set_message(a, "Cut ${n} item${plural(n)}")
+    s.cut = cut
+    // A path in an archive means nothing to another program.
+    if in_archive(a) == 0 { _w = ui.clipboard_write_files(out) }
+    s.clip_seen = clip_files()
+    set_message(a, "${did} ${n} item${plural(n)}")
+}
+
+// The files on the system's clipboard, a line each.
+clip_files() -> string {
+    files = ui.clipboard_read_files()
+    out = ""
+    for (i = 0; i < files.len; i++) { out = "${out}${pathname.ours(files[i])}\n" }
+    return out
+}
+
+// What was copied last is what a paste is of, here or in another program: when
+// the system's clipboard is not as Grove left it, it is what counts.
+clip_follow(s: *Shared) {
+    now = clip_files()
+    if string.equals(now, s.clip_seen) == 1 { return }
+    s.clip_seen = now
+    s.cut = 0
+    list.list_clear(s.clipboard)
+    lines = string.split(now, "\n")
+    for (i = 0; i < string.string_array_size(lines); i++) {
+        p = string.string_array_get(lines, i)
+        if string.length(p) > 0 { list.list_add(s.clipboard, string.concat(p, "")) }
+    }
+}
+
+// Is there something to paste?
+can_paste(a: *App) -> int {
+    clip_follow(a.shared)
+    if list.list_size(a.shared.clipboard) > 0 { return 1 }
+    return 0
 }
 
 // Paste: copy or move what is on the clipboard into the folder on screen.
@@ -74,8 +106,7 @@ cut_selected(a: *App) {
 // taken, nothing is written and the chrome is asked once for the whole
 // batch; where none is, it runs.
 paste(a: *App) {
-    n = list.list_size(a.shared.clipboard)
-    if n == 0 { return }
+    if can_paste(a) == 0 { set_message(a, "There are no files to paste"); return }
     if keep_out(a) == 1 { return }
     op = fsops.OP_COPY
     if a.shared.cut == 1 { op = fsops.OP_MOVE }

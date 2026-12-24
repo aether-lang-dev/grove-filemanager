@@ -37,8 +37,8 @@ What is left, in the plan's order:
 - **The §8 second pass** landed on 2026-12-23: a right click on files, the
   empty part of a listing, a tab, a picture or the disk map; actions run once
   for each, that ask for a value or say what they will do first, and items
-  shown only with a key held. Left: submenus, which wait on the toolkit (a menu
-  cannot hold a menu), pictures and check marks beside items.
+  shown only with a key held. Menus inside menus and check marks landed on
+  2026-12-24 (`action_under`). Left: pictures beside items.
 - **Step 11 — power tools**. Three landed on 2026-12-23, in the Tools menu,
   each one job and one step to undo: **Rename many** (a pattern of tokens,
   find and replace with expressions, case, a live preview, presets),
@@ -86,7 +86,7 @@ What is left, in the plan's order:
 - Sorting 100,000 names downwards takes three times as long as upwards (379 ms and
   121, on a worker): the composite key cannot run down a column of text.
 
-Suite on 2026-12-24: **350 unit specs and 305 window specs**, on a Mac.
+Suite on 2026-12-24: **350 unit specs and 318 window specs**, on a Mac.
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
@@ -247,8 +247,7 @@ context (a `builder … with` factory is zero-arg), so the language shipped
 **flat** — `action`, `action_when`, `hide_action`, `rename_action` and
 `group_actions` as record-then-apply words inside the one config block.
 Nilesoft's `modify … move_to` became `group_actions` (a command's group
-is its menu). Submenus wait on the toolkit on top of that: a menu cannot
-hold a menu today, so the flatness is not only a language constraint.
+is its menu), and a menu inside a menu is `action_under`.
 
 ### Double Commander and Explorer++ (GPL-2.0 / GPL-3.0)
 

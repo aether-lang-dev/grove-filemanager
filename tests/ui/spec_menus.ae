@@ -1,0 +1,126 @@
+// spec_menus — the marks in the menus, which say what is on in the pane that is
+// being looked at, and the menus inside them.
+
+import std.spec
+import std.string
+import std.json
+import uidriver
+import keynames
+import pathname
+
+// Has the item a mark, in every menu it is in? -1 when it is in none.
+mark_on(label: string) -> int {
+    v, _e = json.parse(uidriver.get_body("/menus"))
+    got = -1
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if has(json.json_object_get_raw(w, "items"), label) == 0 { continue }
+        on = has(json.json_object_get_raw(w, "checked"), label)
+        if got == -1 || on == 0 { got = on }
+    }
+    json.json_free(v)
+    return got
+}
+
+has(names: ptr, label: string) -> int {
+    if names == null { return 0 }
+    for (i = 0; i < json.json_array_size(names); i++) {
+        if string.equals(json.json_get_string_raw(json.json_array_get_raw(names, i)), label) == 1 { return 1 }
+    }
+    return 0
+}
+
+// The file's cell in the pane at the right (1), or the left.
+file_in(name: string, right: int) -> int {
+    got = 0
+    for (t = 0; t < 30 && got == 0; t++) {
+        v, _e = json.parse(uidriver.get_body("/widgets"))
+        far = 0
+        for (i = 0; i < json.json_array_size(v); i++) {
+            w = json.json_array_get_raw(v, i)
+            if string.equals(uidriver.field_str(w, "text"), name) == 0 { continue }
+            x = uidriver.field_int(w, "x")
+            if x <= 0 { continue }
+            if far == 0 || (right == 1 && x > far) || (right == 0 && x < far) { far = x; got = uidriver.field_int(w, "id") }
+        }
+        json.json_free(v)
+        sleep(100)
+    }
+    return got
+}
+
+// The marks follow on a tick.
+marks(label: string, want: int) -> int {
+    for (i = 0; i < 30; i++) {
+        if mark_on(label) == want { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
+main() {
+    fw = spec.init()
+    uidriver.wait_server()
+    sleep(500)
+    details = "Details View"
+    list_ = "List View  ${keynames.here("Cmd+Shift+L")}"
+    hidden = "Show hidden files  ${keynames.here("Cmd+Shift+.")}"
+    panes = "Split Panes  ${keynames.here("Cmd+backslash")}"
+
+    spec.describe(fw, "the menus") {
+        spec.it("mark the view there is, and one only") callback {
+            spec.assert_eq(marks(details, 1), 1, "to begin with")
+            spec.assert_eq(mark_on(list_), 0, "and not the list")
+            uidriver.window_key("Primary+Shift+L")
+            spec.assert_eq(marks(list_, 1), 1, "now the list")
+            spec.assert_eq(mark_on(details), 0, "and not the other")
+            uidriver.menu_activate_item(details)
+            spec.assert_eq(marks(details, 1), 1, "and back")
+        }
+        spec.it("mark a switch while it is on") callback {
+            spec.assert_eq(marks(hidden, 0), 1, "hidden files are not shown")
+            uidriver.menu_activate_item(hidden)
+            spec.assert_eq(marks(hidden, 1), 1, "now they are")
+            uidriver.menu_activate_item(hidden)
+            spec.assert_eq(marks(hidden, 0), 1, "and not")
+        }
+        spec.it("have the grouping in a menu of its own") callback {
+            body = uidriver.get_body("/menus")
+            spec.assert_contains(body, "\"label\":\"Group By\"", "inside the View menu")
+            spec.assert_contains(body, "\"label\":\"Icon Size\"", "and the sizes")
+            uidriver.menu_activate_item("Group by kind")
+            spec.assert_eq(marks("Group by kind", 1), 1, "marked")
+            spec.assert_eq(mark_on("Group by date"), 0, "alone")
+            uidriver.menu_activate_item("No grouping  ${keynames.here("Cmd+Shift+G")}")
+            spec.assert_eq(marks("Group by kind", 0), 1, "and not")
+        }
+        spec.it("are about the pane that is being looked at") callback {
+            uidriver.window_key("Primary+backslash")
+            spec.assert_eq(marks(panes, 1), 1, "two panes")
+            uidriver.click_widget(file_in("app.py", 1))
+            sleep(200)
+            uidriver.window_key("Primary+Shift+L")
+            spec.assert_eq(marks(list_, 1), 1, "one is a list")
+            uidriver.click_widget(file_in("app.py", 0))
+            spec.assert_eq(marks(details, 1), 1, "the other is not")
+            uidriver.window_key("Primary+backslash")
+            spec.assert_eq(marks(panes, 0), 1, "one pane")
+        }
+    }
+    spec.describe(fw, "Show in Finder, or its like") {
+        spec.it("is asked to show that file") callback {
+            uidriver.click_widget(file_in("notes.txt", 0))
+            sleep(300)
+            label = "Show in the File Manager"
+            if pathname.mac() == 1 { label = "Show in Finder" }
+            if pathname.windows() == 1 { label = "Show in Explorer" }
+            uidriver.menu_activate_item(label)
+            sleep(200)
+            got = uidriver.get_body("/opened_urls")
+            // Headless, it is written down and not done.
+            spec.assert_contains(got, "reveal:", "asked")
+            spec.assert_contains(got, "notes.txt", "for that one")
+        }
+    }
+    return spec.run_summary(fw)
+}

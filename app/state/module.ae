@@ -141,6 +141,7 @@ struct Shared {
     // the trash — one clipboard for both panes
     clipboard: ptr         // a list of paths
     cut: int               // 1 when they were cut, not copied
+    clip_seen: string      // the files the system's clipboard had just after
     trashed: ptr           // a map: where it landed -> where it came from
     last_trashed: ptr      // a list: where the last batch landed
     pending: ptr           // a fsops.Plan waiting on the clash prompt
@@ -454,6 +455,7 @@ struct App {
 shared_new() -> *Shared {
     s = heap.new(Shared)
     s.clipboard = list.list_new()
+    s.clip_seen = ""
     s.cut = 0
     s.trashed = map.map_new()
     s.last_trashed = list.list_new()

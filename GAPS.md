@@ -51,32 +51,23 @@ Looked at again on 2026-12-24, against aether-ui `a5f3d767` and Aether 0.1027.0.
 
 ### Menus and keys
 
-- **A menu cannot hold a menu**, so the Actions menu is one flat list. Wanted:
-  `menu_item_menu(parent, child)`, or `submenu(label) { … }`.
-- **A menu item has no check mark.** Some have "✓ " in front of their words; the
-  switches in the View menu show nothing. Wanted: `command_set_checked(cp, on)`.
-- **`menu_popup` cannot be told where**, so a key cannot open the menu beside the row
-  the cursor is on.
 - **`focused_widget` is only about the main window.** With a sheet up, a grid that had
   the focus goes on taking the arrows; `sheet_show` puts the focus elsewhere.
 
 ### The mouse, and other apps
 
-- **Which button was clicked is not said**, so there is no middle click to open a tab,
-  and no buttons 4 and 5 for Back and Forward. Cmd-click does the first. Wanted: the
-  button in the click callbacks, or in `modifiers()`.
-- **Files cannot be dragged out of a grid**, nor several at once, and **the clipboard
-  has no files**, only text: nothing can be copied here and pasted in Finder. Wanted:
-  `set_clipboard_files(paths)`, `clipboard_files()`, and a grid's rows draggable.
+- **Files cannot be dragged out of a grid**, nor several at once.
+- **The clipboard does not say whether its files were cut**, so what is cut in another
+  program is copied here, and the other way about.
 - **`on_file_drop` does not say where**, so a drop from Finder cannot be on a bookmark.
 - **No pinch.** `canvas_on_scroll` has no fellow for a trackpad's magnify.
-- **A file cannot be shown in Finder, or opened with a chosen app**: `open_url` is the
-  default app only. Wanted: `reveal(path)` and `open_with(path, app)`.
-- **Nothing asks before the window closes.** A copy half way through is ended cleanly
-  once it has gone. Wanted: `on_close_request`, where 0 keeps the window.
+- **A file cannot be opened with a chosen app**: `open_url` is the default app only.
+  Wanted: `open_with(path, app)`.
 
 ### Grids, tabs and panes
 
+- **Icons in cells cost time on Windows**: jumping a screenful in a folder of mixed
+  kinds takes 128 ms on the lab machine there, and 57 without them.
 - **Hiding `datagrid_widget(g)` does not give up its room.** Grove hides a box round it.
 - **`ui.tabs()` is fixed once built**: no adding, removing, renaming or moving. The tab
   strip is a row of `each`, with `reorderable` over it.

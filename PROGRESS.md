@@ -1379,3 +1379,28 @@ Grove had asked for.
   length: one with holes, one the disk has compressed, one that is only in the cloud.
 - **Windows**: how full a disk is; PowerShell started without `conhost`; the manifest
   taken from the release and not made here.
+
+## Menus in menus, and the rest of the mouse (2026-12-24)
+
+aether-ui `a5f3d767` has what these waited for.
+
+- **Menus inside menus**: Icon Size, Group By, The Filter and Layout in the View menu,
+  Copy as Text in File. A right click has Copy as Text and Compress. A configuration
+  can make its own, in the Actions menu and the right click: `action_under("tools.link",
+  "Keep")`.
+- **What is on has a check mark**: the view, the grouping, the filter's switches, the
+  sidebar, a tab that is pinned, all for the pane that is being looked at.
+- **A middle click** opens a folder in a tab behind: in a listing, the sidebar and the
+  path. On a tab it closes it. **Back and Forward on the mouse** go where the tab has
+  been.
+- **Files copied here can be pasted in another program**, and what was copied there
+  can be pasted here. What was copied last is what is pasted, wherever that was.
+- **Show in Finder**, or Explorer, or the Linux file manager.
+- **Closing while files are being written asks first**: Go On, or Stop and Close.
+- **Shift+F10 opens the right click's menu** beside the row the cursor is on.
+- Icons are sharp on Linux, and quicker to scroll on Windows: 128 ms a screenful
+  there, from 205.
+
+Specs: `spec_menus` and `spec_apps`. Headless, the clipboard is the driver's own and
+what would be shown in the file manager is only written down, so neither has been
+tried with a real Finder or Explorer.

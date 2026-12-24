@@ -102,6 +102,11 @@ main() {
         action_confirm("tools.read_only", "Take away the right to change \${sel.names}?")
         action_held("tools.read_only", "shift")
 
+        // These two in a menu of their own, inside the Actions menu and the
+        // right click's.
+        action_under("tools.dated", "Keep")
+        action_under("tools.link", "Keep")
+
         // What a right click offers, by id: on what is selected ("file"), on
         // the empty part of a listing ("folder") and on a tab ("tab").
         // right_click_at("file", "file.open | edit.copy edit.rename | actions | file.trash")
