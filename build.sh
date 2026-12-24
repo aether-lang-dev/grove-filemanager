@@ -21,9 +21,9 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 UI="$ROOT/ext/aether-ui"
 
 # The first release with fs.setxattr, encoding.text_decode and
-# os.spawn_detached was 0.1020.0; this is the one Grove is built and tested
-# with (0.1021 to 0.1023 only add things, none of which it uses yet).
-AETHER_PIN=0.1023.0
+# os.spawn_detached was 0.1020.0. 0.1025.0 tells GCC 15 and 16 not to pass one
+# caller's constant to another's call (aether#4111), as they could at -O2.
+AETHER_PIN=0.1025.0
 have="$(ae version 2>/dev/null | sed -n '1s/^ae \([0-9.]*\).*/\1/p')"
 if [ "$(printf '%s\n' "$AETHER_PIN" "${have:-0}" | sort -V | head -1)" != "$AETHER_PIN" ]; then
     echo "error: Grove needs Aether $AETHER_PIN or later; ${have:-no ae} is on PATH. Try: ae version install v$AETHER_PIN" >&2

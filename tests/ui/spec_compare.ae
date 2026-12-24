@@ -167,13 +167,8 @@ focus_filter(away: int) {
     sleep(200)
 }
 
-// As a person presses it. Not on Linux, where a sheet is a window that hears
-// no shortcuts (GAPS.md): there it is only what the key would do.
-alt(k: string) {
-    real = "&real=1"
-    if string.equals(platform(), "linux") == 1 { real = "" }
-    _r = uidriver.post_body("/window/key?combo=Alt%2B${k}${real}")
-}
+// As a person presses it.
+alt(k: string) { _r = uidriver.post_body("/window/key?combo=Alt%2B${k}&real=1") }
 
 compare_specs() {
     fw = spec.init()

@@ -1278,3 +1278,15 @@ and Stop are for all of them.
   could have come to the same one.
 
 Specs: `spec_fsops` and `spec_queue` (one and two more), `spec_copying`.
+
+## The pins moved: Aether 0.1025.0, aether-ui 6ab7fbe0 (2026-12-24)
+
+- **On Linux a right click's menu opens at the pointer**, and **a sheet hears
+  keys**: Alt with an arrow steps through a comparison. Both tried on an X server
+  with a real mouse and a real keyboard; `spec_compare` presses real keys there now.
+- **On Windows setting a field's text tells its state**, so Grove no longer does it
+  beside every `set_text`.
+- **Aether 0.1025.0** tells GCC 15 and 16 not to pass one caller's constant to
+  another's call. The Linux machine Grove is tested on has GCC 16.
+
+GAPS.md has lost what that mended.

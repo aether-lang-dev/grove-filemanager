@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-24, against aether-ui `94a0ad0a` and Aether 0.1025.0.
+Looked at again on 2026-12-24, against aether-ui `6ab7fbe0` and Aether 0.1025.0.
 **[4205]** is mended in [aether#4205](https://github.com/aether-lang-dev/aether/pull/4205),
 which is not in a release yet.
 
@@ -73,18 +73,12 @@ which is not in a release yet.
   `menu_item_menu(parent, child)`, or `submenu(label) { … }`.
 - **A menu item has no check mark.** Some have "✓ " in front of their words; the
   switches in the View menu show nothing. Wanted: `command_set_checked(cp, on)`.
-- **On Linux a popped menu opens under its anchor**, not at the pointer: a row's comes
-  up below the bottom of the window. Reported 2026-12-24.
 - **`menu_popup` cannot be told where**, so a key cannot open the menu beside the row
   the cursor is on.
-- **On Linux a sheet hears no keys**, being a window of its own. Alt with an arrow does
-  not step through a comparison there, and changing a key is asked in the palette.
 - **`focused_widget` is only about the main window.** With a sheet up, a grid that had
   the focus goes on taking the arrows; `sheet_show` puts the focus elsewhere.
 - **A field of one line has no `onkey`**, and does not say so. `listen` in `explorer`
   hears the window's keys and asks which field has the focus.
-- **On Windows a field that is hidden keeps the focus, and `set_text` on a bound field
-  does not tell its state.** Grove does both itself.
 
 ### The mouse, and other apps
 
@@ -141,9 +135,8 @@ which is not in a release yet.
   a slow tick as well, for that.
 - **`/widget/{id}/secondary_click` takes no `mods`**, so Shift with a right click is only
   tested without a window.
-- **On Linux a headless window is never put up**, so nothing can be dropped on it, and a
-  real key sent to it goes nowhere though `"fired":true` is the answer. `run_tests.sh`
-  uses a virtual screen. `/focus` marks a field without real keys reaching it, and
+- **On Linux a headless window is never put up**, so nothing can be dropped on it, and no
+  real key reaches it. `run_tests.sh` uses a virtual screen. `/focus` marks a field without real keys reaching it, and
   `/canvas/{id}/pixel` for one in a sheet needs `w` and `h`.
 - **On a Mac a canvas in a sheet is not sent the arrows.** The picture viewer listens to
   the window.

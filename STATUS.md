@@ -94,14 +94,14 @@ Windows: builds and runs, and its specs are green (`PROGRESS.md`, "Windows");
 not yet looked at on a screen. Use an MSYS2
 MINGW64 shell.
 
-Aether: 0.1023.0 or later, as released. What Grove needs of it has been there
-since 0.1020.0, the first with
-[aether#4171](https://github.com/aether-lang-dev/aether/pull/4171); 0.1023.0 is
-what it is built and tested with. `build.sh`
+Aether: 0.1025.0 or later, as released. What Grove calls has been there since
+0.1020.0, the first with
+[aether#4171](https://github.com/aether-lang-dev/aether/pull/4171); 0.1025.0
+mends programs built with GCC 15 and 16, as on Linux. `build.sh`
 uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was
 built here from its commit, before the release.)
 
-Toolkit state: aether-ui pinned at `c858e203`, which has `ui.markdown`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
+Toolkit state: aether-ui pinned at `6ab7fbe0`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
 because the toolkit's build now leaves the driver out unless asked for it.
 Measured along the way: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, builds its sorted view in 168 ms; the same folder searches end to

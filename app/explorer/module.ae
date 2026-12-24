@@ -1190,7 +1190,6 @@ begin_tab_rename(app: *session.App, i: int) {
     app.shared.name_action = 1
     app.shared.name_row = i
     if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Rename tab") }
-    _s = ui.ui_set_s(app.shared.name_state, session.tab_name_at(app, i))
     ui.set_text(app.shared.name_field, session.tab_name_at(app, i))
     ui.set_hidden(app.shared.name_bar, 0)
     ui.focus(app.shared.name_field)
@@ -1201,7 +1200,6 @@ begin_set_name(app: *session.App) {
     app.shared.name_action = 2
     app.shared.name_row = -1
     if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Save these tabs as") }
-    _s = ui.ui_set_s(app.shared.name_state, "")
     ui.set_text(app.shared.name_field, "")
     ui.set_hidden(app.shared.name_bar, 0)
     ui.focus(app.shared.name_field)
@@ -1214,7 +1212,6 @@ begin_tag_name(app: *session.App) {
     if app.shared.name_label != ui.NO_WIDGET {
         ui.set_text(app.shared.name_label, "Tag the selection as")
     }
-    _s = ui.ui_set_s(app.shared.name_state, "")
     ui.set_text(app.shared.name_field, "")
     ui.set_hidden(app.shared.name_bar, 0)
     ui.focus(app.shared.name_field)
@@ -1226,7 +1223,6 @@ begin_search_name(app: *session.App) {
     app.shared.name_action = 3
     app.shared.name_row = -1
     if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Save this search as") }
-    _s = ui.ui_set_s(app.shared.name_state, "")
     ui.set_text(app.shared.name_field, "")
     ui.set_hidden(app.shared.name_bar, 0)
     ui.focus(app.shared.name_field)
@@ -1259,8 +1255,8 @@ commit_name(app: *session.App, typed: string) {
     } else if app.shared.name_action == 8 {
         session.bookmark_group(app, typed)
     }
-    // Windows leaves the focus in a field that is hidden, which then had the
-    // keys that edit text. Not if what was named has moved it already.
+    // The list has the keys again, unless what was named has given them to
+    // something else already.
     was = ui.focused_widget()
     ui.set_hidden(app.shared.name_bar, 1)
     app.shared.name_action = 0
@@ -1327,7 +1323,6 @@ begin_pick_name(app: *session.App, forget: int) {
     }
     app.shared.name_row = -1
     if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, say) }
-    _s = ui.ui_set_s(app.shared.name_state, start)
     ui.set_text(app.shared.name_field, start)
     ui.set_hidden(app.shared.name_bar, 0)
     ui.focus(app.shared.name_field)
@@ -1342,7 +1337,6 @@ begin_match(app: *session.App, on: int) {
     if on == 0 { s.name_action = 10; say = "Deselect all like" }
     s.name_row = -1
     if s.name_label != ui.NO_WIDGET { ui.set_text(s.name_label, say) }
-    _s = ui.ui_set_s(s.name_state, "*.")
     ui.set_text(s.name_field, "*.")
     ui.set_hidden(s.name_bar, 0)
     ui.focus(s.name_field)
@@ -1637,7 +1631,6 @@ begin_group_name(app: *session.App) {
     app.shared.name_action = 8
     app.shared.name_row = -1
     if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, "Group bookmarks as") }
-    _s = ui.ui_set_s(app.shared.name_state, "")
     ui.set_text(app.shared.name_field, "")
     ui.set_hidden(app.shared.name_bar, 0)
     ui.focus(app.shared.name_field)
@@ -1651,7 +1644,6 @@ begin_bookmark_name(app: *session.App, i: int) {
     say = "Rename bookmark"
     if keeping.group_kind(app.shared.bookmarks, i) != keeping.LOOSE { say = "Rename group" }
     if app.shared.name_label != ui.NO_WIDGET { ui.set_text(app.shared.name_label, say) }
-    _s = ui.ui_set_s(app.shared.name_state, label)
     ui.set_text(app.shared.name_field, label)
     ui.set_hidden(app.shared.name_bar, 0)
     ui.focus(app.shared.name_field)
@@ -1991,8 +1983,6 @@ begin_rename(app: *session.App) {
     app.rename_stage = 0
     if app.rename_bar == ui.NO_WIDGET { return }
     ui.set_text(app.rename_field, e.name)
-    // Windows tells nobody that a field's words were set from here.
-    _w = ui.ui_set_s(app.rename_state, e.name)
     ui.set_hidden(app.rename_bar, 0)
     select_rename_part(app, app.rename_field)
 }
