@@ -118,7 +118,9 @@ ui_one() {     # spec, name, index
         if [ ! -s "$own/display" ]; then echo "   no screen for it"; kill "$screen"; return 1; fi
         shown=":$(cat "$own/display")"
     fi
-    HOME="$home" EXPLORER_START="$start" DISPLAY="$shown" AETHER_UI_HEADLESS="$headless" "$run" > "$ROOT/build/.spec_$name.log" 2>&1 &
+    # Never the clipboard of whoever is at the machine, window or not.
+    HOME="$home" EXPLORER_START="$start" DISPLAY="$shown" AETHER_UI_HEADLESS="$headless" \
+        AETHER_UI_TEST_CLIPBOARD=1 "$run" > "$ROOT/build/.spec_$name.log" 2>&1 &
     app=$!
     # Wait for the driver to say it is listening, and no longer.
     for _ in $(seq 1 300); do
