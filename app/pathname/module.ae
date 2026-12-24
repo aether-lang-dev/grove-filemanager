@@ -10,7 +10,7 @@
 
 exports(
     mac, windows, ours, theirs, is_absolute, is_root, root_of, parent, leaf, join, under, home,
-    ours_as, is_absolute_as, root_as, parent_as, leaf_as, list_mark, real, temp_dir, look
+    ours_as, is_absolute_as, root_as, parent_as, leaf_as, list_mark, real, temp_dir, look, quoted, quoted_as, file_url
 )
 
 import std.string
@@ -158,4 +158,30 @@ look(p: string) -> (int, long, long, string) {
     st, _k, err = fs.stat(p, 0)
     if string.length(err) != 0 { return 0, 0, 0, string.concat(err, "") }
     return st.kind, st.size, st.mtime_ns / 1000000000, ""
+}
+
+// A path as one word of a command line: a shell's, or Windows's own.
+quoted(p: string) -> string { return quoted_as(p, windows()) }
+
+quoted_as(p: string, win: int) -> string {
+    if win == 1 { return "\"${string.replace_all(p, "/", "\\")}\"" }
+    return "'${string.replace_all(p, "'", "'\\''")}'"
+}
+
+// And as the address of a file: "file:///tmp/a%20b".
+file_url(p: string) -> string {
+    out = "file://"
+    if string.starts_with(p, "/") == 0 { out = "file:///" }
+    digits = "0123456789ABCDEF"
+    for (i = 0; i < string.length(p); i++) {
+        c = string.char_at(p, i)
+        if c < 0 { c = c + 256 }
+        plain = 0
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { plain = 1 }
+        // - . / : _ ~
+        if c == 45 || c == 46 || c == 47 || c == 58 || c == 95 || c == 126 { plain = 1 }
+        if plain == 1 { out = "${out}${string.substring(p, i, i + 1)}"; continue }
+        out = "${out}%${string.substring(digits, c / 16, c / 16 + 1)}${string.substring(digits, c % 16, c % 16 + 1)}"
+    }
+    return out
 }

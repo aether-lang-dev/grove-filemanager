@@ -127,6 +127,7 @@ struct Shared {
     folder_sizes: int      // 1 to add up what is in every folder shown
     file_icons: int        // 1 for an icon in front of every name
     thumbnails: int        // 1 for pictures as themselves among the icons
+    sent_to: string        // the folder last picked to copy or move to
     sidebar: int           // 1 when it is shown
     side_box: ui.Widget
     side_split: ui.Widget  // the split it is the left-hand side of
@@ -446,6 +447,7 @@ shared_new() -> *Shared {
     s.folder_sizes = 0
     s.file_icons = 1
     s.thumbnails = 1
+    s.sent_to = ""
     s.sidebar = 1
     s.side_box = ui.NO_WIDGET
     s.side_split = ui.NO_WIDGET

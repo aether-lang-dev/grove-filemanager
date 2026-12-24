@@ -273,6 +273,13 @@ refusal(c: Change, dst: string) -> string {
         if string.starts_with(dst, "${c.src}/") == 1 {
             return "${pathname.leaf(c.src)} cannot go inside itself"
         }
+        // To replace is to take away what is there first.
+        if c.clashed == 1 && c.clash == CLASH_REPLACE {
+            if same_file(c.src, dst) == 1 { return "${pathname.leaf(c.src)} cannot replace itself" }
+            if string.starts_with(c.src, "${dst}/") == 1 {
+                return "${pathname.leaf(c.src)} cannot replace the folder it is in"
+            }
+        }
     }
     if c.clashed == 1 && c.clash == CLASH_REPLACE { return "" }
     // Its own other spelling, on a disk that folds case.

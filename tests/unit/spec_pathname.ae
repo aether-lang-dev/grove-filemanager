@@ -48,6 +48,12 @@ specs() {
             spec.assert_str_eq(pathname.leaf_as("/", NIX), "/", "the root")
             spec.assert_str_eq(pathname.leaf_as("C:/", WIN), "C:/", "a drive")
         }
+        spec.it("writes one for a command line, and as an address") callback {
+            spec.assert_str_eq(pathname.quoted_as("/a b/it's", NIX), "'/a b/it'\\''s'", "a shell's quotes")
+            spec.assert_str_eq(pathname.quoted_as("C:/a b", WIN), "\"C:\\a b\"", "Windows's")
+            spec.assert_str_eq(pathname.file_url("/a b/50%/é#1"), "file:///a%20b/50%25/%C3%A9%231", "an address")
+            spec.assert_str_eq(pathname.file_url("C:/a"), "file:///C:/a", "with a drive")
+        }
         spec.it("knows what is below what") callback {
             spec.assert_eq(pathname.under("/a/b", "/a"), 1, "below")
             spec.assert_eq(pathname.under("/a", "/a"), 1, "itself")

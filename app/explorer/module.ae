@@ -2292,6 +2292,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
 
     filem = ui.menu("File")
     add_item(filem, c, "file.new_folder")
+    add_item(filem, c, "file.new_file")
     add_item(filem, c, "file.open")
     add_item(filem, c, "file.open_tab")
     ui.menu_separator(filem)
@@ -2300,7 +2301,12 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "edit.cut")
     add_item(filem, c, "edit.paste")
     add_item(filem, c, "edit.copy_path")
+    add_item(filem, c, "edit.copy_name")
+    add_item(filem, c, "edit.copy_quoted")
+    add_item(filem, c, "edit.copy_url")
     add_item(filem, c, "edit.duplicate")
+    add_item(filem, c, "file.copy_to")
+    add_item(filem, c, "file.move_to")
     add_item(filem, c, "file.link")
     add_item(filem, c, "file.hard_link")
     ui.menu_separator(filem)
@@ -2590,6 +2596,15 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Make Link", "", || { session.link_selected(session.shell_active(shell), fsops.OP_LINK) }))
     register(c, "file.hard_link", "Make Hard Link", "", "File",
         ui.command("Make Hard Link", "", || { session.link_selected(session.shell_active(shell), fsops.OP_HARD_LINK) }))
+    register(c, "file.new_file", "New File", "", "File",
+        ui.command("New File", "", || { session.new_file(session.shell_active(shell)) }))
+    register(c, "file.copy_to", "Copy To…", "", "File",
+        ui.command("Copy To…", "", || { session.send_somewhere(session.shell_active(shell), fsops.OP_COPY) }))
+    register(c, "file.move_to", "Move To…", "", "File",
+        ui.command("Move To…", "", || { session.send_somewhere(session.shell_active(shell), fsops.OP_MOVE) }))
+    copy_command(c, shell, "edit.copy_name", "Copy Name", "name")
+    copy_command(c, shell, "edit.copy_quoted", "Copy Path, Quoted", "quoted path")
+    copy_command(c, shell, "edit.copy_url", "Copy file:// Address", "address")
     register(c, "file.new_folder", "New Folder", "Cmd+Shift+N", "File",
         ui.command("New Folder", "", || { session.new_folder(session.shell_active(shell)) }))
     register(c, "file.trash", "Move to Trash", "Cmd+Backspace", "File",
@@ -2923,7 +2938,7 @@ register_user_actions(c: *Config, shell: *session.Shell) {
 // ── The right click ──────────────────────────────────────────────────
 
 const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path | edit.rename tools.rename edit.tag stash.add stash.take | tools.unpack tools.zip tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
-const RIGHT_FOLDER = "file.new_folder edit.paste | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path | actions"
+const RIGHT_FOLDER = "file.new_folder file.new_file edit.paste | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path | actions"
 const RIGHT_TAB = "tab.new tab.duplicate | tab.rename tab.pin tab.lock tab.freeze | tab.close tab.close_others tab.reopen"
 
 // Could this do anything, with what is selected and where we are? 0 leaves it
@@ -2953,7 +2968,7 @@ suits(shell: *session.Shell, a: *session.App, id: string) -> int {
     if string.equals(id, "stash.take") == 1 && session.stash_up(a) == 0 { return 0 }
     if string.equals(id, "file.put_back") == 1 && string.equals(a.path, fsops.trash_dir()) == 0 { return 0 }
     if string.starts_with(id, "pane.") == 1 && shell.n != 2 { return 0 }
-    if string.equals(id, "file.new_folder") == 1 && nowhere == 1 { return 0 }
+    if string.starts_with(id, "file.new_f") == 1 && nowhere == 1 { return 0 }
     if string.equals(id, "edit.paste") == 1 {
         if nowhere == 1 || archived == 1 { return 0 }
         if list.list_size(a.shared.clipboard) == 0 { return 2 }
@@ -3075,6 +3090,10 @@ right_on(c: *Config, shell: *session.Shell, a: *session.App, r: int, on: ui.Widg
     right_menu(c, shell, a, place, on)
 }
 
+copy_command(c: *Config, shell: *session.Shell, id: string, name: string, how: string) {
+    register(c, id, name, "", "Edit", ui.command(name, "", || { copy_as(session.shell_active(shell), how) }))
+}
+
 filter_command(c: *Config, shell: *session.Shell, how: string, name: string) {
     register(c, "filter.${how}", name, "", "View", ui.command(name, "", || { session.turn_filter(session.shell_active(shell), how) }))
 }
@@ -3112,18 +3131,30 @@ open_picked(a: *session.App) {
 }
 
 // The paths of what is selected, a line each, or of the folder.
-copy_paths(a: *session.App) {
+copy_paths(a: *session.App) { copy_as(a, "path") }
+
+// Each of what is selected, or the folder when nothing is, a line apiece.
+copy_as(a: *session.App, how: string) {
     sel = session.selected_paths(a)
     n = list.list_size(sel)
-    out = a.path
-    if n > 0 { out = "" }
+    out = ""
+    if n == 0 { out = written_as(a.path, how) }
     for (i = 0; i < n; i++) {
         p, _e = list.get_string(sel, i)
-        if i > 0 { out = string.concat(out, "\n") }
-        out = string.concat(out, p)
+        if i > 0 { out = "${out}\n" }
+        out = "${out}${written_as(p, how)}"
     }
     ui.clipboard_write(out)
-    if n > 1 { session.set_message(a, "${n} paths copied") } else { session.set_message(a, "Copied ${out}") }
+    many = "s"
+    if string.equals(how, "address") == 1 { many = "es" }
+    if n > 1 { session.set_message(a, "${n} ${how}${many} copied") } else { session.set_message(a, "Copied ${out}") }
+}
+
+written_as(p: string, how: string) -> string {
+    if string.equals(how, "name") == 1 { return pathname.leaf(p) }
+    if string.equals(how, "quoted path") == 1 { return pathname.quoted(p) }
+    if string.equals(how, "address") == 1 { return pathname.file_url(p) }
+    return string.concat(p, "")
 }
 
 // The Actions menu, refilled from what is selected now: every listed

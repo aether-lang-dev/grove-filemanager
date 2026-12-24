@@ -1208,3 +1208,17 @@ View > Sidebar (Cmd+Option+S) puts it away and brings it back as wide as it was.
 Which it is comes back when Grove starts.
 
 Specs: `spec_viewmodes` (2 more).
+
+## New File, Copy To and Move To, and a path's other forms (2026-12-24)
+
+File > New File makes an empty one. Copy To… and Move To… ask for a folder with
+the system's own dialog, begin where the last one was, and go the way of any
+copy: checked first, queued, undone in one step. Beside Copy Path are Copy Name,
+Copy Path, Quoted (as a shell wants it, or Windows) and Copy file:// Address. The
+preview says who may read, write and run a file.
+
+Replace, when it is the same file that would be replaced, or the folder the thing
+is in, is refused and says why. Before, the first said it had worked and the
+second gave the system's error; neither lost anything.
+
+Specs: `spec_pathname` (1 more), `spec_fsops` (1 more), `spec_tools` (4).

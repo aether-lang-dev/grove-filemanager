@@ -215,4 +215,53 @@ rename_specs() {
     return spec.run_summary(fw)
 }
 
-main() { return rename_specs() }
+file_specs() {
+    fw = spec.init()
+    spec.describe(fw, "what the File menu can do with one") {
+        spec.it("makes an empty file") callback {
+            press("grove-fixture")
+            uidriver.menu_activate_item("New File")
+            spec.assert_eq(settled(at("New File.txt"), 1), 1, "made")
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(settled(at("New File.txt"), 0), 1, "and undone")
+        }
+        spec.it("copies to a folder that is asked for, and does nothing if none is") callback {
+            pick("notes.txt")
+            uidriver.answer_prompt("folder", "")
+            uidriver.menu_activate_item("Copy To…")
+            sleep(400)
+            uidriver.answer_prompt("folder", at("Pictures"))
+            uidriver.menu_activate_item("Copy To…")
+            spec.assert_eq(settled(at("Pictures/notes.txt"), 1), 1, "there")
+            spec.assert_eq(fs.exists(at("notes.txt")), 1, "and here")
+            p = uidriver.prompts()
+            spec.assert_contains(p, "Copy to", "it said what for")
+        }
+        spec.it("moves to one") callback {
+            pick("file1.txt")
+            uidriver.answer_prompt("folder", at("with spaces"))
+            uidriver.menu_activate_item("Move To…")
+            spec.assert_eq(settled(at("with spaces/file1.txt"), 1), 1, "there")
+            spec.assert_eq(settled(at("file1.txt"), 0), 1, "and not here")
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(settled(at("file1.txt"), 1), 1, "undo has it back")
+        }
+        spec.it("copies its path in several forms") callback {
+            pick("app.py")
+            uidriver.menu_activate_item("Copy Name")
+            spec.assert_str_eq(uidriver.clipboard(), "app.py", "its name")
+            uidriver.menu_activate_item("Copy file:// Address")
+            t = uidriver.clipboard()
+            spec.assert_eq(string.starts_with(t, "file:///") == 1 && string.ends_with(t, "/grove-fixture/app.py") == 1, 1, "its address: ${t}")
+            uidriver.menu_activate_item("Copy Path, Quoted")
+            t = uidriver.clipboard()
+            spec.assert_eq(string.ends_with(t, "app.py'") == 1 || string.ends_with(t, "app.py\"") == 1, 1, "in quotes: ${t}")
+        }
+    }
+    return spec.run_summary(fw)
+}
+
+main() {
+    rc = rename_specs()
+    return rc + file_specs()
+}

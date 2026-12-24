@@ -605,6 +605,7 @@ refresh_preview(app: *session.App) {
     add_text(box, e.name) { ui.font_bold() }
     add_text(box, "${model.kind_label(e)} · ${model.format_size(e.size, app.shared.size_units)}")
     if e.sized == 1 && e.mtime != 0 { add_text(box, "changed ${model.format_date(e.mtime, app.now)}") }
+    if e.sized == 1 && e.mode != 0 { add_text(box, "may be ${model.mode_text(e.mode)}") }
     tags = session.tags_for(app, e.path)
     if string.length(tags) > 0 { add_text(box, "tags: ${tags}") }
 

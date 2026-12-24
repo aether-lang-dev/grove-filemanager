@@ -194,6 +194,30 @@ keeping() {
             spec.assert_str_eq(body_of(there), "already here", "untouched")
             spec.assert_str_eq(body_of(model.join(dest, "beta.txt")), "two", "the rest went")
         }
+        spec.it("never replaces a thing with itself, nor with what is inside it") callback {
+            ops = [fsops.OP_COPY, fsops.OP_MOVE]
+            for (k = 0; k < 2; k++) {
+                d, _d = fs.make_temp_dir("", "grove-self")
+                _m = fs.mkdir_p("${d}/foo/foo")
+                fs.write("${d}/one.txt", "all of it")
+                fs.write("${d}/foo/foo/deep.txt", "deep")
+                fs.write("${d}/foo/beside.txt", "beside")
+                p = fsops.plan_new()
+                fsops.plan_add(p, ops[k], "${d}/one.txt", "${d}/one.txt", fsops.CLASH_NONE)
+                fsops.plan_resolve(p, fsops.CLASH_REPLACE)
+                _w, err = fsops.apply(p, null)
+                t, _t = fs.read("${d}/one.txt")
+                spec.assert_str_eq(t, "all of it", "the file is whole")
+                spec.assert_contains(err, "itself", "and it said why")
+                q = fsops.plan_new()
+                fsops.plan_add(q, ops[k], "${d}/foo/foo", "${d}/foo", fsops.CLASH_NONE)
+                fsops.plan_resolve(q, fsops.CLASH_REPLACE)
+                _w2, err2 = fsops.apply(q, null)
+                spec.assert_eq(fs.exists("${d}/foo/foo/deep.txt"), 1, "what was to go up is there")
+                spec.assert_eq(fs.exists("${d}/foo/beside.txt"), 1, "and what was beside it")
+                spec.assert_contains(err2, "the folder it is in", "and it said why")
+            }
+        }
         spec.it("Replace does replace") callback {
             fs.write(there, "already here")
             p = fsops.plan_new()

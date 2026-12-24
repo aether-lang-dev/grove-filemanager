@@ -199,9 +199,9 @@ main() {
         }
         spec.it("on nothing is about the folder, with Paste grey until there is something") callback {
             spec.assert_str_eq(offered(c, sh, a, "folder", 0),
-                "file.new_folder (edit.paste) | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path", "the folder's")
+                "file.new_folder file.new_file (edit.paste) | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path", "the folder's")
             list.list_add(shared.clipboard, "/tmp/x")
-            spec.assert_true(string.starts_with(offered(c, sh, a, "folder", 0), "file.new_folder edit.paste |") == 1, "and now")
+            spec.assert_true(string.starts_with(offered(c, sh, a, "folder", 0), "file.new_folder file.new_file edit.paste |") == 1, "and now")
         }
         spec.it("is a person's own to say") callback {
             explorer.right_click_at(c as ptr, "folder", "| nav.reload | | nope.none | file.new_folder |")
