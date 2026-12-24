@@ -126,11 +126,12 @@ clip() -> string { return uidriver.get_body("/clipboard/files") }
 // A copy that is going on when the window is told to close.
 const MANY = 6000
 
-// Wait for the job's panel to go, which it does when there is none.
-job_over() -> int {
+// Wait for the job's panel to be up (1), which is a moment after it has begun, or
+// gone (0), which is when it is over.
+panel(want: int) -> int {
     for (i = 0; i < 600; i++) {
         bar = uidriver.widget_int_field_by_id(uidriver.widget_id_by_text("Stop job"), "parent")
-        if uidriver.widget_bool_by_id(bar, "visible") == 0 { return 1 }
+        if uidriver.widget_bool_by_id(bar, "visible") == want { return 1 }
         sleep(100)
     }
     return 0
@@ -238,6 +239,7 @@ main() {
             uidriver.menu_activate_item("Duplicate  ${keynames.here("Cmd+D")}")
             // Held where it is, so that how fast a disk is does not matter.
             uidriver.menu_activate_item("Pause or resume the job")
+            spec.assert_eq(panel(1), 1, "a job is going on")
             uidriver.post_ok("/window/1/close", "the close button")
             spec.assert_eq(says("Files are still being written"), 1, "it asks")
             id = uidriver.widget_id_last_of("button", "Go On")
@@ -245,7 +247,7 @@ main() {
             sleep(300)
             spec.assert_true(uidriver.widget_id_by_text("notes.txt") > 0, "and is still here")
             uidriver.menu_activate_item("Pause or resume the job")
-            spec.assert_eq(job_over(), 1, "the job ends")
+            spec.assert_eq(panel(0), 1, "the job ends")
             uidriver.post_ok("/window/1/close", "once it is done")
             for (i = 0; i < 50 && string.contains(uidriver.get_body("/windows"), "\"live\":true") == 1; i++) { sleep(100) }
             spec.assert_eq(string.contains(uidriver.get_body("/windows"), "\"live\":true"), 0, "it closes without a word")
