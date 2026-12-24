@@ -83,9 +83,7 @@ What is left, in the plan's order:
   on 2026-12-23. So did a theme editor. Not landed: the
   animations that explain something, the last 10%.
 
-Suite at wrap-up: **239 unit specs and 172 driver specs** (171 green, one
-skipped on purpose — "the grid fills the pane and follows it down", parked
-on an open question to aether-ui; closing it is a one-word edit).
+Suite on 2026-12-24: **345 unit specs and 295 window specs**, on a Mac.
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.
@@ -101,19 +99,16 @@ mends programs built with GCC 15 and 16, as on Linux. `build.sh`
 uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was
 built here from its commit, before the release.)
 
-Toolkit state: aether-ui pinned at `4ef6c2d8`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
+Toolkit state: aether-ui pinned at `a9e3fc0b`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
 because the toolkit's build now leaves the driver out unless asked for it.
 Measured along the way: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, builds its sorted view in 168 ms; the same folder searches end to
 end in 65 ms.
 
-Open threads with aether-ui, all in `GAPS_reply1.md`:
-
-1. Which widget their "grid 656" reads, and which states they ran — until
-   that is settled the grid's root stays at its rows' height here (the
-   skipped spec above).
-2. The Edit-menu merge rule for a bar that already has a menu titled
-   "Edit" — until then the text fields have no platform Command-C/-V/-X/-A.
+One open thread with aether-ui, in `GAPS_reply1.md`: the Edit-menu merge rule for
+a bar that already has a menu titled "Edit" — until then the text fields have no
+platform Command-C/-V/-X/-A. (The other, a short grid that did not fill its pane,
+was mended in aether-ui `a9e3fc0b`.)
 
 And two facts the reply settled, recorded so they are not re-litigated:
 the right click is in use (`on_secondary_click`); and the

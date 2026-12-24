@@ -1338,3 +1338,7 @@ With aether-ui `4ef6c2d8`:
   toolbar picture back after a change of look, and centring every cell by hand.
 
 Specs: `spec_raster`, and `spec_icons` in both places.
+
+aether-ui `a9e3fc0b` the same evening: **a short list fills its pane**, with the
+scroll bar at the foot of it. The case in `spec_window` that had been skipped since
+the start is on, and passes.

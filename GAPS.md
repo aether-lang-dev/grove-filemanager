@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-24, against aether-ui `4ef6c2d8` and Aether 0.1025.0.
+Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1025.0.
 **[4205]** is mended in [aether#4205](https://github.com/aether-lang-dev/aether/pull/4205),
 which is not in a release yet.
 
@@ -99,15 +99,11 @@ which is not in a release yet.
 
 ### Grids, tabs and panes
 
-- **A filling grid stays as tall as its rows** when its room is taller (mended, and not
-  on aether-ui's `main` yet): 545 in 656, and
-  still 545 after the window grows by 100. `spec_window` has it as a skipped test,
-  tried again today.
 - **On Linux an icon in a cell is as big as its picture**, not the size `cell_icon`
   was given: 34 for 17. So Grove's are made at 17 there, and are soft on a sharp screen.
 - **A changed icon is a new picture each time**: jumping a screenful in a folder of
-  mixed kinds takes 11 ms on an M6, and 1.3 with no icons. Wanted: the same bytes
-  decoded once.
+  mixed kinds takes 11 ms on an M6 (1.3 with no icons), and about 400 on the Windows
+  lab machine (79). Wanted: the same bytes decoded once.
 - **Hiding `datagrid_widget(g)` does not give up its room.** Grove hides a box round it.
 - **`ui.tabs()` is fixed once built**: no adding, removing, renaming or moving. The tab
   strip is a row of `each`, with `reorderable` over it.
