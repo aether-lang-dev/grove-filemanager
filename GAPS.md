@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1027.0.
+Looked at again on 2026-12-24, against aether-ui `a5f3d767` and Aether 0.1027.0.
 
 ## Aether
 
@@ -41,7 +41,7 @@ Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1027.0.
 
 - **A name passed on can be taken for another module's.** With an `undo` that `session`
   had imported and exported, `session.undo(a)` was compiled as `ui.undo`. Two small
-  modules do not show it. Hence `undo_last` and `put_back_picked`.
+  modules do not show it. Hence `undo_last`, `put_back_picked` and `go_to_file`.
 - **A closure cannot use a `_e` or `_env` of the function round it**: the C made for a
   closure has locals of those names. A string `_e` crashes, a number reads back wrong,
   and `_env` does not compile. (0.1025.0 and 0.1027.0; mended in Aether, not yet
@@ -77,11 +77,6 @@ Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1027.0.
 
 ### Grids, tabs and panes
 
-- **On Linux an icon in a cell is as big as its picture**, not the size `cell_icon`
-  was given: 34 for 17. So Grove's are made at 17 there, and are soft on a sharp screen.
-- **A changed icon is a new picture each time**: jumping a screenful in a folder of
-  mixed kinds takes 11 ms on an M6 (1.3 with no icons), and 207 on the Windows
-  lab machine (36, and 40 with icons on a canvas). Wanted: the same bytes decoded once.
 - **Hiding `datagrid_widget(g)` does not give up its room.** Grove hides a box round it.
 - **`ui.tabs()` is fixed once built**: no adding, removing, renaming or moving. The tab
   strip is a row of `each`, with `reorderable` over it.

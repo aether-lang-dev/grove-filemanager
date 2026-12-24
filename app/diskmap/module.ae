@@ -811,7 +811,7 @@ show_in_list(m: *Map) {
     path = ""
     if m.pick != weighing.NONE && m.pick != m.root { path = weighing.tree_path(tree_of(m), m.pick) }
     session.set_view_mode(a, 0)
-    if string.length(path) > 0 { session.reveal(a, path) }
+    if string.length(path) > 0 { session.go_to_file(a, path) }
 }
 
 // ── Keys ─────────────────────────────────────────────────────────────

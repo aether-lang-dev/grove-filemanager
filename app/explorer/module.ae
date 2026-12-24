@@ -2664,7 +2664,7 @@ declare_commands(c: *Config, shell: *session.Shell) {
         ui.command("Show in Its Folder", "", || {
             a = session.shell_active(shell)
             p = string.concat(first_picked(a), "")
-            if string.length(p) > 0 { session.reveal(a, p) }
+            if string.length(p) > 0 { session.go_to_file(a, p) }
         }))
     register(c, "edit.copy_path", "Copy Path", "Cmd+Option+C", "Edit",
         ui.command("Copy Path", "", || { copy_paths(session.shell_active(shell)) }))

@@ -19,7 +19,7 @@ exports(
     set_filter, set_folders_first, set_fold_case, set_fuzzy, turn_filter,
     toggle_selected, select_all, select_matching, select_same_kind, invert_selection,
     selected_kind, all_selected_match, activate_row,
-    open_cursor, reload, end_results, select_paths, take_due, reveal, look_again, watch_pane, left_parts, pick_below
+    open_cursor, reload, end_results, select_paths, take_due, go_to_file, look_again, watch_pane, left_parts, pick_below
 )
 
 import std.string
@@ -1060,7 +1060,7 @@ take_due(a: *App) {
 }
 
 // Go to the folder a file is in, and select it.
-reveal(a: *App, path: string) {
+go_to_file(a: *App, path: string) {
     dir, _k, err = pathname.real(pathname.parent(path))
     if string.length(err) != 0 { set_message(a, "${path} is not there now"); return }
     one = make([]string, 1)

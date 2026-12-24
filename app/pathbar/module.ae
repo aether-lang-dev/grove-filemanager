@@ -255,7 +255,7 @@ path_bar_go(b: *Bar, words: string) {
     if st.kind == model.KIND_DIR || inside.archive_at(to) == 1 { away(b, to); return }
     // A file: the folder it is in, with it selected.
     path_bar_close(b)
-    session.reveal(a, to)
+    session.go_to_file(a, to)
 }
 
 away(b: *Bar, to: string) {

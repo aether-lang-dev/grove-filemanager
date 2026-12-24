@@ -100,7 +100,7 @@ settings file is `std.recoverable`'s to keep. `build.sh`
 uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was
 built here from its commit, before the release.)
 
-Toolkit state: aether-ui pinned at `a9e3fc0b`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
+Toolkit state: aether-ui pinned at `a5f3d767`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
 because the toolkit's build now leaves the driver out unless asked for it.
 Measured along the way: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, builds its sorted view in 168 ms; the same folder searches end to
