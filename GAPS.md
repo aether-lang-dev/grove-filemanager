@@ -45,9 +45,6 @@ Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1027.0.
 - **A closure that assigns to a `_name` its function has too crashes** when it runs, if
   that is a string: `_e = one()` outside, and again in `|| { … }`. With `e` for `_e` it
   works. (0.1025.0 and 0.1027.0.) Grove gives the inner one another name.
-- **Sorting 100,000 names downwards takes three times as long as upwards** (379 ms and
-  121): the composite key cannot run down a column of text. It is on a worker. This
-  one is Grove's own to mend.
 
 ## aether-ui
 
@@ -61,8 +58,6 @@ Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1027.0.
   the cursor is on.
 - **`focused_widget` is only about the main window.** With a sheet up, a grid that had
   the focus goes on taking the arrows; `sheet_show` puts the focus elsewhere.
-- **A field of one line has no `onkey`**, and does not say so. `listen` in `explorer`
-  hears the window's keys and asks which field has the focus.
 
 ### The mouse, and other apps
 
@@ -89,8 +84,6 @@ Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1027.0.
 - **Hiding `datagrid_widget(g)` does not give up its room.** Grove hides a box round it.
 - **`ui.tabs()` is fixed once built**: no adding, removing, renaming or moving. The tab
   strip is a row of `each`, with `reorderable` over it.
-- **A split view gives a third pane no width.** Grove has one split inside another. (Not
-  tried again since it was found.)
 
 ### Pictures and looks
 
@@ -121,6 +114,4 @@ Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1027.0.
   `/canvas/{id}/pixel` for one in a sheet needs `w` and `h`.
 - **On a Mac a canvas in a sheet is not sent the arrows.** The picture viewer listens to
   the window.
-- **On Windows a capture of a hidden window has things in the order they were made**, so
-  Grove's icons are in the window and not in its pictures; and its Tab moves the focus
-  though the key was claimed.
+- **On Windows the driver's Tab moves the focus** though the key was claimed.

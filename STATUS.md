@@ -10,7 +10,7 @@ dialogue.
 
 ## 1. Where the plan stands
 
-The steps below were PLAN.md §7; each ended green, with screenshots
+Steps 1–10 of PLAN.md §7 are done; each ended green, with screenshots
 looked at, a `PROGRESS.md` entry and a commit:
 
 1. The skeleton: one folder, one details view, the model behind it.
@@ -82,6 +82,9 @@ What is left, in the plan's order:
 - **Step 13 — look and polish**: light, dark, accents and the toolbar landed
   on 2026-12-23. So did a theme editor. Not landed: the
   animations that explain something, the last 10%.
+
+- Sorting 100,000 names downwards takes three times as long as upwards (379 ms and
+  121, on a worker): the composite key cannot run down a column of text.
 
 Suite on 2026-12-24: **350 unit specs and 305 window specs**, on a Mac.
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.

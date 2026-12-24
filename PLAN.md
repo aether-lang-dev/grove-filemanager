@@ -6,9 +6,11 @@ from it, which aether-ui widget or Aether module does each job, how to shape
 the code in the builder style, the order to build in, how to test, and what
 is known to be missing.
 
-Set up on 2026-12-19, and pared down on 2026-12-24 to what still helps: what is
-done is in `PROGRESS.md`, what is missing in Aether and aether-ui in `GAPS.md`.
-`build.sh` says so when the `ae` on PATH is too old.
+Set up on 2026-12-19; steps 6 through 10 landed 2026-12-20 and 21. Aether
+is the installed one, 0.1027.0 or later; `build.sh` says so if it is not.
+aether-ui is the submodule `ext/aether-ui`
+(https://github.com/aether-lang-dev/aether-ui, pinned at df613acd, which
+has `ui.markdown`; see §11).
 
 ## 1. The folder
 
@@ -27,9 +29,9 @@ inputs/          what came before (read §2 first)
   INPUTS.md              what each input is, its best ideas, where to look
   fetch-pictures.sh      fetches the pictures (they are not in git)
 ext/aether-ui/   the toolkit (submodule)
-app/             the explorer
-GAPS.md          what Aether or aether-ui lacks
-PROGRESS.md      what works, with screenshots
+app/             the explorer (yours to create)
+GAPS.md          what Aether or aether-ui lacks (yours to keep)
+PROGRESS.md      what works, with screenshots (yours to keep)
 STATUS.md        the wrap-up: where the plan stands, what came from where
 ```
 
@@ -170,26 +172,61 @@ the explorer, overrides what it wants and is the entry point.
 
 ## 6. A shape for the code
 
-`app/` has a folder for each module, and the top of each says what it is for.
-`state`, `listing`, `tabbing`, `jobs`, `shelving`, `tagging` and `finding`, lowest
-first, are what `session` is made of; `explorer` is the window and the DSL; what
-works with no window (`model`, `fsops`, `renaming`, `syncing`, `packing`, …) has unit
-specs, and the rest has window specs.
+A suggestion, not a rule:
+
+```
+app/
+  main.ae            entry: explorer(...) { defaults } and run
+  explorer/          the DSL surface: explorer(), actions, keymap, colours, columns
+  model/             entries, listing, sorting (natural, multi-key), grouping, filtering, tags, layouts
+  fsops/             the job queue: copy, move, trash, links, archives, checksums, clash plan, undo records
+  views/             details grid, list, gallery, tree-in-grid, flat view, preview, info strip
+  chrome/            sidebar, tabs, breadcrumb, location bar, status, operations panel, palette
+  state, listing, tabbing, jobs, finding   what session is made of, lowest first
+  renaming, syncing, packing,
+  hashing, duplicates, checksums,
+  comparing, keeping, inside   the power tools, worked out with no window
+  dropping           files dragged from a listing, and what takes them
+  copying            files and folders copied a piece at a time
+  looks, glyphs      every colour, light and dark; the toolbar's pictures
+  columns, sizing    which columns there are; what is in each folder
+  sheets/            the windows of the power tools
+  defaults.ae        the shipped configuration, in the DSL
+tests/
+  unit/              std.spec on model/, fsops/, tools/
+  ui/                AetherUIDriver specs, one per feature
+  fixtures.sh        builds folder trees under a temp dir
+```
 
 Model first, views second: every view reads a model that a unit test can
 drive with no window.
 
 ## 7. Order of work
 
-Each step ends green (`./run_tests.sh`), with screenshots looked at, a `PROGRESS.md`
-entry and a commit. Of `PROMPT.md`, this is left:
+Each step ends green (`./run_tests.sh`), with screenshots looked at, a
+`PROGRESS.md` entry and a commit.
 
-- **Waiting on the toolkit**: menus in menus, check marks and icons in them, a
-  middle click and the mouse's own Back and Forward, files dragged or copied out,
-  being asked before the window closes.
-- **Waiting on Aether**: a Created column, the system's own trash.
-- **Nobody's but ours**: one expression language for computed columns, batch rename
-  and menu conditions; animations where they explain something.
+Everything before this list is **done** — see §11 for what exists and what
+it measured. Steps 6 (tabs), 7 (two panes), 8 (the command palette), 9
+(the views: flat, tags as chips, tree-in-grid, saved layouts, list and
+icon views, the gallery) and 10 (the first slice of the context actions
+DSL) landed 2026-12-20 and 21. What is left, in the order to take it:
+
+10. *(done — the first slice: conditions as data on the command, the
+    modify layer fixed and applied after the built-ins exist, the user's
+    own actions firing for real, the Actions menu refilled on every
+    selection change, and `my-explorer.ae`. The rest of §8 — submenus,
+    modifier-revealed items, per-item execution, ask and confirm, icons,
+    check marks — is the next pass over the same data, and §11 says what
+    the slice learned.)*
+11. **Power tools** — multi-rename with a live preview, synchronise two
+    folders, compare two files, find duplicates, archives, checksums,
+    stash, bookmarks.
+12. **The job queue and operations panel** — progress, speed, time left;
+    pause, resume, cancel, reorder, numbered queues; undo for every change
+    as an app-wide stack; drag and drop in; folder watching.
+13. **Look and polish** — dark/light, the theme editor, the animations
+    that explain something, and the last 10%.
 
 ## 8. Testing
 
@@ -215,10 +252,26 @@ entry and a commit. Of `PROMPT.md`, this is left:
 - **Screenshots:** the driver's screenshot route, or the OS's, light and
   dark, saved under `shots/<step>/`.
 
-## 9. Known gaps
+## 9. Known gaps (start `GAPS.md` with these)
 
-In `GAPS.md`. The system's own context menu (Windows Explorer's, Finder's services)
-is out of scope: the actions DSL is the app's own.
+Found while planning; check each again, the toolkit moves fast:
+
+- **Move to trash** and restore: not in `std.fs` or aether-ui. On macOS it
+  is an AppKit call, on Linux the freedesktop trash spec (implementable in
+  Aether over `std.fs`), on Windows a shell call.
+- **Dragging files out** to other apps, and **files on the clipboard**
+  (copy in the app, paste in Finder): `on_file_drop` takes files in; nothing
+  sends them out.
+- **Extended attributes** (where tags could live on disk): none in `std.fs`;
+  keep tags in the app's own state keyed by path, updated by the app's own
+  moves and renames.
+- **Image decoding** for thumbnails beyond PNG (JPEG, WebP, HEIC): check what
+  `vg.image` decodes.
+- **Reveal in Finder/Files** and **open with a chosen app**: `open_url` opens
+  with the default app only.
+- **The native shell context menu** (Windows Explorer's, Finder's services):
+  out of scope; the actions DSL is the app's own menu.
+- Volume list and mount events (drives coming and going).
 
 ## 10. Done means
 
@@ -228,16 +281,102 @@ machine is available; every feature with a spec; `./run_tests.sh` green;
 with every gap and its smallest fix; `NOTICE` crediting what was carried
 over from the MIT inputs.
 
-## 11. What was learned — read this first when resuming
+## 11. State of play — read this first when resuming
 
-What cost real time and is in no other file. `STATUS.md` says where things stand.
+Written 2026-12-19 after the first working sessions; brought up to date
+2026-12-21 after step 10 (the first slice of the actions DSL).
+`PROGRESS.md` has the pictures and `GAPS.md` the toolkit's shortfalls;
+this is the part that is not in either and would otherwise be paid for
+twice.
 
-Two decisions worth remembering: search results are the session's `folder` itself
-while they are on screen (the browse folder is kept aside in `browse_folder`), which
-is why results sort, filter and act like any folder; the stash and a tag's files are
-shown the same way. And a search that is running is abandoned, not awaited, by
-anything that changes what is on screen: the slice chain checks the app's state on
-every delivery and walks away.
+### What exists
+
+`app/` holds the explorer in nine modules, `./run_tests.sh` is green
+(125 unit specs over `model`, `fsops`, `search`, `tabs`, `appstate`, the
+layouts and the actions' conditions; 89 driver specs over the real
+window), and `./build.sh && ./run.sh` opens it.
+
+- `app/model` — listing, natural sort, several sort keys, grouping,
+  filtering, colour rules. No window in it; the unit specs drive it with no
+  widget existing.
+- `app/session` — what the app holds and every way it changes: two panes
+  over one `Shared`, the tabs of each, the view mode, the saved layouts,
+  the tags. The listing runs on a worker and paints twice: names first,
+  then sizes and order.
+- `app/views` — the virtualised details grid, in its three column shapes
+  (details, list, icons) and its tree rows; the gallery of thumbnails; the
+  preview pane. The grid is the one widget every view reads through.
+- `app/fsops` — the plan-then-write rule: nothing is written until the whole
+  batch has been checked, and a clash asks once for the batch.
+- `app/search` — the search engine: criteria, the filters, and the slice
+  that walks a budget of time per call. No window in it, and no thread of
+  its own: the session chains slices through `ui.background`, and each
+  slice's completion — on the UI thread — drains the matches, repaints and
+  posts the next slice. That is the only shape the worker contract allows
+  (one ptr in, one ptr out), and it is what makes results stream.
+- `app/tabs` — the tab collection: what a tab holds while it is not on the
+  screen, and the rules about closing, pinning, locking and dragging.
+  Data and nothing else — no widget, no disk, no thread — so its unit spec
+  drives the whole collection with no window existing.
+- `app/appstate` — the app's own state file: the tabs that were open, the
+  closed stack, the named sets. JSON over `std.json`, forgiving on the way
+  in: a file that will not parse is reported and ignored, never fatal.
+- `app/explorer` — the window, commands, keys, menus (including the
+  Actions menu, refilled from the selection on a tick), breadcrumb, tab
+  strip, rename row, name row, clash sheet, search bar, command palette,
+  all declared in one trailing block. A pane is built by `build_pane`,
+  called twice, so the window is written once.
+- `app/main.ae` — the shipped defaults, in the same language a user writes.
+
+Two decisions worth remembering: search results are the session's `folder`
+itself while they are on screen (the browse folder is kept aside in
+`browse_folder`), which is why results sort, filter and act like any folder
+for free; and a search that is running is abandoned, not awaited, by
+anything that changes what is on screen — the slice chain checks the app's
+state on every delivery and walks away.
+
+What step 10 landed, and what step 11 inherits from it:
+
+- **Conditions live on the command as data.** `Cmd` carries `cond`
+  (0 any, 1 none, 2 one, 4 many), `cond_kind` ("" / file / folder /
+  alias / "?" for a kind nothing can be) and `cond_find` (a glob).
+  `action_when(id, count, kind, find)` sets them by stable id, on a
+  built-in or on the user's; `apply_mods` runs what the config recorded
+  after `declare_commands`; `cmd_ok` ANDs the three against the session's
+  `selected_count`, `selected_kind` and `all_selected_match`. Submenus,
+  modifier-revealed items, per-item execution, ask and confirm, icons and
+  check marks are the next pass over the same data — and the flat-DSL
+  constraint (a nested block cannot see the enclosing context) still
+  shapes how they are written. Submenus also wait on the toolkit: a menu
+  cannot hold a menu (GAPS.md), so `menu_item_menu` is part of that pass.
+- **The modify layer was broken on built-ins and is fixed.** The builder
+  runs a config's block BEFORE its body, so `hide_action` and friends
+  scanning the command list at call time found no built-ins to change —
+  a silent no-op behind a documented example. They now record; `apply_mods`
+  applies after `declare_commands`, before `register_user_actions` (so a
+  hidden user action never gets a handle).
+- **User actions run for real.** `action(...)` used to add a row nothing
+  read; `register_user_actions` makes each one a command (palette, keymap,
+  menus), and `run_user_action` fills `${sel.path}`, `${sel.name}`,
+  `${sel.ext}`, `${sel.dir}` and runs the kind: "terminal" through
+  AppleScript (macOS only, GAPS.md), anything else through the shell. It
+  is started with `spawn_detached` and let go.
+- **The Actions menu is the one menu that is rebuilt.** `menu_clear` plus
+  a refill, on a 150 ms tick reading a dirty flag every selection change
+  sets (`App.actions_dirty`, set in `set_selected`, `clear_selection`,
+  `grow_selection`, `tab_install`, `shell_set_active`). The earlier note
+  here — "the toolkit has no way to remove an item from a built menu" —
+  was wrong: `menu_clear` exists and works on a menu bar menu. The other
+  menus stay built once; only the selection-shaped one refills.
+- **(No longer so: see PROGRESS.md, the right click.) Right-click menus are still a no-op stub on AppKit and Win32**
+  (GAPS.md), so the whole §8 surface arrives through the menu bar. The
+  Actions menu sits between Edit and Tools for that reason.
+- **The palette is still the model for "any action by name"**, and it now
+  lists the user's own actions too, keys and all.
+
+Measured, not asserted: a folder of 102,000 files lists in 6 ms, stats in
+141 ms, and builds its whole sorted view in 168 ms; the same folder is
+searched end to end in 65 ms.
 
 ### The language, and the toolkit, as they actually are
 
@@ -283,8 +422,6 @@ re-learn them.
   `if x { }`. `string.contains`, `string.equals`, `fs.exists` and friends
   all return int.
 - **`string.concat` takes two arguments.** For more, use `"${a}${b}"`.
-- **A closure must not assign to a `_name` its function has too**: a string crashes
-  when it runs (GAPS.md). Give the inner one another name.
 - **A closure captures a loop variable by value**, one binding per
   iteration — so building widgets in a loop with a callback per row is
   safe. Closures capture ordinary locals by reference.
@@ -386,6 +523,13 @@ re-learn them.
   port, and every driver spec fails with nothing listening. Our
   `build.sh` exports it; the comment that said "the driver is always
   linked" went with the pin move.
+- **A filling grid fills its container, not its root**: `datagrid(0,…)`'s
+  container takes the region and the grid's root inside it stays at
+  header-plus-rows — measured at c1537a4c and at 6c5d9bbe, in one pane,
+  two, and two with the preview (GAPS.md). `datagrid_fit_height` is for a
+  grid of a fixed row count; passing it the PANE's height — toolbar and
+  banner included — made the grid 72 px taller than its room and clipped,
+  which was the app's own bug and is gone.
 - **A menu bar with a menu titled "Edit" keeps it, and the standard
   macOS Edit menu is not added** (101f307d): the text fields therefore
   have no platform Command-C/-V/-X/-A, and the app's own commands on
@@ -394,10 +538,16 @@ re-learn them.
 
 ### Where the tests live and how to run them
 
-`./run_tests.sh unit` runs every `tests/unit/spec_*.ae`; `./run_tests.sh ui` builds
-the app when any source is newer than the binary, makes a fixture with
-`tests/fixtures.sh`, and runs every `tests/ui/spec_*.ae` against an app of its own,
-headless, with a fresh `GROVE_STATE`.
+`./run_tests.sh unit` runs every `tests/unit/spec_*.ae` — `spec_model`,
+`spec_fsops`, `spec_search`, `spec_tabs`, `spec_appstate`, `spec_layout`,
+`spec_actions`; `./run_tests.sh ui` builds the app when any source is
+newer than the binary, makes a fixture with `tests/fixtures.sh`, starts it
+headless on a free port with a fresh `GROVE_STATE` per spec and runs every
+`tests/ui/spec_*.ae` against it — `spec_window`, `spec_search`,
+`spec_tabs`, `spec_panes`, `spec_palette`, `spec_views`, `spec_viewmodes`,
+`spec_gallery`, `spec_actions`, `spec_safety`, `spec_jobs`, `spec_tools`,
+`spec_folders`, `spec_hashes`, `spec_compare`,
+`spec_shelves`, `spec_inside`, `spec_selection`, `spec_dropping`, `spec_queue`, `spec_columns`, `spec_looks`.
 `./run_tests.sh` runs both, eight specs at a time (`GROVE_JOBS`);
 `./run_tests.sh ui jobs` runs the ones with that in the name.
 `tools/shot.sh <name> [ENV=VAL …]` screenshots the real window into
@@ -412,6 +562,8 @@ there; and every spec now runs against a fresh `GROVE_STATE`, because the
 app writes its tabs to one and a second run would otherwise open the first
 run's tabs.
 
+One driver spec is skipped on purpose — the grid-filling gap in GAPS.md —
+so that closing the gap is a one-word edit and not a test to write again.
 A unit spec was checked by breaking the natural-order comparator and
 watching four cases go red; do the same for anything new before trusting
 it.
