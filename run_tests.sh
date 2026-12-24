@@ -81,6 +81,13 @@ ui_one() {     # spec, name, index
     # real one.
     export GROVE_FIXTURE="$own/grove-fixture" GROVE_STATE="$own/state.json"
     export GROVE_TRASH="$own/trash" EXPLORER_START="$own/grove-fixture"
+    # One that says "starts with a damaged state" has one, and a good one from
+    # before it.
+    if grep -q "starts with a damaged state" "$ROOT/tests/ui/$name.ae"; then
+        printf '{ "version": 1, "bookm' > "$own/state.json"
+        printf '{"version":1,"tabs":[],"bookmarks":["Kept from before","%s"]}' \
+            "$own/grove-fixture/Documents" > "$own/state.json.prev"
+    fi
     # Another run, or anything else, may have it: its app would be the one that
     # was driven.
     while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do port=$((port + 800)); done

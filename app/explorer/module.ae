@@ -946,6 +946,9 @@ run_explorer(c: *Config) {
             // The first folder, once the grid exists to receive it.
             session.navigate(app, start)
         }
+        if string.length(app.shared.state_note) > 0 {
+            session.set_message(app, app.shared.state_note)
+        }
         // Both panes' strips and crumbs, whether or not the second is
         // shown: it is built hidden and nothing else would ever draw it.
         rebuild_tabs(app)

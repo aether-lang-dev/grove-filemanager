@@ -14,16 +14,24 @@
 // $XDG_STATE_HOME/grove/state.json, or ~/.config/grove/state.json.
 //
 // Reading is forgiving: a missing file is a first run, and a file that
-// will not parse is reported and ignored rather than fatal. The app opens
-// on its start folder either way; a corrupt state file must not be a
-// reason the explorer will not start.
+// will not parse is reported rather than fatal. The app opens on its start
+// folder either way; a corrupt state file must not be a reason the explorer
+// will not start.
+//
+// Beside it is state.json.prev, the good one before it, which is read when
+// it is damaged. With no good one of either, the damaged file is moved
+// aside before the next is written, for what may be had out of it by hand.
+// (The shape is std.recoverable's. That one takes a file of 1 MiB at most,
+// and will not write at all while both are damaged; the tags of ten
+// thousand files are more than the first, and the second would leave
+// nothing saved until somebody mended it.)
 //
 // A set's paths are held flat, one array for every set with a count each,
 // because Aether has no `make([][]string, n)` — and the accessors below
 // are the only way callers see it, so the flatness stays here.
 
 exports(
-    Saved, saved_new, saved_free, saved_add_set,
+    Saved, saved_new, saved_free, saved_add_set, previous_path,
     state_path, state_read, state_write, saved_error,
     set_count, set_name, set_active, set_paths_of, set_path_count, set_path_at
 )
@@ -43,6 +51,7 @@ struct Saved {
     // could not be read" — and `error` says which.
     ok: int
     error: string
+    recovered: int         // 1 when it is the copy from before that was read
 
     // the tabs, in strip order
     paths: string[]
@@ -101,6 +110,7 @@ saved_new() -> *Saved {
     s = heap.new(Saved)
     s.ok = 0
     s.error = ""
+    s.recovered = 0
     s.paths = make([]string, 0)
     s.names = make([]string, 0)
     s.pinned = make([]int, 0)
@@ -204,17 +214,50 @@ saved_add_set(s: *Saved, name: string, paths: string[], active: int) {
 
 // ── Reading ──────────────────────────────────────────────────────────
 
+// What there is at a path.
+const ABSENT = 0
+const GOOD = 1
+const DAMAGED = 2
+const KEPT_OFF = 3     // it is there, and is not ours to read or write over
+
+// Where the good one before `path` is kept.
+previous_path(path: string) -> string { return "${path}.prev" }
+
+// What is at `path`, its text and its document when it is GOOD (the
+// caller's to free), and what is wrong with it when it is not.
+look(path: string) -> (int, string, ptr, string) {
+    if fs.exists(path) == 0 { return ABSENT, "", null, "" }
+    text, rerr = fs.read(path)
+    if string.length(rerr) != 0 { return KEPT_OFF, "", null, string.concat(rerr, "") }
+    doc, perr = json.parse(text)
+    if doc == null { return DAMAGED, "", null, string.concat(perr, "") }
+    if json.json_type(doc) != json.JSON_OBJECT {
+        json.json_free(doc)
+        return DAMAGED, "", null, "it is not a state file"
+    }
+    v, _ve = json.object_get(doc, "version")
+    if v != null && json.json_get_int(v) > STATE_VERSION {
+        json.json_free(doc)
+        return KEPT_OFF, "", null, "it is from a newer Grove"
+    }
+    return GOOD, text, doc, ""
+}
+
+// A file that is gone is a first run even with a copy beside it: taking it
+// away is how somebody starts afresh.
 state_read(path: string) -> *Saved {
     s = saved_new()
-    if fs.exists(path) == 0 { return s }
-    text, rerr = fs.read(path)
-    if string.length(rerr) != 0 {
-        s.error = rerr
-        return s
+    found, _text, doc, wrong = look(path)
+    if found == ABSENT { return s }
+    if found == DAMAGED {
+        before, _bt, bdoc, _bw = look(previous_path(path))
+        if before == GOOD {
+            doc = bdoc
+            s.recovered = 1
+        }
     }
-    doc, perr = json.parse(text)
     if doc == null {
-        s.error = perr
+        s.error = wrong
         return s
     }
     tabs, _t = json.object_get(doc, "tabs")
@@ -350,7 +393,8 @@ push_int(arr: int[], v: int) -> int[] {
 // ── Writing ──────────────────────────────────────────────────────────
 //
 // The whole file, every time, and put in place in one step: a state file
-// half-written is worse than none.
+// half-written is worse than none. The one it replaces is kept, when that is
+// a good one; a damaged one never takes the place of the good one before it.
 
 state_write(path: string, s: *Saved) -> string {
     if s == null { return "nothing to write" }
@@ -441,7 +485,28 @@ state_write(path: string, s: *Saved) -> string {
     if string.length(enc_err) != 0 { return enc_err }
     dir = pathname.parent(path)
     if string.length(dir) > 0 { _m = fs.mkdir_p(dir) }
+    kerr = keep_before(path)
+    if string.length(kerr) != 0 { return kerr }
     return fs.write_atomic(path, string.bytes(text))
+}
+
+// Make room at `path`: a good file is copied to be the one before, and a
+// damaged one with no good one behind it is moved aside.
+keep_before(path: string) -> string {
+    found, text, doc, wrong = look(path)
+    if doc != null { json.json_free(doc) }
+    if found == KEPT_OFF { return wrong }
+    if found == GOOD { return fs.write_atomic(previous_path(path), string.bytes(text)) }
+    if found == DAMAGED {
+        before, _bt, bdoc, _bw = look(previous_path(path))
+        if bdoc != null { json.json_free(bdoc) }
+        if before != GOOD {
+            aside = "${path}.damaged"
+            for (i = 2; fs.exists(aside) == 1; i++) { aside = "${path}.damaged-${i}" }
+            return fs.rename(path, aside)
+        }
+    }
+    return ""
 }
 
 // An element, or "" when the arrays disagree — a state file half-written

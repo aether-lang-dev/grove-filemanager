@@ -1096,3 +1096,18 @@ icon *widget* but not hand over its picture.
 none of them yet. All green with it: 310 unit and 260 window specs on a Mac, 568
 in all on Linux, 306 and 229 on Windows. The Windows unit specs first failed on
 every accented name, for want of the manifest's object (`GAPS.md`).
+
+## The settings file has a copy behind it (2026-12-24)
+
+A damaged `state.json` used to be ignored and then written over, tags,
+bookmarks and all. Now each save keeps the good one it replaces as
+`state.json.prev`; a damaged file is read from that, and the status line says
+so. With no good one of either, the damaged file is moved to
+`state.json.damaged` before the next is written. One from a newer Grove is
+neither read nor written over. A file that is gone is a first run still.
+
+It is not `std.recoverable`, which has the same shape: that takes 1 MiB at
+most, which some ten thousand tagged or trashed files are past, and writes
+nothing while both copies are damaged.
+
+Specs: `spec_appstate` (4 more), `spec_recovery` (2).

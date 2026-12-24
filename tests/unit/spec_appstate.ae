@@ -205,6 +205,66 @@ where() {
                 spec.assert_str_eq(p, here, "and it is the one that was set")
             }
         }
+        spec.it("the one before is kept, and read when the file is damaged") callback {
+            p = tmpfile("kept.json")
+            src = filled()
+            _w1 = appstate.state_write(p, src)
+            spec.assert_eq(fs.exists(appstate.previous_path(p)), 0, "none before the first")
+            src.active = 2
+            _w2 = appstate.state_write(p, src)
+            _d = fs.write(p, "{ \"tabs\": [")
+            back = appstate.state_read(p)
+            spec.assert_eq(back.ok, 1, "it read")
+            spec.assert_eq(back.recovered, 1, "the copy")
+            spec.assert_eq(back.active, 1, "which is the one before")
+            spec.assert_eq(back.tags.len, src.tags.len, "with the tags")
+            // Saved again, the damaged one must not become the copy.
+            _w3 = appstate.state_write(p, src)
+            _d2 = fs.write(p, "")
+            again = appstate.state_read(p)
+            spec.assert_eq(again.active, 1, "the good one is still there")
+            spec.assert_eq(fs.exists("${p}.damaged"), 0, "nothing had to be moved aside")
+        }
+        spec.it("with no good one, what is damaged is moved aside and saving goes on") callback {
+            p = tmpfile("broken.json")
+            _d = fs.write(p, "first rubbish")
+            src = filled()
+            spec.assert_str_eq(appstate.state_write(p, src), "", "it wrote")
+            was, _we = fs.read("${p}.damaged")
+            spec.assert_str_eq(was, "first rubbish", "and kept that")
+            back = appstate.state_read(p)
+            spec.assert_eq(back.ok, 1, "it reads")
+            spec.assert_eq(back.recovered, 0, "as itself")
+            _d2 = fs.write(p, "[]")
+            _r = appstate.state_write(p, src)
+            _d3 = fs.write(p, "second")
+            _d4 = fs.write(appstate.previous_path(p), "second")
+            spec.assert_str_eq(appstate.state_write(p, src), "", "and again")
+            still, _se = fs.read("${p}.damaged")
+            spec.assert_str_eq(still, "first rubbish", "the first is not written over")
+            spec.assert_eq(fs.exists("${p}.damaged-2"), 1, "the second is beside it")
+        }
+        spec.it("one from a newer Grove is left as it is") callback {
+            p = tmpfile("newer.json")
+            _d = fs.write(p, "{\"version\":99,\"tabs\":[]}")
+            src = filled()
+            back = appstate.state_read(p)
+            spec.assert_eq(back.ok, 0, "not read")
+            spec.assert_str_eq(appstate.saved_error(back), "it is from a newer Grove", "and why")
+            spec.assert_true(string.length(appstate.state_write(p, src)) > 0, "nor written over")
+            was, _we = fs.read(p)
+            spec.assert_str_eq(was, "{\"version\":99,\"tabs\":[]}", "it is as it was")
+        }
+        spec.it("taken away, it is a first run, whatever is beside it") callback {
+            p = tmpfile("gone.json")
+            src = filled()
+            _w1 = appstate.state_write(p, src)
+            _w2 = appstate.state_write(p, src)
+            _d = fs.delete(p)
+            back = appstate.state_read(p)
+            spec.assert_eq(back.ok, 0, "nothing read")
+            spec.assert_str_eq(appstate.saved_error(back), "", "and nothing wrong")
+        }
         spec.it("a directory that is not there is made on the way") callback {
             dir, err = pathname.temp_dir("", "grove-appstate-deep")
             if string.length(err) != 0 { return }

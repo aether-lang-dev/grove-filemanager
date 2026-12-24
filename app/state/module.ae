@@ -226,6 +226,7 @@ struct Shared {
 
     // where the app's own state is written and read back
     state_file: string
+    state_note: string     // what was wrong with it at the start, "" for nothing
     state_dirty: int       // 1 since the last write, so a save is not wasted
 
     gens: int              // how many listings there have been, in all
@@ -499,6 +500,7 @@ shared_new() -> *Shared {
     s.palette_timer = 0
     s.palette_last = ""
     s.state_file = appstate.state_path()
+    s.state_note = ""
     s.state_dirty = 0
     s.gens = 0
     s.peek_id = 0

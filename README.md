@@ -55,7 +55,9 @@ colour rules and actions of its own:
 ```
 
 What is changed in the window (tabs, columns, the look) is remembered in
-`~/.config/grove/state.json`.
+`~/.config/grove/state.json`. The one before it is
+kept beside it as `state.json.prev`, and is used, and said to be, if the file
+is ever damaged. Delete `state.json` to start afresh.
 
 ## Tests
 

@@ -640,7 +640,13 @@ pairs_into(m: ptr, pairs: string[]) {
 memory_restore(a: *App) {
     saved = appstate.state_read(a.shared.state_file)
     if saved == null { return }
+    if saved.recovered == 1 {
+        a.shared.state_note = "The settings file was damaged: the copy before it is used"
+    }
     if saved.ok == 0 {
+        if string.length(saved.error) > 0 {
+            a.shared.state_note = "The settings could not be read: ${saved.error}"
+        }
         appstate.saved_free(saved)
         return
     }
@@ -713,9 +719,6 @@ tab_restore(a: *App) -> int {
     saved = appstate.state_read(a.shared.state_file)
     if saved == null { return 0 }
     if saved.ok == 0 {
-        if string.length(saved.error) > 0 {
-            set_message(a, "The state file could not be read: ${saved.error}")
-        }
         appstate.saved_free(saved)
         return 0
     }
