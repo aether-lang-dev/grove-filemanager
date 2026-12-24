@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-24, against aether-ui `a5f3d767` and Aether 0.1027.0.
+Looked at again on 2026-12-24, against aether-ui `49ea31a7` and Aether 0.1027.0.
 
 ## Aether
 
@@ -63,7 +63,6 @@ Looked at again on 2026-12-24, against aether-ui `a5f3d767` and Aether 0.1027.0.
 - **Files cannot be dragged out of a grid**, nor several at once.
 - **The clipboard does not say whether its files were cut**, so what is cut in another
   program is copied here, and the other way about.
-- **`on_file_drop` does not say where**, so a drop from Finder cannot be on a bookmark.
 - **No pinch.** `canvas_on_scroll` has no fellow for a trackpad's magnify.
 - **A file cannot be opened with a chosen app**: `open_url` is the default app only.
   Wanted: `open_with(path, app)`.
@@ -72,32 +71,21 @@ Looked at again on 2026-12-24, against aether-ui `a5f3d767` and Aether 0.1027.0.
 
 - **Icons in cells cost time on Windows**: jumping a screenful in a folder of mixed
   kinds takes 128 ms on the lab machine there, and 57 without them.
-- **Hiding `datagrid_widget(g)` does not give up its room.** Grove hides a box round it.
 - **`ui.tabs()` is fixed once built**: no adding, removing, renaming or moving. The tab
   strip is a row of `each`, with `reorderable` over it.
 
 ### Pictures and looks
 
-- **Its `build.sh` does not link the manifest that makes a Windows program read its
-  text as UTF-8**, as `ae build` does, and then `café.txt` cannot be opened. Grove's
-  own `build.sh` passes it in.
 - **The system's icon for a file only comes as a widget**, not a picture to draw, so
   the icons are Grove's own. Wanted: `file_icon_rgba(path, size)`.
 - **No thumbnail from the system.** Grove decodes the whole picture, which is slower for
   a camera's, and may fetch one that is only in the cloud (not tried). Wanted:
   `image_thumbnail(path, max_px)`.
-- **There is no asking how many pixels a point has.** The disk map draws two.
-- **A button's words cannot be put to the left.** The sidebar's rows are a button and a
-  space that is clicked for the same thing.
 - **A label has one kind of word in it.** `ui.markdown` makes one for each run, so the
   words on a page cannot be selected. Wanted: `richtext(segments)`.
 
 ### The driver, for tests
 
-- **What is in a hidden box is still `visible`, with its size.** Specs walk up the
-  parents themselves.
-- **No key can be typed into a field**, only its whole text set. The palette narrows on
-  a slow tick as well, for that.
 - **`/widget/{id}/secondary_click` takes no `mods`**, so Shift with a right click is only
   tested without a window.
 - **On Linux a headless window is never put up**, so nothing can be dropped on it, and no

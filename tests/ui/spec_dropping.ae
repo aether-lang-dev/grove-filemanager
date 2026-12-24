@@ -369,6 +369,21 @@ one_pane() {
             spec.assert_eq(settled(at("Pictures/file2.txt"), 1), 1, "into it")
             sleep(500)
         }
+        spec.it("a folder's row takes one from another app, as a copy") callback {
+            out, _oe = fs.make_temp_dir("", "grove-drop")
+            fs.write("${out}/dropped.txt", "from outside")
+            row = grid_up("Documents")
+            x = field(row, "x") + 20
+            y = field(row, "y") + 8
+            uidriver.post_ok("/window/filedrop?paths=${out}/dropped.txt&x=${x}&y=${y}", "drop it on Documents")
+            spec.assert_eq(settled(at("Documents/dropped.txt"), 1), 1, "in the folder it was let go on")
+            spec.assert_eq(fs.exists(at("dropped.txt")), 0, "and not beside it")
+            spec.assert_eq(fs.exists("${out}/dropped.txt"), 1, "and still where it was")
+            sleep(400)
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(settled(at("Documents/dropped.txt"), 0), 1, "undone too")
+            _r = fs.remove_tree(out)
+        }
         spec.it("a segment of the path takes it") callback {
             go_into("Pictures")
             drag(left(), "file2.txt", button("grove-fixture"), 0)

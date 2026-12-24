@@ -596,7 +596,7 @@ outline_text(m: *Map, r: int, c: int) -> string {
     return "${pre}${mark}${weighing.tree_name(t, i)}"
 }
 
-// The pixels, two to a point: there is no asking what a screen has (GAPS.md).
+// The pixels, as many as the screen has.
 paint(m: *Map) {
     if m.w < 1.0 || m.h < 1.0 { return }
     if m.canvas == 0 { return }
@@ -604,8 +604,10 @@ paint(m: *Map) {
     ui.canvas_clear(m.canvas)
     if m.px != null { free(m.px); m.px = null }
     if m.tree != null && m.root != weighing.NONE {
-        m.pw = (m.w * 2.0) as int
-        m.ph = (m.h * 2.0) as int
+        by = ui.pixel_scale(m.canvas as ui.Widget)
+        if by < 1.0 { by = 1.0 }
+        m.pw = (m.w * by) as int
+        m.ph = (m.h * by) as int
         m.px = tiling.map_paint(tree_of(m), m.root, m.pw, m.ph, lit_kind(m))
     }
     draw(m)

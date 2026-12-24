@@ -1425,3 +1425,13 @@ their dates, and on Windows, where the tree is copied from a Mac, that tested an
 
 Specs: `spec_formula`, `spec_reckoning`, and more in `spec_renaming`, `spec_columns` and
 `spec_actions`.
+
+## aether-ui 49ea31a7 (2026-12-24)
+
+- **A file dropped from another app goes where it is let go**: on a bookmark, a place, a
+  tab, a part of the path, a folder's row, the stash or a tag. Anywhere else it goes in
+  the pane in use, as before. It is always a copy.
+- A row in the sidebar is one button, with its words at the left.
+- The disk map is painted with as many pixels as the screen has, which is a quarter of
+  the work where a point is one pixel.
+- `build.sh` no longer passes the Windows manifest: aether-ui links it.

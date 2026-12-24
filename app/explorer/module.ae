@@ -893,10 +893,6 @@ run_explorer(c: *Config) {
                                 }
                                 side_button(stb)
                                 app.shared.stash_btn = stb
-                                rest = hstack(0) { weight(1) height(SIDE_ROW) }
-                                _c = ui.on_click(rest) callback {
-                                    session.stash_show(session.shell_active(shell))
-                                }
                             }
                             _fw = ui.fill_width(stashrow)
                             session.spot_add(app.shared, session.SPOT_STASH, null, 0, stashrow, "")
@@ -1059,7 +1055,8 @@ run_explorer(c: *Config) {
             for (i = 0; i < n; i++) {
                 list.list_add(got, pathname.ours(string.concat(string.string_array_get(paths, i), "")))
             }
-            session.take_dropped(session.shell_active(shell), got)
+            x, y = ui.drop_position()
+            session.take_dropped(session.shell_active(shell), got, x, y)
         })
 
         ui.window_on_nav(0, |dir: int| { session.go_in_history(session.shell_active(shell), session.shell_active(shell).hpos + dir) })
@@ -1684,13 +1681,14 @@ declared_places(entries: string[], n: int, shell: *session.Shell) {
     }
 }
 
-// The sidebar reads down its left edge. A button's words cannot be put to
-// the left of it (GAPS.md), so each row is one no wider than its words, with
-// nothing drawn round it, and what is left of the row does the same.
+// The sidebar reads down its left edge: each row is a button with nothing drawn
+// round it, as wide as there is room for, and its words at the start.
 const SIDE_ROW = 22
 
 side_button(b: Widget) {
     _f = ui.style_flat(b)
+    ui.text_anchor(b, "start")
+    ui.weight(b as int, 1)
 }
 
 // A row that goes somewhere, and takes files dropped on it.
@@ -1705,8 +1703,6 @@ place_row(shell: *session.Shell, parent: int, label: string, path: string, kind:
         height(SIDE_ROW)
         b = btn(label) callback { session.navigate(session.shell_active(shell), path) }
         side_button(b)
-        rest = hstack(0) { weight(1) height(SIDE_ROW) }
-        _c = ui.on_click(rest) callback { session.navigate(session.shell_active(shell), path) }
     }
     // As wide as the sidebar, whatever the bookmarks beside it do.
     _fw = ui.fill_width(row)
@@ -1739,8 +1735,6 @@ render_bookmark(shell: *session.Shell, item: ptr, _shown: int, parent: Widget) {
         b = btn(label) callback { session.bookmark_go(session.shell_active(shell), i) }
         side_button(b)
         tooltip(b as int, tip)
-        rest = hstack(0) { weight(1) height(SIDE_ROW) }
-        _c = ui.on_click(rest) callback { session.bookmark_go(session.shell_active(shell), i) }
         _n = btn("✎") callback { begin_bookmark_name(session.shell_active(shell), i) }
         _x = btn("×") callback { session.bookmark_remove(session.shell_active(shell), i) }
     }
@@ -1790,15 +1784,13 @@ draw_tags(shell: *session.Shell) {
 
 tag_row(shell: *session.Shell, parent: int, name: string) {
     c = looks.tag_rgb(model.tag_colour(name))
-    row = hstack(parent, 0) {
+    row = hstack(parent, 5) {
         height(SIDE_ROW)
         dot = text("●")
         _c = ui.style_text_color(dot, ((c / 65536) % 256) / 255.0, ((c / 256) % 256) / 255.0, (c % 256) / 255.0)
         b = btn(short_name(name)) callback { session.tag_show(session.shell_active(shell), name) }
         side_button(b)
         tooltip(b as int, "Everything tagged ${name}")
-        rest = hstack(0) { weight(1) height(SIDE_ROW) }
-        _k = ui.on_click(rest) callback { session.tag_show(session.shell_active(shell), name) }
     }
     _fw = ui.fill_width(row)
     session.spot_add(shell.shared, session.SPOT_TAG, null, 0, row, name)

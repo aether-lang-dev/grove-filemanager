@@ -194,14 +194,14 @@ look_specs() {
             sleep(300)
             uidriver.window_key("Primary+[")
             sleep(500)
-            // What is left of its row is made just after it.
             mark = uidriver.widget_id_last_of("button", "Pictures")
             row = uidriver.widget_int_field_by_id(mark, "parent")
-            spec.assert_true(uidriver.widget_int_field_by_id(row, "w") > 180, "as wide as the sidebar")
-            rest = mark + 1
-            spec.assert_eq(uidriver.widget_int_field_by_id(rest, "parent"), row, "the rest of it")
+            wide = uidriver.widget_int_field_by_id(row, "w")
+            spec.assert_true(wide > 180, "as wide as the sidebar")
+            // But for the two small buttons at its end.
+            spec.assert_true(uidriver.widget_int_field_by_id(mark, "w") > wide - 110, "all of it")
             spec.assert_true(grid_up("notes.txt") != 0, "somewhere else")
-            uidriver.click_widget(rest)
+            uidriver.click_widget(mark)
             sleep(600)
             spec.assert_eq(grid_cell("notes.txt"), 0, "gone from there")
         }

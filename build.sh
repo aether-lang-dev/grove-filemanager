@@ -79,15 +79,6 @@ STAGED="$STAGE/$(basename "$SOURCE")"
 # so run it from here and the binary lands in this repo's build/ already.
 mkdir -p "$ROOT/build"
 
-# Windows reads a program's narrow strings in the machine's old code page unless
-# the program's manifest says UTF-8, and then a file called café.txt is not found.
-# `ae build` links that manifest and aether-ui's build does not (GAPS.md).
-# EXTRA_INCLUDES is the one thing it hands to gcc as it stands.
-case "$(uname -s)" in
-    MINGW*|MSYS*)
-        export EXTRA_INCLUDES="$(cygpath -m "$(dirname "$(dirname "$(command -v ae)")")/lib/aether_manifest.o")" ;;
-esac
-
 (cd "$ROOT" && "$UI/build.sh" "$STAGED" "$NAME") > "$ROOT/build/.last_build.log" 2>&1 || {
     cat "$ROOT/build/.last_build.log" >&2
     exit 1

@@ -170,7 +170,7 @@ carry(a: *App, phase: int, x: int, y: int) {
         d.on = 1
     }
     gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(wall.grid_now(a)))
-    look(a, d, gx + d.x + x, gy + d.y + y)
+    look(a.shared, a, d, gx + d.x + x, gy + d.y + y)
     if phase == 1 {
         light(a.shared, d)
         set_status(a, saying(a, d))
@@ -209,8 +209,9 @@ under(w: ui.Widget, x: int, y: int) -> int {
     return 0
 }
 
-look(a: *App, d: *Carry, x: int, y: int) {
-    s = a.shared
+// What is at that place in the window. `a` is the pane it is carried from, or
+// null when it is from another app.
+look(s: *Shared, a: *App, d: *Carry, x: int, y: int) {
     d.to = TO_NOTHING
     d.dest = ""
     d.box = ui.NO_WIDGET
@@ -326,7 +327,9 @@ is_trash(path: string) -> int {
 
 // ── Letting go ───────────────────────────────────────────────────────
 
-let_go(a: *App, d: *Carry) {
+let_go(a: *App, d: *Carry) { put_down(a, d, verb(d)) }
+
+put_down(a: *App, d: *Carry, how: int) {
     if d.to == TO_NOTHING { return }
     if d.to == TO_STASH { stash_paths(a, d.paths); return }
     if d.to == TO_TAG { tag_paths(a, d.paths, d.dest); return }
@@ -339,15 +342,29 @@ let_go(a: *App, d: *Carry) {
         set_message(a, "${d.dest} is not there now")
         return
     }
-    _n = bring(a, verb(d), d.dest, d.paths, 0)
+    _n = bring(a, how, d.dest, d.paths, 0)
 }
 
 // ── From another app ─────────────────────────────────────────────────
 
 // Files let go over the window by another app: copied here, never moved,
-// for the app they came from was not asked. Where in the window they were
-// let go is not said (GAPS.md), so they go in the pane that is in use.
-take_dropped(a: *App, paths: ptr) {
+// for the app they came from was not asked. On a bookmark, a tab, a folder and
+// so on they go there, as what is carried from a listing does; anywhere else, or
+// when it is not said where (x is -1), in the pane that is in use.
+take_dropped(a: *App, paths: ptr, x: int, y: int) {
+    if x >= 0 {
+        d = carry_of(a.shared)
+        look(a.shared, null, d, x, y)
+        if d.to != TO_NOTHING {
+            list.list_clear(d.paths)
+            for (i = 0; i < list.list_size(paths); i++) {
+                p, _e = list.get_string(paths, i)
+                list.list_add(d.paths, string.concat(p, ""))
+            }
+            put_down(a, d, fsops.OP_COPY)
+            return
+        }
+    }
     if keep_out(a) == 1 { return }
     if a.in_results == 1 || stash_up(a) == 1 {
         set_message(a, "Open a folder to drop files into")
