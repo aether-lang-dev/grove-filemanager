@@ -42,9 +42,10 @@ Looked at again on 2026-12-24, against aether-ui `a9e3fc0b` and Aether 0.1027.0.
 - **A name passed on can be taken for another module's.** With an `undo` that `session`
   had imported and exported, `session.undo(a)` was compiled as `ui.undo`. Two small
   modules do not show it. Hence `undo_last` and `put_back_picked`.
-- **A closure that assigns to a `_name` its function has too crashes** when it runs, if
-  that is a string: `_e = one()` outside, and again in `|| { … }`. With `e` for `_e` it
-  works. (0.1025.0 and 0.1027.0.) Grove gives the inner one another name.
+- **A closure cannot use a `_e` or `_env` of the function round it**: the C made for a
+  closure has locals of those names. A string `_e` crashes, a number reads back wrong,
+  and `_env` does not compile. (0.1025.0 and 0.1027.0; mended in Aether, not yet
+  released.) Grove gives the inner one another name.
 
 ## aether-ui
 
