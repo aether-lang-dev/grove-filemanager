@@ -392,14 +392,9 @@ which `start` gives a window of its own; it takes a line of 2,900 letters.
 - **A split view kept the room of a pane that is hidden**: mended in aether-ui,
   on Windows by `36438e9d` and on a Mac, where closing the preview left the
   list as narrow as it was beside it, by `0cf6a257`. The pin has both.
-- **`Cmd` and `Option` in a shortcut are not heard**: a keyboard says `Ctrl`
-  and `Alt`, and only `Primary` is put into those words. A sign with Shift is
-  heard as what Shift makes of it (`Ctrl+Shift+greater`). `keynames.win_key`
-  has both for Grove. The driver matches what was written, so it answered
-  `"fired":true` while no key did anything.
-- **Alt and a key by themselves reach no shortcut**: they come as
-  `WM_SYSKEYDOWN`, and the loop looks at `WM_KEYDOWN`. So Alt with an arrow
-  does not step through a comparison; its buttons do.
+- **`Option`, a sign with Shift, and Alt with a key alone were not heard**:
+  mended by `796ba4b3`, which reads a key the same way on every system. `Cmd`
+  is the Windows key there and not Ctrl, by design; `keynames` writes Ctrl.
 - **`set_text` on a bound field does not tell its state** there, as it does on
   a Mac and GTK. Renaming thought the name was empty and selected none of it.
   Grove sets the state as well.
@@ -538,11 +533,20 @@ a page cannot be selected and a long page is slow to add to. It is F2.5's
 
 - **On a Mac a shortcut with Shift and a letter fired the one without it, and
   F2 did nothing** — mended by aether-ui `3dbe27d8`, which the pin now has.
-- **GTK does not know half of the keys as they are written.** `Space`,
-  `Cmd+[`, `Cmd+↑`, `Cmd+Shift+.` and `Cmd+Backspace` are refused with a line
-  on stderr; `Cmd+Option+P` is taken for `Cmd+P`, without a word. The same
-  names work on a Mac. `keynames` puts them in GTK's words, and has Ctrl do
-  what Super does. The driver answers `"fired":true` for all of them.
+- **GTK did not know half of the keys as they are written** (`Space`, `Cmd+[`,
+  `Cmd+Option+P`): mended by `796ba4b3`.
+- **On GTK a grid has `Ctrl+A`, `Space` and `Ctrl` with an arrow before a
+  shortcut does**, though `window_on_key` says a shortcut comes first. So from
+  a keyboard Select all, Invert selection, the picture viewer and Up did
+  nothing while the list had the focus. The window's `GtkShortcutController`
+  has `GTK_SHORTCUT_SCOPE_GLOBAL`, which GTK asks after the window's own
+  controllers; `GTK_SHORTCUT_SCOPE_LOCAL` in `aeui_attach_shortcut` mends it.
+  The driver compared strings until `796ba4b3`, and so it did not show.
+- **On GTK a sheet hears no shortcut**: it is a window of its own, and only the
+  main one has the controller. Alt with an arrow does not step through a
+  comparison there; its buttons do.
+- **On GTK a real key sent to a window that is not up goes nowhere**, and the
+  driver says `"fired":true`. The specs that press them have a window up.
 - **`/canvas/{id}/pixel` for a canvas in a sheet** takes it to be 400 by 300 on
   GTK, and past that reads -1, which is white. Give it `w` and `h`.
 - **`focused_widget` is only ever about the main window.** With a sheet up, a

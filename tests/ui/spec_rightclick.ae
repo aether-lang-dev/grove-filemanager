@@ -12,6 +12,7 @@ import std.json
 import std.fs
 import std.os (os_getenv, platform)
 import uidriver
+import keynames
 
 // Windows shows no window of a program started over ssh with nobody logged on,
 // and then nothing is under the pointer and nothing has the focus.
@@ -144,7 +145,7 @@ main() {
             m = right_on(box, "Documents")
             uidriver.menu_activate(m, "Open in New Tab")
             spec.assert_true(cell(box, "letter.txt") > 0, "it is there")
-            uidriver.window_key("Cmd+W")
+            uidriver.window_key("Primary+W")
             spec.assert_true(cell(box, "notes.txt") > 0, "and the first tab behind it")
         }
         spec.it("on the empty part is about the folder") callback {
@@ -161,18 +162,18 @@ main() {
             spec.assert_contains(menu_text(m), "✓ Size", "each with its mark")
         }
         spec.it("on a tab is about that tab") callback {
-            uidriver.window_key("Cmd+T")
+            uidriver.window_key("Primary+T")
             sleep(400)
             tab = uidriver.widget_id_by_text("×")
             m = popup_of(uidriver.post_body("/widget/${uidriver.widget_int_field_by_id(tab, "parent")}/secondary_click"))
             t = menu_text(m)
             spec.assert_contains(t, "Pin Tab", "what can be done with one")
-            uidriver.menu_activate(m, "Close Tab  Cmd+W")
+            uidriver.menu_activate(m, "Close Tab  ${keynames.here("Cmd+W")}")
             sleep(400)
             spec.assert_true(cell(box, "notes.txt") > 0, "and one is left")
         }
         spec.it("on a picture in the gallery is on that file") callback {
-            uidriver.window_key("Cmd+Shift+K")
+            uidriver.window_key("Primary+Shift+K")
             sleep(600)
             im = 0
             v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -183,15 +184,15 @@ main() {
             json.json_free(v)
             m = popup_of(uidriver.post_body("/widget/${im}/secondary_click"))
             spec.assert_contains(menu_text(m), "View Picture", "it can be looked at")
-            uidriver.menu_activate(m, "Copy Path  Cmd+Option+C")
+            uidriver.menu_activate(m, "Copy Path  ${keynames.here("Cmd+Option+C")}")
             spec.assert_eq(says("grove-fixture/photo.png"), 1, "that one's path")
-            uidriver.window_key("Cmd+Shift+K")
+            uidriver.window_key("Primary+Shift+K")
             sleep(400)
         }
         spec.it("a key held is the same from a keyboard as from here") callback {
             // As a person's: Shift was lost on the way (aether-ui 3dbe27d8).
             uidriver.click_widget(cell(box, "notes.txt"))
-            uidriver.post_ok("/window/key?combo=Cmd%2BShift%2BA&real=1", "Invert selection")
+            uidriver.post_ok("/window/key?combo=Primary%2BShift%2BA&real=1", "Invert selection")
             spec.assert_eq(says("20 selected"), 1, "not Select all")
         }
     }
@@ -251,10 +252,22 @@ main() {
             spec.assert_eq(off, 1, "and then it is done, to all of them")
         }
         spec.it("is not run on what it is not for") callback {
-            uidriver.window_key("Cmd+A")
+            uidriver.window_key("Primary+A")
             sleep(300)
             uidriver.menu_activate_item("Make a Link…")
             spec.assert_eq(says("Make a Link… is for one item selected"), 1, "and says so")
+        }
+    }
+    spec.describe(fw, "a key in the configuration") {
+        spec.it("does what it says, for something that had none") callback {
+            _p = uidriver.post_body("/window/key?combo=Primary%2BShift%2BU&real=1")
+            got = 0
+            for (i = 0; i < 20 && got == 0; i++) {
+                t, _e = fs.read(os_getenv("GROVE_STATE"))
+                got = string.contains(t, "\"folder_sizes\":1")
+                sleep(100)
+            }
+            spec.assert_eq(got, 1, "folder sizes are on")
         }
     }
     return spec.run_summary(fw)

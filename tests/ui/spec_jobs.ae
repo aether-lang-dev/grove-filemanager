@@ -9,6 +9,7 @@ import std.json
 import std.fs
 import std.os (os_getenv)
 import uidriver
+import keynames
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -166,85 +167,85 @@ undo_specs() {
     spec.describe(fw, "undo") {
         spec.it("takes back a duplicate") callback {
             pick("notes.txt")
-            uidriver.menu_activate_item("Duplicate  Cmd+D")
+            uidriver.menu_activate_item("Duplicate  ${keynames.here("Cmd+D")}")
             spec.assert_eq(settled(at("notes (1).txt"), 1), 1, "it was made")
             sleep(600)
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Copied 1 item", 5), 1, "what it did is still said after the reload")
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("notes (1).txt"), 0), 1, "and taken away")
             spec.assert_str_eq(body_of(at("notes.txt")), "hello", "the original is itself")
         }
         spec.it("takes back the trash, then the thing before it") callback {
             sleep(400)
-            uidriver.menu_activate_item("New Folder  Cmd+Shift+N")
+            uidriver.menu_activate_item("New Folder  ${keynames.here("Cmd+Shift+N")}")
             spec.assert_eq(settled(at("New Folder"), 1), 1, "a folder was made")
             sleep(400)
             pick("data.log")
-            uidriver.menu_activate_item("Move to Trash  Cmd+Backspace")
+            uidriver.menu_activate_item("Move to Trash  ${keynames.here("Cmd+Backspace")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "the file went")
             sleep(400)
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("data.log"), 1), 1, "the file is back")
             spec.assert_eq(fs.exists(at("New Folder")), 1, "the folder is still there")
             sleep(400)
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("New Folder"), 0), 1, "until its own turn")
         }
         spec.it("is not stuck behind a step something else already took back") callback {
             sleep(400)
-            uidriver.menu_activate_item("New Folder  Cmd+Shift+N")
+            uidriver.menu_activate_item("New Folder  ${keynames.here("Cmd+Shift+N")}")
             spec.assert_eq(settled(at("New Folder"), 1), 1, "a folder was made")
             sleep(400)
             pick("data.log")
-            uidriver.menu_activate_item("Move to Trash  Cmd+Backspace")
+            uidriver.menu_activate_item("Move to Trash  ${keynames.here("Cmd+Backspace")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "the file went")
             sleep(400)
             // By somebody else, so that there is nothing for Undo to do.
             trash = os_getenv("GROVE_TRASH")
             _m = fs.rename("${trash}/data.log", at("data.log"))
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             sleep(400)
             spec.assert_eq(fs.exists(at("data.log")), 1, "the spent step does no harm")
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("New Folder"), 0), 1, "and the one before it is reached")
         }
         spec.it("does again what was taken back, and takes back a Put Back") callback {
-            uidriver.menu_activate_item("Redo  Cmd+Shift+Z")
+            uidriver.menu_activate_item("Redo  ${keynames.here("Cmd+Shift+Z")}")
             spec.assert_eq(settled(at("New Folder"), 1), 1, "the folder is there again")
             sleep(400)
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("New Folder"), 0), 1, "and not")
             sleep(400)
             pick("data.log")
-            uidriver.menu_activate_item("Move to Trash  Cmd+Backspace")
+            uidriver.menu_activate_item("Move to Trash  ${keynames.here("Cmd+Backspace")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "the file went")
             sleep(400)
             uidriver.menu_activate_item("Put Back")
             spec.assert_eq(settled(at("data.log"), 1), 1, "Put Back brought it back")
             sleep(400)
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "it is in the trash again")
             sleep(400)
             uidriver.menu_activate_item("Put Back")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Nothing to put back", 5), 1, "the last batch was put back already")
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("data.log"), 1), 1, "and out of it")
             sleep(400)
-            uidriver.menu_activate_item("Redo  Cmd+Shift+Z")
+            uidriver.menu_activate_item("Redo  ${keynames.here("Cmd+Shift+Z")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "a redo after that")
             sleep(400)
-            uidriver.menu_activate_item("New Folder  Cmd+Shift+N")
+            uidriver.menu_activate_item("New Folder  ${keynames.here("Cmd+Shift+N")}")
             spec.assert_eq(settled(at("New Folder"), 1), 1, "something new")
             sleep(400)
-            uidriver.menu_activate_item("Redo  Cmd+Shift+Z")
+            uidriver.menu_activate_item("Redo  ${keynames.here("Cmd+Shift+Z")}")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Nothing to redo", 20), 1, "ends what can be done again")
-            for (i = 0; i < 2; i++) { uidriver.menu_activate_item("Undo  Cmd+Z"); sleep(500) }
+            for (i = 0; i < 2; i++) { uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}"); sleep(500) }
             spec.assert_eq(settled(at("data.log"), 1), 1, "back as it was")
         }
         spec.it("with nothing left, says so") callback {
             sleep(400)
-            for (i = 0; i < 6; i++) { uidriver.menu_activate_item("Undo  Cmd+Z"); sleep(400) }
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            for (i = 0; i < 6; i++) { uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}"); sleep(400) }
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Nothing to undo", 20), 1, "it says so")
         }
     }
@@ -260,12 +261,12 @@ queue_specs() {
     spec.describe(fw, "a long job") {
         spec.it("leaves the window answering: it can be paused as soon as it starts") callback {
             go_into("Empty Folder")
-            uidriver.menu_activate_item("Select all  Cmd+A")
-            uidriver.menu_activate_item("Copy  Cmd+C")
-            uidriver.menu_activate_item("Up one folder  Cmd+↑")
+            uidriver.menu_activate_item("Select all  ${keynames.here("Cmd+A")}")
+            uidriver.menu_activate_item("Copy  ${keynames.here("Cmd+C")}")
+            uidriver.menu_activate_item("Up one folder  ${keynames.here("Cmd+↑")}")
             sleep(500)
             go_into("with spaces")
-            uidriver.menu_activate_item("Paste  Cmd+V")
+            uidriver.menu_activate_item("Paste  ${keynames.here("Cmd+V")}")
             // At once, by the menu: how fast a disk is must not decide
             // whether there is still a job here to look at.
             uidriver.menu_activate_item("Pause or resume the job")
@@ -299,7 +300,7 @@ queue_specs() {
             spec.assert_eq(panel(0), 1, "the panel goes")
             got = count_in(to)
             spec.assert_true(got > 0 && got < MANY, "part of the way (${got})")
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             for (i = 0; i < 200; i++) {
                 if count_in(to) == 0 { break }
                 sleep(50)

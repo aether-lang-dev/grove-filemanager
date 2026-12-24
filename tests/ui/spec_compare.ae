@@ -1,6 +1,7 @@
 // spec_compare — two files side by side, through the real window; and whose
 // a key is while a sheet is up or a field has the cursor. The matching of
 // lines is in the unit specs.
+// It needs a window up: see run_tests.sh.
 
 import std.spec
 import std.string
@@ -8,6 +9,7 @@ import std.json
 import std.fs
 import std.os (os_getenv, platform)
 import uidriver
+import keynames
 
 // Windows shows no window of a program started over ssh with nobody logged on,
 // and then nothing is under the pointer and nothing has the focus.
@@ -172,6 +174,14 @@ focus_filter(away: int) {
     sleep(200)
 }
 
+// As a person presses it. Not on Linux, where a sheet is a window that hears
+// no shortcuts (GAPS.md): there it is only what the key would do.
+alt(k: string) {
+    real = "&real=1"
+    if string.equals(platform(), "linux") == 1 { real = "" }
+    _r = uidriver.post_body("/window/key?combo=Alt%2B${k}${real}")
+}
+
 compare_specs() {
     fw = spec.init()
     uidriver.wait_server()
@@ -185,7 +195,7 @@ compare_specs() {
         }
         spec.it("puts them side by side, at the first difference") callback {
             go_into("with spaces")
-            uidriver.menu_activate_item("Select all  Cmd+A")
+            uidriver.menu_activate_item("Select all  ${keynames.here("Cmd+A")}")
             sleep(300)
             uidriver.menu_activate_item("Compare two files…")
             spec.assert_eq(shown("Difference 1 of 2 · 2 differences"), 1, "two of them")
@@ -193,11 +203,11 @@ compare_specs() {
             spec.assert_eq(shown("second"), 1, "and the left's")
         }
         spec.it("steps by key and by button, and stops at the ends") callback {
-            spec.assert_eq(uidriver.window_key("Alt+Down"), 1, "the key is heard")
+            alt("Down")
             spec.assert_eq(shown("Difference 2 of 2"), 1, "the next")
             press("Next  ⌥↓")
             spec.assert_eq(shown("Difference 2 of 2"), 1, "there is no third")
-            uidriver.window_key("Alt+Up")
+            alt("Up")
             spec.assert_eq(shown("Difference 1 of 2"), 1, "and back")
         }
         spec.it("passes over spaces when told to") callback {
@@ -210,13 +220,13 @@ compare_specs() {
     // anything at all listened to it, used or not.
     spec.describe(fw, "whose a key is") {
         spec.it("the sheet's, while one is up") callback {
-            uidriver.window_key("Cmd+Backspace")
+            uidriver.window_key("Primary+Backspace")
             spec.assert_eq(settled(at("with spaces/one.txt"), 0), 0, "what is selected behind it stays")
             press("Close")
         }
         spec.it("a field's, when it edits text and the cursor is in one") callback {
             focus_filter(0)
-            uidriver.window_key("Cmd+Backspace")
+            uidriver.window_key("Primary+Backspace")
             spec.assert_eq(settled(at("with spaces/one.txt"), 0), 0, "it clears the line, and trashes nothing")
         }
         // The driver's focus is not one GTK sends keys to. Tried there by
@@ -238,7 +248,7 @@ compare_specs() {
         }
         spec.it("the pane's again after that") callback {
             focus_filter(1)
-            uidriver.window_key("Cmd+Backspace")
+            uidriver.window_key("Primary+Backspace")
             spec.assert_eq(settled(at("with spaces/one.txt"), 0), 1, "the same key, the same selection: it goes")
         }
     }

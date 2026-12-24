@@ -7,6 +7,7 @@ import std.json
 import std.fs
 import std.os (os_getenv)
 import uidriver
+import keynames
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -286,7 +287,7 @@ archive_specs() {
     go_into("with spaces")
     spec.describe(fw, "archives") {
         spec.it("pack what is selected, and extract it beside") callback {
-            uidriver.menu_activate_item("Select all  Cmd+A")
+            uidriver.menu_activate_item("Select all  ${keynames.here("Cmd+A")}")
             uidriver.menu_activate_item("Compress to tar.gz")
             spec.assert_eq(settled(at("with spaces/Archive.tar.gz"), 1), 1, "packed")
             spec.assert_eq(shown("Packed into Archive.tar.gz"), 1, "and it says so")
@@ -296,7 +297,7 @@ archive_specs() {
             spec.assert_eq(settled(at("with spaces/Archive/c.txt"), 1), 1, "out again")
             spec.assert_str_eq(body_of(at("with spaces/Archive/a.txt")), "A", "as it was")
             sleep(400)
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("with spaces/Archive"), 0), 1, "undo takes the folder away")
             spec.assert_eq(fs.exists(at("with spaces/Archive.tar.gz")), 1, "and only that")
         }
@@ -315,7 +316,7 @@ sync_specs() {
             spec.assert_eq(shown("Open the second pane"), 1, "it says so")
         }
         spec.it("shows what differs, and what it would do about it") callback {
-            uidriver.window_key("Cmd+backslash")
+            uidriver.window_key("Primary+backslash")
             sleep(800)
             g = shown_grids()
             spec.assert_eq(g.len, 2, "two panes")
@@ -323,7 +324,7 @@ sync_specs() {
             // The second one is up a folder and into Pictures.
             click(g[1], "a.txt")
             sleep(200)
-            uidriver.menu_activate_item("Up one folder  Cmd+↑")
+            uidriver.menu_activate_item("Up one folder  ${keynames.here("Cmd+↑")}")
             _u = wait_cell(g[1], "Pictures")
             double_click(g[1], "Pictures")
             spec.assert_eq(wait_cell(g[1], "holiday.png"), 1, "the second pane is in Pictures")
@@ -347,7 +348,7 @@ sync_specs() {
             uidriver.menu_activate_item("Synchronise folders…")
             spec.assert_eq(shown("0 to the right, 0 to the left"), 1, "nothing left to do")
             press("Cancel")
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("Pictures/a.txt"), 0), 1, "undone")
             sleep(400)
             spec.assert_str_eq(body_of(at("with spaces/both.txt")), "left's", "what was replaced is back")

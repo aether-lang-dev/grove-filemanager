@@ -121,7 +121,7 @@ main() {
     spec.describe(fw, "several files") {
         spec.it("are added up, by kind") callback {
             pick("one.qqq")
-            _k = uidriver.window_key("Cmd+A")
+            _k = uidriver.window_key("Primary+A")
             sleep(500)
             spec.assert_eq(says("items picked"), 1, "how many")
             spec.assert_eq(says(" folders"), 1, "files and folders apart")

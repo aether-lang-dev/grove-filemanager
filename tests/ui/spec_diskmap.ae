@@ -106,14 +106,14 @@ main() {
     big("${top()}/deep/down/tune.mp3", 120)
     big("${top()}/deep/page.txt", 90)
     big("${top()}/last.txt", 40)
-    key("Cmd+R")
+    key("Primary+R")
     for (i = 0; i < 40 && uidriver.widget_id_by_text("map") == 0; i++) { sleep(100) }
     uidriver.post_ok("/widget/${uidriver.widget_id_by_text("map")}/double_click", "open it")
 
     spec.describe(fw, "the disk map") {
         spec.it("shows a folder, what is in it and the kinds") callback {
             spec.assert_eq(says("film.mov"), 1, "in the folder")
-            key("Cmd+Shift+M")
+            key("Primary+Shift+M")
             spec.assert_eq(says("1.1 MB in 5 files"), 1, "all of it added up")
             spec.assert_true(map_is("h") > 300, "the map has the room the list had")
             spec.assert_eq(says("Mov"), 1, "a kind")
@@ -150,7 +150,7 @@ main() {
             spec.assert_eq(says("song.mp3  350.0 KB · Mp3 · 74.4%"), 1, "and in down")
             pick("Zoom Out")
             spec.assert_eq(says("Mp3 · 62.5%"), 1, "out one")
-            key("Cmd+[")
+            key("Primary+[")
             spec.assert_eq(says("Mp3 · 74.4%"), 1, "back to where it was")
             pick("Zoom Out")
             spec.assert_eq(says("Mp3 · 62.5%"), 1, "out")
@@ -169,10 +169,10 @@ main() {
         spec.it("made here is on the map at once, and so is undoing it") callback {
             press("click", 30, 75)
             spec.assert_eq(says("song.mp3  350.0 KB"), 1, "this one")
-            key("Cmd+Backspace")
+            key("Primary+Backspace")
             spec.assert_eq(says("850.0 KB in 4 files"), 1, "is gone, two folders down")
             spec.assert_eq(fs.exists("${top()}/deep/down/song.mp3"), 0, "and on the disk")
-            key("Cmd+Z")
+            key("Primary+Z")
             spec.assert_eq(says("1.1 MB in 5 files"), 1, "and back")
         }
         spec.it("by a right click is of what is under it") callback {
@@ -190,7 +190,7 @@ main() {
             spec.assert_eq(says("Renamed") + says("sung.mp3") > 0, true, "it says so")
             spec.assert_eq(having("not there now"), 0, "and does not look for the old one")
             spec.assert_eq(fs.exists("${top()}/deep/down/sung.mp3"), 1, "on the disk")
-            key("Cmd+Z")
+            key("Primary+Z")
             spec.assert_eq(says("song.mp3"), 1, "and back")
         }
         spec.it("made by others is there, too") callback {
@@ -199,7 +199,7 @@ main() {
             _u = fs.unlink("${top()}/new.wav")
             spec.assert_eq(says("1.1 MB in 5 files"), 1, "and gone")
             big("${top()}/deep/down/far.wav", 200)
-            key("Cmd+R")
+            key("Primary+R")
             spec.assert_eq(says("1.3 MB in 6 files"), 1, "further down once it is asked to look")
         }
         spec.it("of view leaves the file picked in the list") callback {

@@ -63,14 +63,14 @@ viewmode_specs() {
             spec.assert_true(grid_cell("README.md") != 0, "and a name with it")
         }
         spec.it("the list hides everything but the name") callback {
-            fired = uidriver.window_key("Cmd+Shift+L")
+            fired = uidriver.window_key("Primary+Shift+L")
             spec.assert_true(fired == 1, "the key was handled")
             sleep(600)
             spec.assert_true(by_text("37.0 KB") == 0, "the sizes are gone")
             spec.assert_true(grid_cell("README.md") != 0, "and the names are not")
         }
         spec.it("the icon view has the names alone too, in taller rows") callback {
-            uidriver.window_key("Cmd+Shift+I")
+            uidriver.window_key("Primary+Shift+I")
             sleep(600)
             spec.assert_eq(uidriver.widget_int_field_by_id(grid_cell("Documents"), "h"), 42, "room for a large icon")
             spec.assert_true(by_text("37.0 KB") == 0, "and the sizes are still gone")

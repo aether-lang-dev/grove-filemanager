@@ -381,11 +381,11 @@ tree() {
             }
         }
         spec.it("a big tree comes in slices, and the slices add up") callback {
-            // Three hundred folders, one match each, and a slice budget of
+            // Fifteen hundred folders, one match each, and a slice budget of
             // a millisecond: no slice can do them all, so the search must
             // run across several — and the matches must still all arrive.
             many = join(dir, "many")
-            for (i = 0; i < 300; i++) {
+            for (i = 0; i < 1500; i++) {
                 d = "${many}/d${i}"
                 fs.mkdir_p(d)
                 fs.write(join(d, "f.txt"), "x")
@@ -402,7 +402,7 @@ tree() {
                 guard = guard + 1
             }
             spec.assert_true(calls >= 2, "more than one slice — got ${calls}")
-            spec.assert_eq((s as *search.Search).matches, 300, "every match arrived — got ${(s as *search.Search).matches}")
+            spec.assert_eq((s as *search.Search).matches, 1500, "every match arrived — got ${(s as *search.Search).matches}")
             search.search_free(s)
         }
     }

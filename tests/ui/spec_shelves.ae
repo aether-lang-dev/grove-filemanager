@@ -7,6 +7,7 @@ import std.json
 import std.fs
 import std.os (os_getenv)
 import uidriver
+import keynames
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -294,14 +295,14 @@ bookmark_specs() {
     spec.describe(fw, "bookmarks") {
         spec.it("this folder, once, in the sidebar and in the state file") callback {
             go_into("Documents")
-            uidriver.window_key("Cmd+B")
+            uidriver.window_key("Primary+B")
             spec.assert_eq(shown("Bookmarked Documents"), 1, "it says so")
-            uidriver.window_key("Cmd+B")
+            uidriver.window_key("Primary+B")
             spec.assert_eq(shown("bookmarked already"), 1, "not twice")
             spec.assert_true(string.contains(state_text(), "\"bookmarks\":[\"Documents\",") == 1, "kept")
         }
         spec.it("goes back there from anywhere") callback {
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+[")
             sleep(500)
             spec.assert_true(seen("notes.txt") == 1, "back at the top")
             // The sidebar has a Documents of its own: the bookmark is the later.
@@ -318,12 +319,12 @@ bookmark_specs() {
             spec.assert_eq(uidriver.widget_id_last_of("button", "Letters"), 0, "and removed")
         }
         spec.it("follows its folder when that is renamed") callback {
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+[")
             sleep(500)
             go_into("with spaces")
-            uidriver.window_key("Cmd+B")
+            uidriver.window_key("Primary+B")
             sleep(200)
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+[")
             sleep(500)
             pick("with spaces")
             uidriver.window_key("F2")
@@ -344,18 +345,18 @@ stash_specs() {
     spec.describe(fw, "the stash") {
         spec.it("takes files from more than one folder") callback {
             pick("letter.txt")
-            uidriver.window_key("Cmd+E")
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+E")
+            uidriver.window_key("Primary+[")
             sleep(500)
             pick("notes.txt")
-            uidriver.window_key("Cmd+E")
+            uidriver.window_key("Primary+E")
             spec.assert_eq(shown("Stashed 1: 2 items in all"), 1, "two")
             spec.assert_true(uidriver.widget_id_last_of("button", "Stash: 2") != 0, "the sidebar counts them")
             spec.assert_true(string.contains(state_text(), "letter.txt") == 1, "and it is kept")
         }
         spec.it("shows them together, and copies them all to where you are") callback {
             go_into("Empty Folder")
-            uidriver.window_key("Cmd+Shift+E")
+            uidriver.window_key("Primary+Shift+E")
             spec.assert_eq(seen("letter.txt") + seen("notes.txt"), 2, "both")
             uidriver.menu_activate_item("Copy the Stash Here")
             spec.assert_eq(settled(at("Empty Folder/letter.txt"), 1), 1, "one")
@@ -371,16 +372,16 @@ stash_specs() {
             spec.assert_eq(fs.exists(at("notes.txt")), 1, "the file is where it was")
         }
         spec.it("moves them, and is empty after, and undo moves them back") callback {
-            uidriver.window_key("Cmd+Shift+E")
+            uidriver.window_key("Primary+Shift+E")
             sleep(500)
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+[")
             sleep(500)
             uidriver.menu_activate_item("Move the Stash Here")
             spec.assert_eq(settled(at("letter.txt"), 1), 1, "it is here")
             sleep(300)
             spec.assert_eq(fs.exists(at("Documents/letter.txt")), 0, "and not there")
             spec.assert_true(uidriver.widget_id_last_of("button", "Stash: empty") != 0, "nothing left in it")
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("Documents/letter.txt"), 1), 1, "back")
         }
     }
@@ -390,12 +391,12 @@ stash_specs() {
             commit(name_row_field("Save these tabs as"), "KeepMe")
             sleep(300)
             spec.assert_true(string.contains(state_text(), "KeepMe") == 1, "the set is saved")
-            uidriver.window_key("Cmd+backslash")
+            uidriver.window_key("Primary+backslash")
             sleep(600)
             ids = shown_grids()
             uidriver.click_widget(ids[ids.len - 1])
             pick("data.log")
-            uidriver.menu_activate_item("Move to Trash  Cmd+Backspace")
+            uidriver.menu_activate_item("Move to Trash  ${keynames.here("Cmd+Backspace")}")
             spec.assert_eq(settled(at("data.log"), 0), 1, "something that saves")
             sleep(400)
             spec.assert_true(string.contains(state_text(), "KeepMe") == 1, "the set is still there")
@@ -425,9 +426,9 @@ group_specs() {
         spec.it("is made by name, and takes a bookmark dragged under it") callback {
             press("grove-fixture")
             go_into("Empty Folder")
-            uidriver.window_key("Cmd+B")
+            uidriver.window_key("Primary+B")
             sleep(200)
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+[")
             sleep(500)
             uidriver.menu_activate_item("New Bookmark Group…")
             commit(name_row_field("Group bookmarks as"), "Work")

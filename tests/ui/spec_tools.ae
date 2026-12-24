@@ -8,6 +8,7 @@ import std.json
 import std.fs
 import std.os (os_getenv)
 import uidriver
+import keynames
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -168,8 +169,8 @@ rename_specs() {
     spec.describe(fw, "rename many") {
         spec.it("shows every new name as the pattern is typed, before anything is written") callback {
             go_into("with spaces")
-            uidriver.menu_activate_item("Select all  Cmd+A")
-            uidriver.menu_activate_item("Rename many…  Cmd+Shift+R")
+            uidriver.menu_activate_item("Select all  ${keynames.here("Cmd+A")}")
+            uidriver.menu_activate_item("Rename many…  ${keynames.here("Cmd+Shift+R")}")
             spec.assert_eq(shown("0 of 3 will be renamed"), 1, "nothing yet")
             f = hinted("{name}{ext}")
             spec.assert_true(f != 0, "the pattern's field")
@@ -193,7 +194,7 @@ rename_specs() {
             spec.assert_str_eq(body_of("${dir}/trip-1.txt"), "A", "a is the first")
             spec.assert_eq(shown("Renamed 3 items"), 1, "and it says so")
             sleep(300)
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             // The last to go back is the first that was renamed.
             spec.assert_eq(settled("${dir}/a.txt", 1), 1, "back")
             spec.assert_str_eq(body_of("${dir}/a.txt"), "A", "a is a")
@@ -202,8 +203,8 @@ rename_specs() {
         }
         spec.it("offers the preset the next time, and it fills the fields") callback {
             sleep(400)
-            uidriver.menu_activate_item("Select all  Cmd+A")
-            uidriver.menu_activate_item("Rename many…  Cmd+Shift+R")
+            uidriver.menu_activate_item("Select all  ${keynames.here("Cmd+A")}")
+            uidriver.menu_activate_item("Rename many…  ${keynames.here("Cmd+Shift+R")}")
             spec.assert_eq(shown("0 of 3 will be renamed"), 1, "a fresh sheet")
             press("trip-{n}{ext}")
             spec.assert_eq(shown("3 of 3 will be renamed"), 1, "the preset is in use")

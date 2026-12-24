@@ -1,5 +1,6 @@
 // spec_picture — a picture on its own: opened, zoomed, moved, turned, and
 // the ones either side of it. The arithmetic is in the unit specs.
+// It needs a window up: see run_tests.sh.
 
 import std.spec
 import std.string

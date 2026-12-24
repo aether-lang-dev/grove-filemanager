@@ -1,50 +1,27 @@
-// spec_keynames — keys in GTK's words.
+// spec_keynames — a key as it is on this machine.
 
 import std.spec
-import std.string
 import keynames
 
 main() {
     fw = spec.init()
-    spec.describe(fw, "a key in GTK's words") {
-        spec.it("has the names GTK knows") callback {
-            spec.assert_str_eq(keynames.gtk_key("Cmd+[", "Super"), "<Super>bracketleft", "a sign")
-            spec.assert_str_eq(keynames.gtk_key("Cmd+↑", "Super"), "<Super>Up", "an arrow")
-            spec.assert_str_eq(keynames.gtk_key("Cmd+Shift+.", "Control"), "<Control><Shift>period", "with Shift")
-            spec.assert_str_eq(keynames.gtk_key("Space", "Control"), "space", "by itself")
-            spec.assert_str_eq(keynames.gtk_key("Cmd+T", "Control"), "<Control>t", "a letter")
-            spec.assert_str_eq(keynames.gtk_key("Ctrl+Tab", "Super"), "<Control>Tab", "Ctrl is Ctrl")
-            spec.assert_str_eq(keynames.gtk_key("Cmd++", "Control"), "<Control>plus", "plus")
-            spec.assert_str_eq(keynames.gtk_key("F5", "Control"), "F5", "as it is")
+    spec.describe(fw, "a key, off a Mac") {
+        spec.it("has Ctrl for Cmd and Alt for Option") callback {
+            spec.assert_str_eq(keynames.here_as("Cmd+T", 0), "Ctrl+T", "a letter")
+            spec.assert_str_eq(keynames.here_as("Cmd+Option+Backspace", 0), "Ctrl+Alt+Backspace", "both")
+            spec.assert_str_eq(keynames.here_as("shift+cmd+p", 0), "shift+Ctrl+p", "in any order and case")
+            spec.assert_str_eq(keynames.here_as("Command+↑", 0), "Ctrl+↑", "by its long name")
         }
-        spec.it("never takes one for another") callback {
-            spec.assert_str_eq(keynames.gtk_key("Cmd+Backspace", "Control"), "<Control>BackSpace", "to the trash")
-            spec.assert_str_eq(keynames.gtk_key("Cmd+Option+Backspace", "Control"), "<Control><Alt>BackSpace", "gone for good")
-            spec.assert_str_eq(keynames.gtk_key("Hyper+Backspace", "Control"), "", "a part nobody knows")
-        }
-        spec.it("knows which need no help") callback {
-            for_it = "Cmd+T F5 Ctrl+Tab Alt+Down Cmd+backslash"
-            spec.assert_eq(keynames.gtk_reads("Cmd+T") + keynames.gtk_reads("F5") + keynames.gtk_reads("Ctrl+Tab") +
-                keynames.gtk_reads("Alt+Down") + keynames.gtk_reads("Cmd+backslash"), 5, for_it)
-            spec.assert_eq(keynames.gtk_reads("Space") + keynames.gtk_reads("Cmd+[") + keynames.gtk_reads("Cmd+Backspace") +
-                keynames.gtk_reads("Cmd+Option+P"), 0, "and which do")
+        spec.it("and is otherwise as it was") callback {
+            spec.assert_str_eq(keynames.here_as("Ctrl+Tab", 0), "Ctrl+Tab", "Ctrl is Ctrl")
+            spec.assert_str_eq(keynames.here_as("Cmd++", 0), "Ctrl++", "plus is a key too")
+            spec.assert_str_eq(keynames.here_as("F5", 0), "F5", "nothing held")
+            spec.assert_str_eq(keynames.here_as("", 0), "", "none at all")
         }
     }
-    spec.describe(fw, "a key as Windows hears it") {
-        spec.it("has Ctrl for Cmd and Alt for Option, in Windows' order") callback {
-            spec.assert_str_eq(keynames.win_key("Cmd+R", 0), "Ctrl+R", "a letter")
-            spec.assert_str_eq(keynames.win_key("Cmd+Option+P", 0), "Ctrl+Alt+P", "Option")
-            spec.assert_str_eq(keynames.win_key("Option+Shift+cmd+p", 0), "Ctrl+Shift+Alt+P", "in any order")
-            spec.assert_str_eq(keynames.win_key("Cmd+[", 0), "Ctrl+bracketleft", "a sign")
-            spec.assert_str_eq(keynames.win_key("Cmd+Backspace", 0), "Ctrl+BackSpace", "to the trash")
-            spec.assert_str_eq(keynames.win_key("Cmd++", 0), "Ctrl+plus", "plus")
-            spec.assert_str_eq(keynames.win_key("F5", 0), "F5", "as it is")
-            spec.assert_str_eq(keynames.win_key("Hyper+Backspace", 0), "", "a part nobody knows")
-        }
-        spec.it("knows what Shift makes of a sign") callback {
-            spec.assert_str_eq(keynames.win_key("Cmd+Shift+.", 1), "Ctrl+Shift+greater", "a full stop")
-            spec.assert_str_eq(keynames.win_key("Cmd+.", 1), "", "not without Shift")
-            spec.assert_str_eq(keynames.win_key("Cmd+Shift+A", 1), "", "nor a letter")
+    spec.describe(fw, "a key, on a Mac") {
+        spec.it("is as it was written") callback {
+            spec.assert_str_eq(keynames.here_as("Cmd+Option+P", 1), "Cmd+Option+P", "Cmd is Cmd")
         }
     }
     return spec.run_summary(fw)

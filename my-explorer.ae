@@ -31,6 +31,9 @@ main() {
         // A key the app does not bind itself.
         key("Cmd+Shift+H", "view.toggle_hidden")
 
+        // And one for something that has none.
+        key("Cmd+Shift+U", "view.folder_sizes")
+
         // What a row looks like. First match wins, so these sit above
         // anything the app ships.
         colour_rule("*.log", "color: #6b7280")

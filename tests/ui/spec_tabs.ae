@@ -363,7 +363,7 @@ opening() {
                 "and it is named for the folder that is open")
         }
         spec.it("Cmd+T opens a second tab on the same folder") callback {
-            fired = uidriver.window_key("Cmd+T")
+            fired = uidriver.window_key("Primary+T")
             spec.assert_true(fired == 1, "the key was handled")
             sleep(400)
             spec.assert_eq(tab_count(), 2, "two tabs now")
@@ -385,7 +385,7 @@ opening() {
             spec.assert_eq(tab_count(), 1, "down to one")
             spec.assert_true(close_of("grove-fixture") == 0,
                 "and the last one has no close to click")
-            _fired = uidriver.window_key("Cmd+W")
+            _fired = uidriver.window_key("Primary+W")
             sleep(400)
             spec.assert_eq(tab_count(), 1, "and Cmd+W closed nothing")
         }
@@ -443,14 +443,14 @@ switching() {
         }
         spec.it("Cmd+W closes the tab being looked at") callback {
             n = tab_count()
-            uidriver.window_key("Cmd+W")
+            uidriver.window_key("Primary+W")
             sleep(500)
             spec.assert_eq(tab_count(), n - 1, "the one on the screen went")
             spec.assert_true(tab_id_named("Pictures") == 0, "and it was Pictures")
         }
         spec.it("Cmd+Shift+T brings back the tab closed last") callback {
             n = tab_count()
-            uidriver.window_key("Cmd+Shift+T")
+            uidriver.window_key("Primary+Shift+T")
             sleep(600)
             spec.assert_eq(tab_count(), n + 1, "it came back")
             spec.assert_true(tab_id_named("Pictures") != 0, "by the name it had")
@@ -476,11 +476,11 @@ numbering() {
             uidriver.click_widget_mods(id, 8)
             sleep(600)
             spec.assert_eq(tab_count(), 2, "Documents opened behind it")
-            uidriver.window_key("Cmd+2")
+            uidriver.window_key("Primary+2")
             sleep(600)
             spec.assert_true(grid_shows("letter.txt") == 1,
                 "Cmd+2 is the Documents tab")
-            uidriver.window_key("Cmd+1")
+            uidriver.window_key("Primary+1")
             sleep(600)
             spec.assert_true(grid_shows("README.md") == 1,
                 "and Cmd+1 is the fixture")
@@ -578,7 +578,7 @@ marks() {
             sleep(400)
             spec.assert_eq(close_count(), 1, "one of them can no longer be closed")
             n = tab_count()
-            uidriver.window_key("Cmd+W")
+            uidriver.window_key("Primary+W")
             sleep(500)
             spec.assert_eq(tab_count(), n, "and Cmd+W closed nothing")
             uidriver.menu_activate_item("Lock Tab")
@@ -729,7 +729,7 @@ persisting() {
         spec.it("a closed tab is remembered, so it can come back") callback {
             path = os_getenv("GROVE_STATE")
             n = tab_count()
-            uidriver.window_key("Cmd+W")
+            uidriver.window_key("Primary+W")
             sleep(600)
             spec.assert_eq(tab_count(), n - 1, "a tab went")
             text, _r = fs.read(path)
@@ -742,7 +742,7 @@ persisting() {
             spec.assert_true(json.json_array_size(closed) >= 1,
                 "and the one that went is remembered (${json.json_array_size(closed)})")
             json.json_free(doc)
-            uidriver.window_key("Cmd+Shift+T")
+            uidriver.window_key("Primary+Shift+T")
             sleep(600)
             spec.assert_eq(tab_count(), n, "and it came back")
         }

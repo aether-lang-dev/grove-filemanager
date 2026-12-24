@@ -24,6 +24,7 @@ set -u
 # xvfb's screen when there is no other. The rest stay headless, where a dialog
 # or a link is noted and not opened.
 if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null; then
+    export GROVE_OWN_SCREENS=1
     exec xvfb-run -a -s "-screen 0 1400x1000x24" "$0" "$@"
 fi
 
@@ -91,7 +92,17 @@ ui_one() {     # spec, name, index
     local run="$ROOT/build/grove"
     grep -q "drives my-explorer" "$ROOT/tests/ui/$name.ae" && run="$ROOT/build/my-explorer"
     if [ "$(uname)" != Darwin ] && grep -q "needs a window up" "$ROOT/tests/ui/$name.ae"; then headless=; fi
-    AETHER_UI_HEADLESS="$headless" "$run" > "$ROOT/build/.spec_$name.log" 2>&1 &
+    # And a screen of its own: a real key goes to whichever app has the X focus,
+    # so on one screen two specs take each other's.
+    local screen="" shown="${DISPLAY:-}"
+    if [ -z "$headless" ] && [ -n "${GROVE_OWN_SCREENS:-}" ]; then
+        Xvfb -displayfd 5 -screen 0 1400x1000x24 5> "$own/display" 2>/dev/null &
+        screen=$!
+        for _ in $(seq 1 100); do [ -s "$own/display" ] && break; sleep 0.1; done
+        if [ ! -s "$own/display" ]; then echo "   no screen for it"; kill "$screen"; return 1; fi
+        shown=":$(cat "$own/display")"
+    fi
+    DISPLAY="$shown" AETHER_UI_HEADLESS="$headless" "$run" > "$ROOT/build/.spec_$name.log" 2>&1 &
     app=$!
     # Wait for the driver to say it is listening, and no longer.
     for _ in $(seq 1 300); do
@@ -103,13 +114,14 @@ ui_one() {     # spec, name, index
     if [ "$up" != 1 ]; then
         echo "   the app never opened its test port"
         sed 's/^/   | /' "$ROOT/build/.spec_$name.log"
-        kill "$app" 2>/dev/null
+        kill "$app" $screen 2>/dev/null
         return 1
     fi
     (cd "$ROOT/tests/ui" && ae run "$spec")
     rc=$?
     kill "$app" 2>/dev/null
     wait "$app" 2>/dev/null
+    if [ -n "$screen" ]; then kill "$screen"; wait "$screen" 2>/dev/null; fi
     return $rc
 }
 

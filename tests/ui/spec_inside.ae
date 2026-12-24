@@ -8,6 +8,7 @@ import std.json
 import std.fs
 import std.os (os_getenv)
 import uidriver
+import keynames
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -303,7 +304,7 @@ inside_specs() {
     fs.write(at("with spaces/box/deep/two.txt"), "two")
     fs.write(at("with spaces/plain.txt"), "plain")
     go_into("with spaces")
-    uidriver.menu_activate_item("Select all  Cmd+A")
+    uidriver.menu_activate_item("Select all  ${keynames.here("Cmd+A")}")
     uidriver.menu_activate_item("Compress to zip")
     _z = settled(at("with spaces/Archive.zip"), 1)
     _s = shown("Packed into Archive.zip")
@@ -323,16 +324,16 @@ inside_specs() {
             spec.assert_eq(seen("two.txt"), 1, "and deeper")
             press("Archive.zip")
             spec.assert_eq(seen("plain.txt"), 1, "the breadcrumb goes to the top of it")
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+[")
             spec.assert_eq(seen("two.txt"), 1, "back is where it was")
-            uidriver.menu_activate_item("Up one folder  Cmd+↑")
+            uidriver.menu_activate_item("Up one folder  ${keynames.here("Cmd+↑")}")
             spec.assert_eq(seen("one.txt"), 1, "up is up")
         }
         spec.it("shows a file in the preview, and leaves nothing behind") callback {
-            uidriver.menu_activate_item("Preview  Cmd+Option+P")
+            uidriver.menu_activate_item("Preview  ${keynames.here("Cmd+Option+P")}")
             pick("one.txt")
             spec.assert_eq(shown("the first line of one"), 1, "what it says")
-            uidriver.menu_activate_item("Preview  Cmd+Option+P")
+            uidriver.menu_activate_item("Preview  ${keynames.here("Cmd+Option+P")}")
             sleep(300)
             left, _ge = fs.glob("${os_getenv("TMPDIR")}/grove-peek*")
             spec.assert_eq(fs.dir_list_count(left), 0, "the copy it looked at is gone")
@@ -348,13 +349,13 @@ inside_specs() {
         spec.it("the tree opens its folders in place, and flat shows all of it") callback {
             press("Archive.zip")
             _p = seen("plain.txt")
-            uidriver.window_key("Cmd+Shift+F")
+            uidriver.window_key("Primary+Shift+F")
             spec.assert_eq(seen("two.txt"), 1, "flat, from two folders down")
-            uidriver.window_key("Cmd+Shift+F")
+            uidriver.window_key("Primary+Shift+F")
             spec.assert_eq(unseen("two.txt"), 1, "and not")
-            uidriver.menu_activate_item("Expand to Next Depth  Cmd+Shift+]")
+            uidriver.menu_activate_item("Expand to Next Depth  ${keynames.here("Cmd+Shift+]")}")
             spec.assert_eq(shown("one.txt"), 1, "the tree, one folder down")
-            uidriver.menu_activate_item("Tree View  Cmd+Shift+O")
+            uidriver.menu_activate_item("Tree View  ${keynames.here("Cmd+Shift+O")}")
             sleep(300)
             go_into("box")
             _o = seen("one.txt")
@@ -365,7 +366,7 @@ inside_specs() {
             go_into("Pictures")
             go_into("broken.zip")
             spec.assert_eq(shown("it is not an archive Grove can read"), 1, "it says so")
-            uidriver.menu_activate_item("Up one folder  Cmd+↑")
+            uidriver.menu_activate_item("Up one folder  ${keynames.here("Cmd+↑")}")
             spec.assert_eq(seen("holiday.png"), 1, "back in the folder")
             press("grove-fixture")
             go_into("with spaces")
@@ -377,12 +378,12 @@ inside_specs() {
 
     spec.describe(fw, "what cannot be done in one") {
         spec.it("nothing new, nothing gone, nothing renamed") callback {
-            uidriver.window_key("Cmd+Shift+N")
+            uidriver.window_key("Primary+Shift+N")
             spec.assert_eq(shown("Grove only reads what is in an archive"), 1, "no new folder")
             pick("one.txt")
-            uidriver.window_key("Cmd+Backspace")
+            uidriver.window_key("Primary+Backspace")
             sleep(400)
-            uidriver.menu_activate_item("Cut  Cmd+X")
+            uidriver.menu_activate_item("Cut  ${keynames.here("Cmd+X")}")
             uidriver.menu_activate_item("Compress to zip")
             sleep(400)
             spec.assert_eq(seen("one.txt"), 1, "still there")
@@ -394,20 +395,20 @@ inside_specs() {
         spec.it("copy in there, paste out here, and undo") callback {
             go_into("deep")
             _t = seen("two.txt")
-            uidriver.menu_activate_item("Up one folder  Cmd+↑")
+            uidriver.menu_activate_item("Up one folder  ${keynames.here("Cmd+↑")}")
             pick("deep")
-            uidriver.menu_activate_item("Copy  Cmd+C")
+            uidriver.menu_activate_item("Copy  ${keynames.here("Cmd+C")}")
             press("grove-fixture")
             spec.assert_eq(seen("Pictures"), 1, "out of the archive")
-            uidriver.menu_activate_item("Paste  Cmd+V")
+            uidriver.menu_activate_item("Paste  ${keynames.here("Cmd+V")}")
             spec.assert_eq(settled(at("deep/two.txt"), 1), 1, "the folder came out")
             spec.assert_str_eq(body_of(at("deep/two.txt")), "two", "with its file")
             sleep(400)
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("deep"), 0), 1, "and went again")
         }
         spec.it("across to the other pane, and not back in") callback {
-            uidriver.window_key("Cmd+backslash")
+            uidriver.window_key("Primary+backslash")
             sleep(800)
             g = shown_grids()
             spec.assert_eq(g.len, 2, "two panes")

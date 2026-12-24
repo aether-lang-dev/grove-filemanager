@@ -57,7 +57,7 @@ shows(t: string) -> int {
 }
 
 open_bar() {
-    spec.assert_eq(uidriver.window_key("Cmd+L"), 1, "the key is the bar's")
+    spec.assert_eq(uidriver.window_key("Primary+L"), 1, "the key is the bar's")
     sleep(200)
     spec.assert_eq(up(HINT), 1, "it is up")
 }
@@ -140,7 +140,7 @@ path_specs() {
     }
     spec.describe(fw, "the other fields' keys") {
         spec.it("Escape puts the command palette away") callback {
-            _p = uidriver.window_key("Cmd+Shift+P")
+            _p = uidriver.window_key("Primary+Shift+P")
             sleep(200)
             spec.assert_eq(up("Run a command…"), 1, "up")
             _k = uidriver.window_key("Escape")

@@ -1011,6 +1011,31 @@ and the pointer going through, and Windows says their canvas is above the rows.
 A capture there does not show them: with nobody logged on, the toolkit draws a
 capture widget by widget in the order they were made (GAPS.md).
 
+## One way to write a key (2026-12-24)
+
+aether-ui `796ba4b3` reads a key the same way everywhere, so Grove no longer
+translates each into GTK's words and Windows'. `keynames` does one thing now:
+off a Mac it writes Ctrl for Cmd and Alt for Option, as a key comes in.
+
+- **The menus, the palette and the toolbar's tips say Ctrl on Linux and
+  Windows.** They said Cmd.
+- On Linux the Super key no longer does what Ctrl does. It did both.
+- On Windows Alt with an arrow steps through a comparison. Not on Linux, where a
+  sheet hears no shortcut.
+- **A key in a configuration for a command that had none did nothing**, on
+  every system. It works, and my-explorer has one.
+- A command's key is written once, and not twice.
+
+The driver's real keys go through the X server on Linux now, and brought out
+that Ctrl+A, Ctrl+Shift+A, Space and Ctrl+↑ do nothing there while the list has
+the focus. They did nothing before, too. It is aether-ui's to mend, in one word
+(GAPS.md), and until it is, `spec_keys`, `spec_picture` and `spec_rightclick`
+fail on Linux. A spec with a window up has an X screen of its own, as two on
+one took each other's keys.
+
+301 unit and 244 window specs on a Mac, 297 and 216 on Windows. On Linux, 301
+and 242 with that word changed.
+
 ## Known shortfalls
 
 `GAPS.md` has every one, with the smallest API that would fix it. On screen:

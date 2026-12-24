@@ -77,7 +77,7 @@ gallery_specs() {
         spec.it("the gallery shows the folder's pictures as thumbnails") callback {
             spec.assert_true(grid_cell("photo.png") != 0,
                 "the fixture has a picture to begin with")
-            fired = uidriver.window_key("Cmd+Shift+K")
+            fired = uidriver.window_key("Primary+Shift+K")
             spec.assert_true(fired == 1, "the key was handled")
             sleep(800)
             spec.assert_true(has_square(96) == 1, "a thumbnail at the first size")
@@ -89,7 +89,7 @@ gallery_specs() {
             spec.assert_true(has_square(96) == 0, "and none at the old one")
         }
         spec.it("the gallery steps aside for the grid again") callback {
-            uidriver.window_key("Cmd+Shift+K")
+            uidriver.window_key("Primary+Shift+K")
             sleep(700)
             spec.assert_true(by_text("37.0 KB") != 0, "the grid is back, with its sizes")
         }
@@ -98,11 +98,11 @@ gallery_specs() {
             spec.assert_true(id != 0, "Documents is in the grid")
             uidriver.post_ok("/widget/${id}/double_click", "POST double click")
             sleep(700)
-            uidriver.window_key("Cmd+Shift+K")
+            uidriver.window_key("Primary+Shift+K")
             sleep(700)
             spec.assert_true(by_text("No pictures in this folder") != 0,
                 "the gallery says there are none")
-            uidriver.window_key("Cmd+Shift+K")
+            uidriver.window_key("Primary+Shift+K")
             sleep(500)
         }
     }

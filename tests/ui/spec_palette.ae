@@ -121,7 +121,7 @@ palette_button(frag: string) -> int {
 // when a command runs, and a case that assumes it is still up is a case
 // that tests a palette nobody opened.
 type_into(text: string) {
-    uidriver.window_key("Cmd+Shift+P")
+    uidriver.window_key("Primary+Shift+P")
     sleep(400)
     ids = palette_ids()
     if ids[1] == 0 { return }
@@ -139,7 +139,7 @@ palette_specs() {
 
     spec.describe(fw, "the command palette") {
         spec.it("opens on its key, with a field to type into") callback {
-            fired = uidriver.window_key("Cmd+Shift+P")
+            fired = uidriver.window_key("Primary+Shift+P")
             spec.assert_true(fired == 1, "the key was handled")
             sleep(400)
             ids = palette_ids()

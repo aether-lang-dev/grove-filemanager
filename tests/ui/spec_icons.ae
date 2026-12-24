@@ -137,7 +137,7 @@ main() {
         spec.it("follow the rows when they are scrolled") callback {
             for (i = 10; i < 60; i++) { fs.write(at("many ${i}.txt"), "") }
             fs.mkdir_p(at("Documents/in"))
-            uidriver.window_key("Cmd+R")
+            uidriver.window_key("Primary+R")
             sleep(800)
             uidriver.post_ok("/widget/${cell("Documents")}/click", "pick one")
             uidriver.window_key("End")
@@ -156,7 +156,7 @@ main() {
             spec.assert_str_eq(soon("Documents", 8, "none"), "none", "nothing drawn")
         }
         spec.it("are there in the icon view all the same, larger") callback {
-            uidriver.window_key("Cmd+Shift+I")
+            uidriver.window_key("Primary+Shift+I")
             sleep(500)
             spec.assert_eq(of(cell("Documents"), "h"), 42, "in taller rows")
             spec.assert_str_eq(soon("Documents", 30, "blue"), "blue", "a wide one")

@@ -96,12 +96,12 @@ look_specs() {
             spec.assert_eq(state_has("\"appearance\":\"dark\""), 1, "and it is remembered")
             uidriver.click_widget(cell)
             sleep(200)
-            uidriver.window_key("Cmd+Shift+R")
+            uidriver.window_key("Primary+Shift+R")
             sleep(600)
             spec.assert_str_eq(colour(uidriver.widget_id_by_text("Now"), "bg"), "#2a2d31", "a dialog's headings too")
             uidriver.click_widget(uidriver.widget_id_last_of("button", "Cancel"))
             sleep(400)
-            uidriver.window_key("Cmd+Shift+D")
+            uidriver.window_key("Primary+Shift+D")
             uidriver.menu_activate_item("   Light")
             sleep(500)
             cell = grid_up("notes.txt")
@@ -138,9 +138,9 @@ look_specs() {
         }
         spec.it("goes there from anywhere on the row") callback {
             go_into("Pictures")
-            uidriver.window_key("Cmd+B")
+            uidriver.window_key("Primary+B")
             sleep(300)
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+[")
             sleep(500)
             // What is left of its row is made just after it.
             mark = uidriver.widget_id_last_of("button", "Pictures")

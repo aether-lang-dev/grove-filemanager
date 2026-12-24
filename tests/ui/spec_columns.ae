@@ -191,7 +191,7 @@ size_specs() {
         }
         spec.it("put the folders in order when they are what is sorted by") callback {
             fs.write(at("Pictures/heavy"), pad(300000))
-            uidriver.window_key("Cmd+R")
+            uidriver.window_key("Primary+R")
             sleep(2500)
             // Twice: the second turns it round.
             tap("Size")

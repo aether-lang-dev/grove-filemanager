@@ -173,7 +173,7 @@ struct Config {
 
 cmd_make(id: string, label: string, accel: string, kind: string, arg: string, group: string) -> Cmd {
     return Cmd {
-        id: id, label: label, accel: accel, kind: kind, arg: arg,
+        id: id, label: label, accel: keynames.here(accel), kind: kind, arg: arg,
         group: group, hidden: 0,
         cond: 0, cond_kind: "", cond_find: "",
         held: 0, each: 0, ask: "", ask_start: "", confirm: ""
@@ -188,7 +188,7 @@ cmd_make_cond(id: string, label: string, accel: string, kind: string,
               arg: string, group: string, cond: int, cond_kind: string,
               cond_find: string) -> Cmd {
     return Cmd {
-        id: id, label: label, accel: accel, kind: kind, arg: arg,
+        id: id, label: label, accel: keynames.here(accel), kind: kind, arg: arg,
         group: group, hidden: 0,
         cond: cond, cond_kind: cond_kind, cond_find: cond_find,
         held: 0, each: 0, ask: "", ask_start: "", confirm: ""
@@ -323,12 +323,12 @@ size_units_at(_ctx: ptr, units: int) {
     c.units = units
 }
 
-// A key. The combo is aether-ui's spelling: "Cmd+Shift+H", "Ctrl+F", "F2".
+// A key: "Cmd+Shift+H", "Ctrl+F", "F2". Cmd is Ctrl off a Mac.
 key(_ctx: ptr, combo: string, id: string) {
     c = _ctx as *Config
     wider = make([]string, c.nkeys + 1)
     for (i = 0; i < c.nkeys; i++) { wider[i] = c.keys[i] }
-    wider[c.nkeys] = "${combo}\t${id}"
+    wider[c.nkeys] = "${keynames.here(combo)}\t${id}"
     c.keys = wider
     c.nkeys = c.nkeys + 1
 }
@@ -2243,17 +2243,17 @@ add_item(menu_handle: int, c: *Config, id: string) {
 declare_commands(c: *Config, shell: *session.Shell) {
     // Go
     register(c, "nav.back", "Back", "Cmd+[", "Go",
-        ui.command("Back", "Cmd+[", || { session.go_back(session.shell_active(shell)) }))
+        ui.command("Back", "", || { session.go_back(session.shell_active(shell)) }))
     register(c, "nav.forward", "Forward", "Cmd+]", "Go",
-        ui.command("Forward", "Cmd+]", || { session.go_forward(session.shell_active(shell)) }))
+        ui.command("Forward", "", || { session.go_forward(session.shell_active(shell)) }))
     register(c, "nav.up", "Up one folder", "Cmd+↑", "Go",
-        ui.command("Up one folder", "Cmd+↑", || { session.go_up(session.shell_active(shell)) }))
+        ui.command("Up one folder", "", || { session.go_up(session.shell_active(shell)) }))
     register(c, "nav.type_path", "Go to Path…", "Cmd+L", "Go",
-        ui.command("Go to Path…", "Cmd+L", || {
+        ui.command("Go to Path…", "", || {
             pathbar.path_bar_open(session.shell_active(shell).path_bar as *pathbar.Bar)
         }))
     register(c, "nav.reload", "Reload", "Cmd+R", "Go",
-        ui.command("Reload", "Cmd+R", || {
+        ui.command("Reload", "", || {
             diskmap.map_reload(session.shell_active(shell))
             session.navigate(session.shell_active(shell), session.shell_active(shell).path)
         }))
@@ -2261,15 +2261,15 @@ declare_commands(c: *Config, shell: *session.Shell) {
     // Tab. Every one of them is a command with an id, so a user's config
     // can hide, rename or re-key it without rewriting it.
     register(c, "tab.new", "New Tab", "Cmd+T", "Tab",
-        ui.command("New Tab", "Cmd+T", || { new_tab_here(session.shell_active(shell)) }))
+        ui.command("New Tab", "", || { new_tab_here(session.shell_active(shell)) }))
     register(c, "tab.close", "Close Tab", "Cmd+W", "Tab",
-        ui.command("Close Tab", "Cmd+W", || { session.tab_close_active(session.shell_active(shell)) }))
+        ui.command("Close Tab", "", || { session.tab_close_active(session.shell_active(shell)) }))
     register(c, "tab.reopen", "Reopen Closed Tab", "Cmd+Shift+T", "Tab",
-        ui.command("Reopen Closed Tab", "Cmd+Shift+T", || { session.tab_reopen(session.shell_active(shell)) }))
+        ui.command("Reopen Closed Tab", "", || { session.tab_reopen(session.shell_active(shell)) }))
     register(c, "tab.next", "Next Tab", "Ctrl+Tab", "Tab",
-        ui.command("Next Tab", "Ctrl+Tab", || { session.tab_next(session.shell_active(shell)) }))
+        ui.command("Next Tab", "", || { session.tab_next(session.shell_active(shell)) }))
     register(c, "tab.prev", "Previous Tab", "Ctrl+Shift+Tab", "Tab",
-        ui.command("Previous Tab", "Ctrl+Shift+Tab", || { session.tab_prev(session.shell_active(shell)) }))
+        ui.command("Previous Tab", "", || { session.tab_prev(session.shell_active(shell)) }))
     register(c, "tab.duplicate", "Duplicate Tab", "", "Tab",
         ui.command("Duplicate Tab", "", || {
             session.tab_duplicate(session.shell_active(shell), session.tab_active(session.shell_active(shell)))
@@ -2305,7 +2305,7 @@ declare_commands(c: *Config, shell: *session.Shell) {
     for (n = 1; n <= 9; n++) {
         at = n
         register(c, "tab.goto${at}", "Tab ${at}", "Cmd+${at}", "Tab",
-            ui.command("Tab ${at}", "Cmd+${at}", || {
+            ui.command("Tab ${at}", "", || {
                 if at <= session.tab_count(session.shell_active(shell)) { session.tab_goto(session.shell_active(shell), at - 1) }
             }))
     }
@@ -2313,7 +2313,7 @@ declare_commands(c: *Config, shell: *session.Shell) {
     // Two panes. The split is on a key because it is a mode, not a
     // folder: the same pane stays, and the window divides around it.
     register(c, "view.toggle_panes", "Split Panes", "Cmd+backslash", "View",
-        ui.command("Split Panes", "Cmd+backslash", || {
+        ui.command("Split Panes", "", || {
             _n = session.shell_toggle(shell)
             show_panes(shell)
         }))
@@ -2323,11 +2323,11 @@ declare_commands(c: *Config, shell: *session.Shell) {
     // The other pane, as a target. Only in two-pane mode; with one pane
     // they say so rather than doing nothing.
     register(c, "pane.copy_over", "Copy to Other Pane", "F5", "Pane",
-        ui.command("Copy to Other Pane", "F5", || {
+        ui.command("Copy to Other Pane", "", || {
             session.shell_transfer(shell, fsops.OP_COPY)
         }))
     register(c, "pane.move_over", "Move to Other Pane", "F6", "Pane",
-        ui.command("Move to Other Pane", "F6", || {
+        ui.command("Move to Other Pane", "", || {
             session.shell_transfer(shell, fsops.OP_MOVE)
         }))
     register(c, "pane.target_same", "Make Other Pane Equal", "", "Pane",
@@ -2341,17 +2341,17 @@ declare_commands(c: *Config, shell: *session.Shell) {
 
     // View
     register(c, "view.toggle_hidden", "Show hidden files", "Cmd+Shift+.", "View",
-        ui.command("Show hidden files", "Cmd+Shift+.", || { session.toggle_hidden(session.shell_active(shell)) }))
+        ui.command("Show hidden files", "", || { session.toggle_hidden(session.shell_active(shell)) }))
     register(c, "view.tree", "Tree View", "Cmd+Shift+O", "View",
-        ui.command("Tree View", "Cmd+Shift+O", || { session.toggle_tree(session.shell_active(shell)) }))
+        ui.command("Tree View", "", || { session.toggle_tree(session.shell_active(shell)) }))
     register(c, "view.tree_depth", "Expand to Next Depth", "Cmd+Shift+]", "View",
-        ui.command("Expand to Next Depth", "Cmd+Shift+]", || {
+        ui.command("Expand to Next Depth", "", || {
             session.tree_cycle_depth(session.shell_active(shell))
         }))
     register(c, "view.tree_collapse", "Collapse All", "", "View",
         ui.command("Collapse All", "", || { session.tree_collapse(session.shell_active(shell)) }))
     register(c, "view.save_layout", "Save Layout for This Folder", "Cmd+Shift+S", "View",
-        ui.command("Save Layout for This Folder", "Cmd+Shift+S", || {
+        ui.command("Save Layout for This Folder", "", || {
             session.save_layout(session.shell_active(shell))
         }))
     register(c, "view.clear_layout", "Clear Layout for This Folder", "", "View",
@@ -2361,18 +2361,18 @@ declare_commands(c: *Config, shell: *session.Shell) {
     register(c, "view.details", "Details View", "", "View",
         ui.command("Details View", "", || { session.set_view_mode(session.shell_active(shell), 0) }))
     register(c, "view.list", "List View", "Cmd+Shift+L", "View",
-        ui.command("List View", "Cmd+Shift+L", || { session.set_view_mode(session.shell_active(shell), 1) }))
+        ui.command("List View", "", || { session.set_view_mode(session.shell_active(shell), 1) }))
     register(c, "view.icons", "Icon View", "Cmd+Shift+I", "View",
-        ui.command("Icon View", "Cmd+Shift+I", || { session.set_view_mode(session.shell_active(shell), 2) }))
+        ui.command("Icon View", "", || { session.set_view_mode(session.shell_active(shell), 2) }))
     register(c, "view.map", "Disk Map", "Cmd+Shift+M", "View",
-        ui.command("Disk Map", "Cmd+Shift+M", || {
+        ui.command("Disk Map", "", || {
             a = session.shell_active(shell)
             to = 4
             if a.view_mode == 4 { to = 0 }
             session.set_view_mode(a, to)
         }))
     register(c, "view.gallery", "Gallery", "Cmd+Shift+K", "View",
-        ui.command("Gallery", "Cmd+Shift+K", || {
+        ui.command("Gallery", "", || {
             a = session.shell_active(shell)
             if a.view_mode == 3 {
                 session.set_view_mode(a, 0)
@@ -2381,13 +2381,13 @@ declare_commands(c: *Config, shell: *session.Shell) {
             }
         }))
     register(c, "view.picture", "View Picture", "Space", "View",
-        ui.command("View Picture", "Space", || { viewer.view_picture(session.shell_active(shell)) }))
+        ui.command("View Picture", "", || { viewer.view_picture(session.shell_active(shell)) }))
     register(c, "view.gallery_size", "Gallery: next size", "", "View",
         ui.command("Gallery: next size", "", || {
             session.cycle_gallery_size(session.shell_active(shell))
         }))
     register(c, "view.flat", "Flat View", "Cmd+Shift+F", "View",
-        ui.command("Flat View", "Cmd+Shift+F", || { session.toggle_flat(session.shell_active(shell)) }))
+        ui.command("Flat View", "", || { session.toggle_flat(session.shell_active(shell)) }))
     register(c, "view.folder_sizes", "Folder Sizes", "", "View",
         ui.command("Folder Sizes", "", || {
             session.sizes_toggle(session.shell_active(shell))
@@ -2402,7 +2402,7 @@ declare_commands(c: *Config, shell: *session.Shell) {
             session.tab_save(session.shell_active(shell))
         }))
     register(c, "view.group_none", "No grouping", "Cmd+Shift+G", "View",
-        ui.command("No grouping", "Cmd+Shift+G", || { session.set_group(session.shell_active(shell), model.GROUP_NONE) }))
+        ui.command("No grouping", "", || { session.set_group(session.shell_active(shell), model.GROUP_NONE) }))
     register(c, "view.group_kind", "Group by kind", "", "View",
         ui.command("Group by kind", "", || { session.set_group(session.shell_active(shell), model.GROUP_KIND) }))
     register(c, "view.group_date", "Group by date", "", "View",
@@ -2426,30 +2426,30 @@ declare_commands(c: *Config, shell: *session.Shell) {
             if string.length(p) > 0 { session.reveal(a, p) }
         }))
     register(c, "edit.copy_path", "Copy Path", "Cmd+Option+C", "Edit",
-        ui.command("Copy Path", "Cmd+Option+C", || { copy_paths(session.shell_active(shell)) }))
+        ui.command("Copy Path", "", || { copy_paths(session.shell_active(shell)) }))
 
     // The clipboard and the changes to the disk. Every one of them plans
     // the whole batch and looks at every destination before writing.
     register(c, "edit.copy", "Copy", "Cmd+C", "Edit",
-        ui.command("Copy", "Cmd+C", || { session.copy_selected(session.shell_active(shell)) }))
+        ui.command("Copy", "", || { session.copy_selected(session.shell_active(shell)) }))
     register(c, "edit.cut", "Cut", "Cmd+X", "Edit",
-        ui.command("Cut", "Cmd+X", || { session.cut_selected(session.shell_active(shell)) }))
+        ui.command("Cut", "", || { session.cut_selected(session.shell_active(shell)) }))
     register(c, "edit.paste", "Paste", "Cmd+V", "Edit",
-        ui.command("Paste", "Cmd+V", || { session.paste(session.shell_active(shell)) }))
+        ui.command("Paste", "", || { session.paste(session.shell_active(shell)) }))
     register(c, "edit.duplicate", "Duplicate", "Cmd+D", "Edit",
-        ui.command("Duplicate", "Cmd+D", || { session.duplicate_selected(session.shell_active(shell)) }))
+        ui.command("Duplicate", "", || { session.duplicate_selected(session.shell_active(shell)) }))
     register(c, "file.new_folder", "New Folder", "Cmd+Shift+N", "File",
-        ui.command("New Folder", "Cmd+Shift+N", || { session.new_folder(session.shell_active(shell)) }))
+        ui.command("New Folder", "", || { session.new_folder(session.shell_active(shell)) }))
     register(c, "file.trash", "Move to Trash", "Cmd+Backspace", "File",
-        ui.command("Move to Trash", "Cmd+Backspace", || { session.trash_selected(session.shell_active(shell)) }))
+        ui.command("Move to Trash", "", || { session.trash_selected(session.shell_active(shell)) }))
     register(c, "file.clear_parts", "Clear Unfinished Copies", "", "File",
         ui.command("Clear Unfinished Copies", "", || { session.clear_parts(session.shell_active(shell)) }))
     register(c, "file.delete", "Delete permanently", "Cmd+Option+Backspace", "File",
-        ui.command("Delete permanently", "Cmd+Option+Backspace", || {
+        ui.command("Delete permanently", "", || {
             ask_delete(session.shell_active(shell))
         }))
     register(c, "tools.rename", "Rename many…", "Cmd+Shift+R", "Tools",
-        ui.command("Rename many…", "Cmd+Shift+R", || { sheets.rename_sheet(session.shell_active(shell)) }))
+        ui.command("Rename many…", "", || { sheets.rename_sheet(session.shell_active(shell)) }))
     register(c, "tools.sync", "Synchronise folders…", "", "Tools",
         ui.command("Synchronise folders…", "", || { sheets.sync_sheet(shell) }))
     register(c, "tools.zip", "Compress to zip", "", "Tools",
@@ -2469,21 +2469,21 @@ declare_commands(c: *Config, shell: *session.Shell) {
     // Neither is in a menu: they mean something only in that window, whose
     // buttons say them.
     register(c, "compare.next", "Next Difference", "Alt+Down", "Compare",
-        ui.command("Next Difference", "Alt+Down", || { sheets.compare_step(shell, 1) }))
+        ui.command("Next Difference", "", || { sheets.compare_step(shell, 1) }))
     register(c, "compare.previous", "Previous Difference", "Alt+Up", "Compare",
-        ui.command("Previous Difference", "Alt+Up", || { sheets.compare_step(shell, -1) }))
+        ui.command("Previous Difference", "", || { sheets.compare_step(shell, -1) }))
     register(c, "nav.bookmark_group", "New Bookmark Group…", "", "Go",
         ui.command("New Bookmark Group…", "", || { begin_group_name(session.shell_active(shell)) }))
     register(c, "nav.bookmark", "Bookmark This Folder", "Cmd+B", "Go",
-        ui.command("Bookmark This Folder", "Cmd+B", || { session.bookmark_add(session.shell_active(shell)) }))
+        ui.command("Bookmark This Folder", "", || { session.bookmark_add(session.shell_active(shell)) }))
     register(c, "selection.save", "Save Selection…", "", "Selection",
         ui.command("Save Selection…", "", || { begin_pick_name(session.shell_active(shell), 0) }))
     register(c, "selection.forget", "Forget a Saved Selection…", "", "Selection",
         ui.command("Forget a Saved Selection…", "", || { begin_pick_name(session.shell_active(shell), 1) }))
     register(c, "stash.add", "Add to the Stash", "Cmd+E", "Selection",
-        ui.command("Add to the Stash", "Cmd+E", || { session.stash_add(session.shell_active(shell)) }))
+        ui.command("Add to the Stash", "", || { session.stash_add(session.shell_active(shell)) }))
     register(c, "stash.show", "Show or Hide the Stash", "Cmd+Shift+E", "Selection",
-        ui.command("Show or Hide the Stash", "Cmd+Shift+E", || { session.stash_show(session.shell_active(shell)) }))
+        ui.command("Show or Hide the Stash", "", || { session.stash_show(session.shell_active(shell)) }))
     register(c, "stash.take", "Take out of the Stash", "", "Selection",
         ui.command("Take out of the Stash", "", || { session.stash_take(session.shell_active(shell)) }))
     register(c, "stash.copy", "Copy the Stash Here", "", "Selection",
@@ -2493,9 +2493,9 @@ declare_commands(c: *Config, shell: *session.Shell) {
     register(c, "stash.clear", "Empty the Stash", "", "Selection",
         ui.command("Empty the Stash", "", || { session.stash_clear(session.shell_active(shell)) }))
     register(c, "edit.undo", "Undo", "Cmd+Z", "Edit",
-        ui.command("Undo", "Cmd+Z", || { session.undo_last(session.shell_active(shell)) }))
+        ui.command("Undo", "", || { session.undo_last(session.shell_active(shell)) }))
     register(c, "edit.redo", "Redo", "Cmd+Shift+Z", "Edit",
-        ui.command("Redo", "Cmd+Shift+Z", || { session.redo_last(session.shell_active(shell)) }))
+        ui.command("Redo", "", || { session.redo_last(session.shell_active(shell)) }))
     register(c, "file.job_pause", "Pause or resume the job", "", "File",
         ui.command("Pause or resume the job", "", || { session.job_pause(shell.shared) }))
     register(c, "file.job_stop", "Stop the job", "", "File",
@@ -2506,21 +2506,21 @@ declare_commands(c: *Config, shell: *session.Shell) {
     // off it: a key can only mean one thing, and the palette is the more
     // general of the two.
     register(c, "palette.open", "Command Palette…", "Cmd+Shift+P", "View",
-        ui.command("Command Palette…", "Cmd+Shift+P", || {
+        ui.command("Command Palette…", "", || {
             open_palette(c, shell)
         }))
     register(c, "view.toggle_preview", "Preview", "Cmd+Option+P", "View",
-        ui.command("Preview", "Cmd+Option+P", || {
+        ui.command("Preview", "", || {
             views.toggle_preview(session.shell_active(shell))
         }))
     register(c, "edit.tag", "Tag Selection…", "", "Edit",
         ui.command("Tag Selection…", "", || { begin_tag_name(session.shell_active(shell)) }))
     register(c, "edit.rename", "Rename", "F2", "Edit",
-        ui.command("Rename", "F2", || { begin_rename(session.shell_active(shell)) }))
+        ui.command("Rename", "", || { begin_rename(session.shell_active(shell)) }))
 
     // Search
     register(c, "search.open", "Find…", "Cmd+F", "Search",
-        ui.command("Find…", "Cmd+F", || { open_search_bar(session.shell_active(shell)) }))
+        ui.command("Find…", "", || { open_search_bar(session.shell_active(shell)) }))
     register(c, "search.stop", "Stop search", "", "Search",
         ui.command("Stop search", "", || { session.stop_search(session.shell_active(shell)) }))
     register(c, "search.close", "Close results", "", "Search",
@@ -2531,11 +2531,11 @@ declare_commands(c: *Config, shell: *session.Shell) {
 
     // Edit
     register(c, "edit.select_all", "Select all", "Cmd+A", "Edit",
-        ui.command("Select all", "Cmd+A", || { session.select_all(session.shell_active(shell)) }))
+        ui.command("Select all", "", || { session.select_all(session.shell_active(shell)) }))
     register(c, "edit.invert", "Invert selection", "Cmd+Shift+A", "Edit",
-        ui.command("Invert selection", "Cmd+Shift+A", || { session.invert_selection(session.shell_active(shell)) }))
+        ui.command("Invert selection", "", || { session.invert_selection(session.shell_active(shell)) }))
     register(c, "edit.clear_selection", "Clear selection", "Cmd+Shift+D", "Edit",
-        ui.command("Clear selection", "Cmd+Shift+D", || {
+        ui.command("Clear selection", "", || {
             session.clear_selection(session.shell_active(shell))
             session.refresh(session.shell_active(shell))
             session.set_status(session.shell_active(shell), session.status_text(session.shell_active(shell)))
@@ -2751,8 +2751,7 @@ register_user_actions(c: *Config, shell: *session.Shell) {
         // there. (The tab menu's `at = i` is the same caution, paid the
         // same way.)
         label = cm.label
-        accel = cm.accel
-        list.list_set(c.handles, i, ui.command(label, accel, || {
+        list.list_set(c.handles, i, ui.command(label, "", || {
             run_user_action(c, i, shell)
         }))
     }
@@ -3194,9 +3193,9 @@ build_keymap(c: *Config, shell: *session.Shell) {
         cm = c.cmds[i]
         h = cmd_handle(c, i)
         if h == null { continue }
-        if string.length(cm.accel) == 0 { continue }
+        // With no key of its own too, as the config may have one for it.
         ui.keymap_register(km, cm.id, h)
-        ui.keymap_bind(keys, cm.accel, cm.id)
+        if string.length(cm.accel) > 0 { ui.keymap_bind(keys, cm.accel, cm.id) }
     }
     // A key the config binds to one of those ids.
     for (i = 0; i < c.nkeys; i++) {
@@ -3210,32 +3209,13 @@ build_keymap(c: *Config, shell: *session.Shell) {
     ui.keymap_attach(km)
     for (i = 0; i < ui.keymap_count(keys); i++) {
         key = string.concat(ui.keymap_key_at(keys, i), "")
-        if pathname.windows() == 1 {
-            // Windows hears no Cmd and no Option. As it was written too, as
-            // that is how a spec presses it.
-            hear(shell, km, key, key)
-            plain = keynames.win_key(key, 0)
-            other = keynames.win_key(key, 1)
-            if string.length(plain) > 0 && string.equals(string.to_lower(plain), string.to_lower(key)) == 0 { hear(shell, km, plain, key) }
-            if string.length(other) > 0 { hear(shell, km, other, key) }
-            continue
-        }
-        if string.equals(ui.backend_name(), "gtk4") == 0 { hear(shell, km, key, key); continue }
-        // GTK has its own names for keys, and there Cmd is Ctrl to most
-        // people: the desktop has many of the Super ones. Both do.
-        super_ = keynames.gtk_key(key, "Super")
-        ctrl = keynames.gtk_key(key, "Control")
-        // As it was written too, where GTK cannot read it, as that is how a
-        // spec presses it. Never with an Option: that is read as without one.
-        if keynames.gtk_reads(key) == 0 && string.contains(string.to_lower(key), "option") == 0 { hear(shell, km, key, key) }
-        if string.length(super_) > 0 { hear(shell, km, super_, key) }
-        if string.length(ctrl) > 0 && string.equals(ctrl, super_) == 0 { hear(shell, km, ctrl, key) }
+        hear(shell, km, key)
     }
 }
 
-// Do what `key` is bound to when `combo`, the same in other words, is pressed.
-hear(shell: *session.Shell, km: ptr, combo: string, key: string) {
-    ui.shortcut_when(combo, || {
+// By itself, as each closure needs a `key` of its own.
+hear(shell: *session.Shell, km: ptr, key: string) {
+    ui.shortcut_when(key, || {
         if ui.keymap_command(km, key) == null { return 0 }
         return key_is_ours(shell, key, ui.keymap_lookup(km, key))
     }, || { _f = ui.keymap_fire(km, key) })
@@ -3267,7 +3247,7 @@ edits_text(key: string) -> int {
     low = string.to_lower(key)
     if string.equals(low, "backspace") == 1 || string.equals(low, "delete") == 1 { return 1 }
     if string.equals(low, "space") == 1 || string.length(low) == 1 { return 1 }
-    mods = string.contains(low, "cmd+") + string.contains(low, "alt+") + string.contains(low, "option+")
+    mods = string.contains(low, "cmd+") + string.contains(low, "ctrl+") + string.contains(low, "alt+") + string.contains(low, "option+")
     if mods == 0 { return 0 }
     ends = ["+a", "+c", "+v", "+x", "+z", "+backspace", "+delete",
         "+left", "+right", "+up", "+down", "+←", "+→", "+↑", "+↓"]

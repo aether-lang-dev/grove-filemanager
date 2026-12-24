@@ -24,7 +24,7 @@ A desktop file explorer for macOS, Linux and Windows, written in
   saved selections, and tags.
 - **A command palette** (Cmd+Shift+P) with every command in it by name.
 
-Where this says `Cmd`, use Ctrl on Linux and Windows.
+`Cmd` here is Ctrl on Linux and Windows.
 
 ## Build and run
 

@@ -191,7 +191,7 @@ panes_specs() {
             spec.assert_eq(g.len, 1, "one grid on the screen")
         }
         spec.it("the split key shows a second pane beside the first") callback {
-            fired = uidriver.window_key("Cmd+backslash")
+            fired = uidriver.window_key("Primary+backslash")
             spec.assert_true(fired == 1, "the key was handled")
             sleep(600)
             g = shown_grids()
@@ -232,7 +232,7 @@ panes_specs() {
             sleep(300)
             before_left = tab_count_between(0, bx)
             before_right = tab_count_between(bx, 4000)
-            uidriver.window_key("Cmd+T")
+            uidriver.window_key("Primary+T")
             sleep(600)
             spec.assert_eq(tab_count_between(bx, 4000), before_right + 1,
                 "the pane being looked at gained a tab")
@@ -261,7 +261,7 @@ panes_specs() {
             spec.assert_true(fs.exists(path) == 1, "the copy is on the disk (${path})")
         }
         spec.it("the split key puts it back to one pane") callback {
-            uidriver.window_key("Cmd+backslash")
+            uidriver.window_key("Primary+backslash")
             sleep(600)
             g = shown_grids()
             spec.assert_eq(g.len, 1, "one grid on the screen again")

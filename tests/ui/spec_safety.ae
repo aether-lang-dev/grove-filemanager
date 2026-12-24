@@ -12,6 +12,7 @@ import std.json
 import std.fs
 import std.os (os_getenv)
 import uidriver
+import keynames
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -130,8 +131,8 @@ safety_specs() {
     spec.describe(fw, "a clash") {
         spec.it("asks, and Skip leaves everything as it was") callback {
             pick("notes.txt")
-            uidriver.menu_activate_item("Copy  Cmd+C")
-            uidriver.menu_activate_item("Paste  Cmd+V")
+            uidriver.menu_activate_item("Copy  ${keynames.here("Cmd+C")}")
+            uidriver.menu_activate_item("Paste  ${keynames.here("Cmd+V")}")
             sleep(500)
             press("Skip")
             spec.assert_eq(up("Skip"), 0, "the sheet went away")
@@ -139,12 +140,12 @@ safety_specs() {
             spec.assert_eq(fs.exists(at("notes (1).txt")), 0, "and has no copy")
         }
         spec.it("asks the second time too") callback {
-            uidriver.menu_activate_item("Paste  Cmd+V")
+            uidriver.menu_activate_item("Paste  ${keynames.here("Cmd+V")}")
             sleep(500)
             press("Keep both")
             spec.assert_str_eq(body_of(at("notes (1).txt")), "hello", "beside it, this time")
             _s, _k, _m = fs.unlink(at("notes (1).txt"))
-            uidriver.window_key("Cmd+R")
+            uidriver.window_key("Primary+R")
             sleep(500)
         }
     }
@@ -152,7 +153,7 @@ safety_specs() {
     spec.describe(fw, "deleting for good") {
         spec.it("asks first, and Cancel deletes nothing") callback {
             pick("backup.tmp")
-            uidriver.menu_activate_item("Delete permanently  Cmd+Option+Backspace")
+            uidriver.menu_activate_item("Delete permanently  ${keynames.here("Cmd+Option+Backspace")}")
             sleep(500)
             spec.assert_eq(up("Delete backup.tmp permanently?"), 1, "it says what")
             spec.assert_eq(fs.exists(at("backup.tmp")), 1, "and has not done it yet")
@@ -161,7 +162,7 @@ safety_specs() {
             spec.assert_eq(fs.exists(at("backup.tmp")), 1, "and the file did not")
         }
         spec.it("deletes when told to") callback {
-            uidriver.menu_activate_item("Delete permanently  Cmd+Option+Backspace")
+            uidriver.menu_activate_item("Delete permanently  ${keynames.here("Cmd+Option+Backspace")}")
             sleep(500)
             press("Delete for good")
             spec.assert_eq(fs.exists(at("backup.tmp")), 0, "it is gone")
@@ -174,7 +175,7 @@ safety_specs() {
             spec.assert_true(string.length(trash) > 0, "a trash of the spec's own")
             if string.length(trash) == 0 { return }
             pick("data.log")
-            uidriver.menu_activate_item("Move to Trash  Cmd+Backspace")
+            uidriver.menu_activate_item("Move to Trash  ${keynames.here("Cmd+Backspace")}")
             sleep(500)
             spec.assert_eq(fs.exists(at("data.log")), 0, "gone from the folder")
             spec.assert_eq(fs.exists("${trash}/data.log"), 1, "and in the trash")

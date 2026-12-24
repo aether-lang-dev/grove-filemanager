@@ -8,6 +8,7 @@ import std.json
 import std.fs
 import std.os (os_getenv)
 import uidriver
+import keynames
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -335,7 +336,7 @@ right_file_specs() {
             pick("sub")
             filter("txt")
             spec.assert_eq(unseen("sub"), 1, "it is hidden")
-            uidriver.window_key("Cmd+Backspace")
+            uidriver.window_key("Primary+Backspace")
             sleep(500)
             for (i = 1; i <= 5; i++) { spec.assert_eq(fs.exists(at("with spaces/n${i}.txt")), 1, "nobody picked n${i}") }
             spec.assert_eq(fs.exists(at("with spaces/sub")), 1, "nor is what is hidden taken")
@@ -343,10 +344,10 @@ right_file_specs() {
             _s = seen("sub")
         }
         spec.it("a file in an opened folder of the tree is that file") callback {
-            uidriver.menu_activate_item("Expand to Next Depth  Cmd+Shift+]")
+            uidriver.menu_activate_item("Expand to Next Depth  ${keynames.here("Cmd+Shift+]")}")
             sleep(400)
             pick_ending("inner.txt")
-            uidriver.window_key("Cmd+Backspace")
+            uidriver.window_key("Primary+Backspace")
             spec.assert_eq(settled(at("with spaces/sub/inner.txt"), 0), 1, "it is the one that went")
             spec.assert_eq(fs.exists(at("with spaces/sub")), 1, "the folder is there")
             for (i = 1; i <= 5; i++) { spec.assert_eq(fs.exists(at("with spaces/n${i}.txt")), 1, "and n${i}") }
@@ -362,11 +363,11 @@ saved_specs() {
     fs.write(at("Pictures/p3.txt"), "3")
     spec.describe(fw, "a selection saved by name") {
         spec.it("is asked for a name, and kept in the state file") callback {
-            uidriver.menu_activate_item("Tree View  Cmd+Shift+O")
+            uidriver.menu_activate_item("Tree View  ${keynames.here("Cmd+Shift+O")}")
             press("grove-fixture")
             go_into("Pictures")
             filter("p1")
-            uidriver.menu_activate_item("Select all  Cmd+A")
+            uidriver.menu_activate_item("Select all  ${keynames.here("Cmd+A")}")
             uidriver.menu_activate_item("Save Selection…")
             commit(name_row_field("Save the selection as"), "Mine")
             spec.assert_eq(shown("Saved 1 item as Mine"), 1, "it says so")
@@ -379,7 +380,7 @@ saved_specs() {
             _d = seen("Documents")
             uidriver.menu_activate_item("Select “Mine”")
             spec.assert_eq(shown("Selected 1 again"), 1, "it says so")
-            uidriver.window_key("Cmd+Backspace")
+            uidriver.window_key("Primary+Backspace")
             spec.assert_eq(settled(at("Pictures/p1.txt"), 0), 1, "that file")
             spec.assert_eq(fs.exists(at("Pictures/p2.txt")), 1, "and no other")
             sleep(400)
@@ -402,7 +403,7 @@ others_specs() {
     fw = spec.init()
     spec.describe(fw, "the selection, while others change the folder") {
         spec.it("stays on the files that were picked") callback {
-            uidriver.window_key("Cmd+Shift+D")
+            uidriver.window_key("Primary+Shift+D")
             go_to_top()
             for (round = 0; round < 4; round++) {
                 pick("README.md")
@@ -423,7 +424,7 @@ others_specs() {
             for (i = 0; i < 4; i++) { fs.write(at("ab-${i}"), "1234567") }
             spec.assert_true(grid_up("ab-3") != 0, "the new ones are shown")
             sleep(500)
-            uidriver.window_key("Cmd+Backspace")
+            uidriver.window_key("Primary+Backspace")
             spec.assert_eq(settled(at("README.md"), 0), 1, "that file")
             l, _e = fs.list_dir(os_getenv("EXPLORER_START"))
             n = 0

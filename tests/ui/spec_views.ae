@@ -10,6 +10,7 @@ import std.spec
 import std.string
 import std.json
 import uidriver
+import keynames
 
 // ── Reading the window back ──────────────────────────────────────────
 
@@ -66,7 +67,7 @@ views_specs() {
 
     spec.describe(fw, "the flat view") {
         spec.it("the toggle is where it says it is") callback {
-            h = uidriver.menu_handle_with("Flat View  Cmd+Shift+F")
+            h = uidriver.menu_handle_with("Flat View  ${keynames.here("Cmd+Shift+F")}")
             spec.assert_true(h != 0, "the View menu carries it")
         }
         spec.it("one toggle gathers every file below into the one list") callback {
@@ -74,7 +75,7 @@ views_specs() {
             // subfolders are not.
             spec.assert_true(grid_cell("README.md") != 0, "the top is showing")
             spec.assert_true(grid_cell("letter.txt") == 0, "and a file below is not")
-            fired = uidriver.window_key("Cmd+Shift+F")
+            fired = uidriver.window_key("Primary+Shift+F")
             spec.assert_true(fired == 1, "the key was handled")
             _seen = wait_cell("letter.txt", 1)
             spec.assert_true(_seen == 1, "Documents' letter.txt is in the list now")
@@ -83,13 +84,13 @@ views_specs() {
             spec.assert_true(grid_cell("README.md") != 0, "the top is still there")
         }
         spec.it("the toggle takes them away again") callback {
-            uidriver.window_key("Cmd+Shift+F")
+            uidriver.window_key("Primary+Shift+F")
             _gone = wait_cell("letter.txt", 0)
             spec.assert_true(_gone == 1, "letter.txt is gone")
             spec.assert_true(grid_cell("README.md") != 0, "and the top is still there")
         }
         spec.it("the status counts the flat list, not the folder") callback {
-            uidriver.window_key("Cmd+Shift+F")
+            uidriver.window_key("Primary+Shift+F")
             sleep(600)
             v = all_widgets()
             big = 0
@@ -104,7 +105,7 @@ views_specs() {
                 json.json_free(v)
             }
             spec.assert_true(big == 1, "the count is the flat one")
-            uidriver.window_key("Cmd+Shift+F")
+            uidriver.window_key("Primary+Shift+F")
             sleep(400)
         }
     }
@@ -292,7 +293,7 @@ tree_specs() {
 
     spec.describe(fw, "tree-in-grid") {
         spec.it("the tree shows folders closed, with a mark that says so") callback {
-            uidriver.window_key("Cmd+Shift+O")
+            uidriver.window_key("Primary+Shift+O")
             sleep(600)
             t = grid_texts()
             spec.assert_true(has_text(t, "▸ Documents") == 1,
@@ -314,14 +315,14 @@ tree_specs() {
                 "and its child is beneath it")
         }
         spec.it("the depth key opens the next level everywhere") callback {
-            uidriver.window_key("Cmd+Shift+]")
+            uidriver.window_key("Primary+Shift+]")
             sleep(900)
             t = grid_texts()
             spec.assert_true(has_text(t, "holiday.png") == 1,
                 "Pictures' child is showing too")
         }
         spec.it("toggling the view takes the tree away") callback {
-            uidriver.window_key("Cmd+Shift+O")
+            uidriver.window_key("Primary+Shift+O")
             sleep(700)
             t = grid_texts()
             spec.assert_true(has_text(t, "▸") == 0 && has_text(t, "▾") == 0,
@@ -342,13 +343,13 @@ layout_specs() {
             // Flat on at the root, saved, then off. Going into a folder and
             // back out applies it again — "applied whenever you visit",
             // not "applied when it was saved".
-            uidriver.window_key("Cmd+Shift+F")
+            uidriver.window_key("Primary+Shift+F")
             sleep(600)
             spec.assert_true(grid_cell("letter.txt") != 0,
                 "flat: a file from below is showing at the root")
-            uidriver.window_key("Cmd+Shift+S")
+            uidriver.window_key("Primary+Shift+S")
             sleep(500)
-            uidriver.window_key("Cmd+Shift+F")
+            uidriver.window_key("Primary+Shift+F")
             sleep(600)
             spec.assert_true(grid_cell("letter.txt") == 0, "flat off: it is gone")
             id = grid_cell("Documents")
@@ -363,7 +364,7 @@ layout_specs() {
             spec.assert_true(grid_cell("letter.txt") != 0,
                 "and back at the root the saved layout is applied again")
             // Put the fixture back the way the next spec finds it.
-            uidriver.window_key("Cmd+Shift+F")
+            uidriver.window_key("Primary+Shift+F")
             sleep(500)
             uidriver.menu_activate_item("Clear Layout for This Folder")
             sleep(400)

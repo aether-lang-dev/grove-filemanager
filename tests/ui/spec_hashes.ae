@@ -7,6 +7,7 @@ import std.json
 import std.fs
 import std.os (os_getenv)
 import uidriver
+import keynames
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -178,7 +179,7 @@ dups_specs() {
             sleep(500)
             left = fs.exists(at("Documents/twin two.txt")) + fs.exists(at("with spaces/twin one.txt"))
             spec.assert_eq(left, 1, "one of the two is left")
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("Documents/twin two.txt"), 1), 1, "two")
             spec.assert_eq(settled(at("with spaces/twin one.txt"), 1), 1, "and one")
         }

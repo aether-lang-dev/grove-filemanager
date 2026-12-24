@@ -10,6 +10,7 @@ import std.json
 import std.fs
 import std.os (os_getenv)
 import uidriver
+import keynames
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -151,7 +152,7 @@ big(path: string, mb: int) {
 
 copy_in(name: string) {
     pick(name)
-    uidriver.menu_activate_item("Duplicate  Cmd+D")
+    uidriver.menu_activate_item("Duplicate  ${keynames.here("Cmd+D")}")
 }
 
 queue_specs() {
@@ -174,7 +175,7 @@ queue_specs() {
             spec.assert_eq(settled(at("dropped.txt"), 1), 1, "it is here")
             sleep(300)
             spec.assert_eq(fs.exists("${out}/dropped.txt"), 1, "and still there")
-            uidriver.menu_activate_item("Undo  Cmd+Z")
+            uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             spec.assert_eq(settled(at("dropped.txt"), 0), 1, "undo takes the copy away")
             _r = fs.remove_tree(out)
         }

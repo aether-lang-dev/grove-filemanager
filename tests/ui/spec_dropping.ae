@@ -334,15 +334,15 @@ one_pane() {
         }
         spec.it("a bookmark takes it into its folder, and undo brings it back") callback {
             go_into("Empty Folder")
-            uidriver.window_key("Cmd+B")
+            uidriver.window_key("Primary+B")
             sleep(300)
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+[")
             sleep(500)
             drag(left(), "notes.txt", button("Empty Folder"), 0)
             spec.assert_eq(settled(at("Empty Folder/notes.txt"), 1), 1, "it is there")
             spec.assert_eq(settled(at("notes.txt"), 0), 1, "and not here")
             sleep(300)
-            uidriver.window_key("Cmd+Z")
+            uidriver.window_key("Primary+Z")
             spec.assert_eq(settled(at("notes.txt"), 1), 1, "back again")
             spec.assert_eq(settled(at("Empty Folder/notes.txt"), 0), 1, "and gone from there")
             sleep(500)
@@ -383,18 +383,18 @@ one_pane() {
             sleep(300)
         }
         spec.it("a tab takes it to the folder it is on") callback {
-            uidriver.window_key("Cmd+T")
+            uidriver.window_key("Primary+T")
             sleep(600)
             press("grove-fixture")
             sleep(600)
             spec.assert_true(cell_in(left(), "blob0.bin") != 0, "the new tab is on the folder above")
             drag(left(), "blob0.bin", button("Pictures"), 0)
             spec.assert_eq(settled(at("Pictures/blob0.bin"), 1), 1, "to the other tab's")
-            uidriver.window_key("Cmd+W")
+            uidriver.window_key("Primary+W")
             sleep(500)
         }
         spec.it("a folder is not put inside itself") callback {
-            uidriver.window_key("Cmd+[")
+            uidriver.window_key("Primary+[")
             sleep(500)
             drag(left(), "Empty Folder", button("Empty Folder"), 0)
             spec.assert_eq(shown("cannot go inside itself"), 1, "it says so")
@@ -412,7 +412,7 @@ two_panes() {
     fw = spec.init()
     spec.describe(fw, "dropped on the other pane") {
         spec.it("goes to the folder that is showing there") callback {
-            uidriver.window_key("Cmd+backslash")
+            uidriver.window_key("Primary+backslash")
             sleep(800)
             g = shown_grids()
             spec.assert_eq(g.len, 2, "two panes")
