@@ -215,8 +215,9 @@ queue_specs() {
         }
         spec.it("nor when the window is closed on it") callback {
             copy_in("huge.bin")
+            // Paused before it had begun, there would be none.
+            for (i = 0; i < 300 && starts(dir, ".grove-part-") == 0; i++) { sleep(10) }
             uidriver.menu_activate_item("Pause or resume the job")
-            sleep(300)
             spec.assert_eq(starts(dir, ".grove-part-"), 1, "one file on the way")
             _st = uidriver.post_status("/shutdown")
             for (i = 0; i < 60; i++) {

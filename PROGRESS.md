@@ -1080,6 +1080,10 @@ Two older faults were found on the way:
 
 `spec_flowing` (3), `spec_wall` (11).
 
+On Windows with nobody logged on two of `spec_wall`'s are left out, the right
+click and the drag: the window is never shown, so no file is under a point. A
+picture of it there has the wall as it should be.
+
 ## Known shortfalls
 
 `GAPS.md` has every one, with the smallest API that would fix it. On screen:

@@ -6,8 +6,15 @@ import std.spec
 import std.string
 import std.json
 import std.fs
-import std.os (os_getenv)
+import std.os (os_getenv, platform)
 import uidriver
+
+// Windows shows no window of a program started over ssh with nobody logged on,
+// and then nothing is under the pointer and nothing has the focus.
+no_desktop() -> int {
+    if string.equals(platform(), "windows") == 0 { return 0 }
+    return 1 - uidriver.wait_body_contains("/windows", "\"mapped\":true", 20)
+}
 
 of(id: int, f: string) -> int { return uidriver.widget_int_field_by_id(id, f) }
 
@@ -202,7 +209,7 @@ main() {
         }
     }
     spec.describe(fw, "a file on the wall") {
-        spec.it("is picked by a right click on it") callback {
+        spec.it_when(1 - no_desktop(), "is picked by a right click on it", "no desktop to put the window on: log on to Windows") callback {
             g = grid()
             id = cell("file1.txt")
             x = of(id, "x") + 30 - of(g, "x")
@@ -210,7 +217,7 @@ main() {
             uidriver.post_ok("/widget/${boxed(g)}/secondary_click?x=${x}&y=${y}", "a right click")
             spec.assert_eq(picked("file1.txt"), 1, "it is the one the menu is about")
         }
-        spec.it("can be dragged into a folder") callback {
+        spec.it_when(1 - no_desktop(), "can be dragged into a folder", "no desktop to put the window on: log on to Windows") callback {
             g = grid()
             a = cell("file2.txt")
             b = cell("Documents")
