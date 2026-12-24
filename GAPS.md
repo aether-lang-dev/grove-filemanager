@@ -14,7 +14,7 @@ which is not in a release yet.
 
 - **The trash.** Nothing in `std.fs` puts a file in it or takes it out. Grove moves
   it there itself and remembers where from. So Finder's own Put Back does not know,
-  and a file on another volume cannot go. Wanted: `fs.trash(path)` and
+  and a file on another volume is copied to the home disk to go. Wanted: `fs.trash(path)` and
   `fs.trash_restore(id)`. There is a design in the pull request,
   `docs/design/fs-trash.md`.
 - **A file's date cannot be set.** A copy, and what comes out of a tar that is being
