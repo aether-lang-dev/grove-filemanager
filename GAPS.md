@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-25, against aether-ui `f37794e4` and Aether 0.1029.0.
+Looked at again on 2026-12-25, against aether-ui `3e36c250` and Aether 0.1029.0.
 
 ## Aether
 
@@ -52,12 +52,6 @@ Looked at again on 2026-12-25, against aether-ui `f37794e4` and Aether 0.1029.0.
   when it is used as one.
 
 ## aether-ui
-
-### Menus and keys
-
-- **On a Mac with no window up (`AETHER_UI_HEADLESS`), a grid that had the focus goes on
-  taking the arrows with a sheet up.** On Linux it no longer does. `sheet_show` puts the
-  focus elsewhere; without that, `spec_keys` fails on a Mac.
 
 ### Grids, tabs and panes
 

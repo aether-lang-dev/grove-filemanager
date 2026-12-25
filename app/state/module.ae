@@ -159,8 +159,7 @@ struct Shared {
     wait_rev: int          // the queue_rev they were drawn for
     sheet: int             // the sheet that is up, or 0: see sheet_show
     compare: ptr           // the comparison on the screen, or null
-    idle: ui.Widget        // a speck in the main window that holds the focus under a sheet
-    focus_was: ui.Widget
+    idle: ui.Widget        // a speck in the main window that holds the focus while a key is asked for
     viewer: ptr           // the picture that is up on its own, or null
     undos: ptr             // a list of *Job, the last thing done last
     redos: ptr             // the same, of what was undone
@@ -485,7 +484,6 @@ shared_new() -> *Shared {
     s.compare = null
     s.viewer = null
     s.idle = ui.NO_WIDGET
-    s.focus_was = ui.NO_WIDGET
     s.undos = list.list_new()
     s.previewed = ""
     s.preview_split = ui.NO_WIDGET
@@ -734,28 +732,14 @@ struct Shell {
 // Every sheet goes up and comes down through these two, so the keymap knows
 // there is one: keys are heard by the whole app, and Cmd+Backspace in a
 // sheet's field must not trash what is selected behind it.
-//
-// On a Mac with no window up, a grid that had the focus goes on taking the
-// arrows with a sheet up. It is made to let go, and has it back after.
 sheet_show(s: *Shared, sh: int) {
-    if s.sheet == 0 && s.idle != ui.NO_WIDGET {
-        s.focus_was = ui.focused_widget()
-        ui.set_focusable(s.idle, 1)
-        ui.focus(s.idle)
-    }
     s.sheet = sh
     ui.sheet_present(sh)
 }
 
 sheet_close(s: *Shared, sh: int) {
     // Another may have gone up from this one's button.
-    if s.sheet == sh {
-        s.sheet = 0
-        if s.idle != ui.NO_WIDGET {
-            if s.focus_was != ui.NO_WIDGET { ui.focus(s.focus_was) }
-            ui.set_focusable(s.idle, 0)
-        }
-    }
+    if s.sheet == sh { s.sheet = 0 }
     ui.sheet_dismiss(sh)
 }
 

@@ -53,7 +53,7 @@ NAME="$(basename "$SOURCE" .ae)"
 # tree was copied from another machine. With --if-changed, nothing is built when
 # the last build was of the same.
 MADE="$ROOT/build/.made_$NAME"
-now="$have $({ cksum < "$SOURCE"; cd "$ROOT"; find app build.sh ext/aether-ui/build.sh ext/aether-ui/ui ext/aether-ui/vg ext/aether-ui/backend ext/extra-cryptography -type f |
+now="$have $({ cksum < "$SOURCE"; cd "$ROOT"; find app build.sh ext/aether-ui/build.sh ext/aether-ui/ui ext/aether-ui/vg ext/aether-ui/vgcore ext/aether-ui/backend ext/extra-cryptography -type f |
     LC_ALL=C sort | tr '\n' '\0' | xargs -0 cksum; } | cksum)"
 if [ -n "$IF_CHANGED" ] && [ -x "$ROOT/build/$NAME" ] && [ "$(cat "$MADE" 2>/dev/null)" = "$now" ]; then exit 0; fi
 rm -f "$MADE"
