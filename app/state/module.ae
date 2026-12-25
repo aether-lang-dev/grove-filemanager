@@ -13,7 +13,7 @@ exports(
     Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
     selected_count, selection_size, cursor_row, selected_paths, entry_of,
     set_message, plural, set_status, status_text, count_visible, plural_l,
-    active_tab, tab_count, tab_active, tab_path_at, tab_name_at,
+    active_tab, tab_total, tab_active, tab_path_at, tab_name_at,
     tab_label_at, tab_can_close_at, tab_is_pinned_at, tab_is_locked_at,
     tab_is_frozen_at, tab_of_search, stash_up, tag_up, in_archive, keep_out, real_folder
 )
@@ -997,7 +997,7 @@ active_tab(a: *App) -> *tabs.Tab {
     return tabs.tabs_get(a.tabs, tabs.tabs_active(a.tabs))
 }
 
-tab_count(a: *App) -> int { return tabs.tabs_count(a.tabs) }
+tab_total(a: *App) -> int { return tabs.tabs_count(a.tabs) }
 
 tab_active(a: *App) -> int { return tabs.tabs_active(a.tabs) }
 

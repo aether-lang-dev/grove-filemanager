@@ -8,7 +8,7 @@ exports(
     save_layout, clear_layout, tab_put_away, tab_install, tab_take_out,
     tab_open, tab_close, tab_close_active, tab_close_others, tab_duplicate,
     tab_rename, tab_pin, tab_lock, tab_freeze, tab_goto, tab_next,
-    tab_prev, tab_reopen, tab_move, tab_sets_count, tab_sets_name,
+    tab_prev, tab_reopen, tab_shift, tab_sets_count, tab_sets_name,
     tab_sets_define, tab_sets_save, tab_sets_use, saved_search_count,
     saved_search_at, saved_search_add, saved_search_has,
     saved_search_label, saved_search_save, tab_save, memory_restore,
@@ -372,7 +372,7 @@ tab_reopen(a: *App) {
 }
 
 // Drag a tab to a new place in the strip.
-tab_move(a: *App, from: int, to: int) {
+tab_shift(a: *App, from: int, to: int) {
     tabs.tabs_move(a.tabs, from, to)
     a.shared.state_dirty = 1
     tab_save(a)

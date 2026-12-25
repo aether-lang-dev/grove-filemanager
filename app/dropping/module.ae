@@ -29,7 +29,7 @@ import looks
 import state (
     App, Shared, Shell, clear_selection, set_selected, is_selected,
     set_message, set_status, status_text, plural, selected_paths, entry_at,
-    stash_up, tab_path_at, tab_count, keep_out
+    stash_up, tab_path_at, tab_total, keep_out
 )
 import wall
 import listing (refresh)
@@ -115,7 +115,7 @@ spot_path(s: *Shared, p: *Spot) -> string {
         return keeping.shelf_path(s.bookmarks, p.i)
     }
     if p.kind == SPOT_TAB {
-        if p.i >= tab_count(p.owner) { return "" }
+        if p.i >= tab_total(p.owner) { return "" }
         return tab_path_at(p.owner, p.i)
     }
     return p.path

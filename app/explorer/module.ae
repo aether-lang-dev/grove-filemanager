@@ -1179,7 +1179,7 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
         // the children: it says where one would land and the app rebuilds
         // from its state, so a drag and a command are the one path.
         reorderable(each_parent(app.tab_strip)) callback |from: int, to: int| {
-            session.tab_move(app, from, to)
+            session.tab_shift(app, from, to)
         }
 
         // The pane's own bar: where you are, and the filter you are typing
@@ -2784,7 +2784,7 @@ declare_commands(c: *Config, shell: *session.Shell) {
         at = n
         register(c, "tab.goto${at}", "Tab ${at}", "Cmd+${at}", "Tab",
             ui.command("Tab ${at}", "", || {
-                if at <= session.tab_count(session.shell_active(shell)) { session.tab_goto(session.shell_active(shell), at - 1) }
+                if at <= session.tab_total(session.shell_active(shell)) { session.tab_goto(session.shell_active(shell), at - 1) }
             }))
     }
 

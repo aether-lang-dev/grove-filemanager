@@ -149,7 +149,7 @@ in_strip(v: ptr, w: ptr, y: int) -> int {
 
 // How many tabs are on the strip: the buttons in its row that are neither
 // the new-tab one nor a close.
-tab_count() -> int {
+tab_total() -> int {
     y = strip_y()
     if y < 0 { return 0 }
     v = all_widgets()
@@ -316,7 +316,7 @@ name_field_id() -> int {
 // frozen tab cannot be, and the cases that lock one put it back.
 close_down_to_one() {
     guard = 0
-    while tab_count() > 1 && guard < 30 {
+    while tab_total() > 1 && guard < 30 {
         guard = guard + 1
         y = strip_y()
         v = all_widgets()
@@ -358,7 +358,7 @@ opening() {
 
     spec.describe(fw, "opening tabs") {
         spec.it("the app opens with one tab, named for the folder") callback {
-            spec.assert_eq(tab_count(), 1, "one tab on the strip")
+            spec.assert_eq(tab_total(), 1, "one tab on the strip")
             spec.assert_true(tab_id_named("grove-fixture") != 0,
                 "and it is named for the folder that is open")
         }
@@ -366,28 +366,28 @@ opening() {
             fired = uidriver.window_key("Primary+T")
             spec.assert_true(fired == 1, "the key was handled")
             sleep(400)
-            spec.assert_eq(tab_count(), 2, "two tabs now")
+            spec.assert_eq(tab_total(), 2, "two tabs now")
         }
         spec.it("the ＋ button opens a tab too") callback {
             uidriver.click_widget(by_text(NEWTAB))
             sleep(400)
-            spec.assert_eq(tab_count(), 3, "three tabs now")
+            spec.assert_eq(tab_total(), 3, "three tabs now")
         }
         spec.it("a tab is closed by its ×") callback {
             spec.assert_true(close_of("grove-fixture") != 0, "the tab has a close")
             uidriver.click_widget(close_of("grove-fixture"))
             sleep(400)
-            spec.assert_eq(tab_count(), 2, "one went")
+            spec.assert_eq(tab_total(), 2, "one went")
             spec.assert_true(tab_id_named("grove-fixture") != 0, "and one is left")
         }
         spec.it("the last tab cannot be closed") callback {
             close_down_to_one()
-            spec.assert_eq(tab_count(), 1, "down to one")
+            spec.assert_eq(tab_total(), 1, "down to one")
             spec.assert_true(close_of("grove-fixture") == 0,
                 "and the last one has no close to click")
             _fired = uidriver.window_key("Primary+W")
             sleep(400)
-            spec.assert_eq(tab_count(), 1, "and Cmd+W closed nothing")
+            spec.assert_eq(tab_total(), 1, "and Cmd+W closed nothing")
         }
     }
     return spec.run_summary(fw)
@@ -401,7 +401,7 @@ switching() {
         spec.it("two tabs to begin with") callback {
             uidriver.click_widget(by_text(NEWTAB))
             sleep(400)
-            spec.assert_eq(tab_count(), 2, "the fixture in both of them")
+            spec.assert_eq(tab_total(), 2, "the fixture in both of them")
         }
         spec.it("going into a folder names the tab for it") callback {
             double_click_in_grid("Documents")
@@ -417,13 +417,13 @@ switching() {
                 "and the Documents tab is still there")
         }
         spec.it("Cmd-clicking a folder opens it BEHIND the one being looked at") callback {
-            before = tab_count()
+            before = tab_total()
             id = grid_cell("Pictures")
             spec.assert_true(id != 0, "Pictures is in the grid")
             // 8 is the command key, as modifiers() reads it.
             uidriver.click_widget_mods(id, 8)
             sleep(500)
-            spec.assert_eq(tab_count(), before + 1, "a tab was opened")
+            spec.assert_eq(tab_total(), before + 1, "a tab was opened")
             spec.assert_true(tab_id_named("Pictures") != 0, "named for the folder")
             spec.assert_true(grid_shows("README.md") == 1,
                 "and the screen did not move — the fixture is still up")
@@ -431,28 +431,28 @@ switching() {
         spec.it("Shift+Cmd-clicking a folder opens it IN FRONT") callback {
             // Pictures already has a tab from the case before, so this
             // must GO TO that tab rather than open a third one.
-            before = tab_count()
+            before = tab_total()
             id = grid_cell("Pictures")
             spec.assert_true(id != 0, "Pictures is in the grid")
             // 9 is shift and command together.
             uidriver.click_widget_mods(id, 9)
             sleep(600)
-            spec.assert_eq(tab_count(), before, "no third tab was opened")
+            spec.assert_eq(tab_total(), before, "no third tab was opened")
             spec.assert_true(grid_shows("holiday.png") == 1,
                 "and Pictures is on the screen now")
         }
         spec.it("Cmd+W closes the tab being looked at") callback {
-            n = tab_count()
+            n = tab_total()
             uidriver.window_key("Primary+W")
             sleep(500)
-            spec.assert_eq(tab_count(), n - 1, "the one on the screen went")
+            spec.assert_eq(tab_total(), n - 1, "the one on the screen went")
             spec.assert_true(tab_id_named("Pictures") == 0, "and it was Pictures")
         }
         spec.it("Cmd+Shift+T brings back the tab closed last") callback {
-            n = tab_count()
+            n = tab_total()
             uidriver.window_key("Primary+Shift+T")
             sleep(600)
-            spec.assert_eq(tab_count(), n + 1, "it came back")
+            spec.assert_eq(tab_total(), n + 1, "it came back")
             spec.assert_true(tab_id_named("Pictures") != 0, "by the name it had")
         }
     }
@@ -470,12 +470,12 @@ numbering() {
             // fixture and Documents, and the screen says which is which.
             close_down_to_one()
             back_to_fixture()
-            spec.assert_eq(tab_count(), 1, "one tab to begin with")
+            spec.assert_eq(tab_total(), 1, "one tab to begin with")
             id = grid_cell("Documents")
             spec.assert_true(id != 0, "Documents is in the grid")
             uidriver.click_widget_mods(id, 8)
             sleep(600)
-            spec.assert_eq(tab_count(), 2, "Documents opened behind it")
+            spec.assert_eq(tab_total(), 2, "Documents opened behind it")
             uidriver.window_key("Primary+2")
             sleep(600)
             spec.assert_true(grid_shows("letter.txt") == 1,
@@ -524,10 +524,10 @@ naming() {
                 "and still called that on the way back")
         }
         spec.it("a tab can be duplicated") callback {
-            n = tab_count()
+            n = tab_total()
             uidriver.menu_activate_item("Duplicate Tab")
             sleep(500)
-            spec.assert_eq(tab_count(), n + 1, "there is one more tab")
+            spec.assert_eq(tab_total(), n + 1, "there is one more tab")
             spec.assert_true(tab_id_named("Workstuff") != 0,
                 "and it is a copy of the one that was duplicated")
         }
@@ -540,7 +540,7 @@ naming() {
             spec.assert_true(id != 0, "Documents is in the grid")
             uidriver.click_widget_mods(id, 8)
             sleep(600)
-            spec.assert_eq(tab_count(), 2, "the fixture and Documents")
+            spec.assert_eq(tab_total(), 2, "the fixture and Documents")
             uidriver.menu_activate_item("Save These Tabs as a Set…")
             sleep(400)
             f = name_field_id()
@@ -552,10 +552,10 @@ naming() {
             // what is open rather than add to it.
             uidriver.click_widget(by_text(NEWTAB))
             sleep(500)
-            spec.assert_eq(tab_count(), 3, "three tabs open")
+            spec.assert_eq(tab_total(), 3, "three tabs open")
             uidriver.menu_activate_item("Set: Twoplus")
             sleep(800)
-            spec.assert_eq(tab_count(), 2, "the set put those two back")
+            spec.assert_eq(tab_total(), 2, "the set put those two back")
             spec.assert_true(grid_shows("README.md") == 1 || grid_shows("letter.txt") == 1,
                 "and one of them is on the screen")
         }
@@ -573,14 +573,14 @@ marks() {
             back_to_fixture()
             uidriver.click_widget(by_text(NEWTAB))
             sleep(400)
-            spec.assert_eq(tab_count(), 2, "two tabs to lock one of")
+            spec.assert_eq(tab_total(), 2, "two tabs to lock one of")
             uidriver.menu_activate_item("Lock Tab")
             sleep(400)
             spec.assert_eq(close_count(), 1, "one of them can no longer be closed")
-            n = tab_count()
+            n = tab_total()
             uidriver.window_key("Primary+W")
             sleep(500)
-            spec.assert_eq(tab_count(), n, "and Cmd+W closed nothing")
+            spec.assert_eq(tab_total(), n, "and Cmd+W closed nothing")
             uidriver.menu_activate_item("Lock Tab")
             sleep(400)
             spec.assert_eq(close_count(), 2, "unlocking brings the close back")
@@ -593,7 +593,7 @@ marks() {
             // either, and would make this case pass for the wrong reason.
             uidriver.click_widget(by_text(NEWTAB))
             sleep(400)
-            spec.assert_eq(tab_count(), 2, "two tabs")
+            spec.assert_eq(tab_total(), 2, "two tabs")
             spec.assert_eq(close_count(), 2, "and both can be closed")
             uidriver.menu_activate_item("Freeze Tab")
             sleep(400)
@@ -644,7 +644,7 @@ dragging() {
             spec.assert_true(id != 0, "Documents is in the grid")
             uidriver.click_widget_mods(id, 8)
             sleep(600)
-            spec.assert_eq(tab_count(), 2, "the fixture and Documents")
+            spec.assert_eq(tab_total(), 2, "the fixture and Documents")
             was = strip_order()
             spec.assert_true(was.len == 2, "two tabs, in this order")
             if was.len != 2 { return }
@@ -728,10 +728,10 @@ persisting() {
         }
         spec.it("a closed tab is remembered, so it can come back") callback {
             path = os_getenv("GROVE_STATE")
-            n = tab_count()
+            n = tab_total()
             uidriver.window_key("Primary+W")
             sleep(600)
-            spec.assert_eq(tab_count(), n - 1, "a tab went")
+            spec.assert_eq(tab_total(), n - 1, "a tab went")
             text, _r = fs.read(path)
             doc, _p = json.parse(text)
             if doc == null {
@@ -744,7 +744,7 @@ persisting() {
             json.json_free(doc)
             uidriver.window_key("Primary+Shift+T")
             sleep(600)
-            spec.assert_eq(tab_count(), n, "and it came back")
+            spec.assert_eq(tab_total(), n, "and it came back")
         }
     }
     return spec.run_summary(fw)
