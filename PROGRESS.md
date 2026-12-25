@@ -1462,3 +1462,24 @@ Specs: `spec_formula`, `spec_reckoning`, and more in `spec_renaming`, `spec_colu
 
 Specs: `spec_info`, `spec_particulars`, `spec_leaping`, `spec_dates`, and one more in
 `spec_keys`.
+
+## Files to and from other programs (2026-12-25)
+
+On aether-ui `f37794e4`.
+
+- **Files are dragged out of the window**, to any program that takes them: all that is
+  selected, when one of them is dragged. At the window's edge the drag becomes the
+  system's. Brought back within a minute it is let go as if it had never left: moved, or
+  copied with Option held. What is in an archive stays, being no file yet.
+- **A cut goes both ways.** What is cut here is cut for Explorer, Files or Dolphin, and
+  what they cut is moved here, once. Finder has no cut, and pastes a copy.
+- **Open With…** (File menu and right click): the programs of the machine, by typing part
+  of a name, with the one last used for that kind of file first and chosen. A name that is
+  in no list is tried as a program. They are found in a Mac's application folders, in
+  Linux's `.desktop` files that take a file, and in Windows' Start menu.
+- An action in the configuration can be of the kind `"app"`: `action("tools.edit", "Edit",
+  "", "app", "TextEdit")` opens each file that is selected.
+
+Specs: `spec_opening`, and more in `spec_menus`, `spec_apps` and `spec_dropping`. The driver
+only writes a drag down, so `tests/real_drag.sh` does one with a real pointer, on Linux:
+one file and then two onto another program's window, and one out and back onto a folder.

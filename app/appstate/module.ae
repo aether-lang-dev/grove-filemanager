@@ -82,6 +82,7 @@ struct Saved {
 
     // the multi-rename's presets, each a recipe as one line
     renames: string[]
+    openers: string[]      // "kind<TAB>id<TAB>name": the program a kind of file was last opened with
     encodings: string[]    // "ext<TAB>encoding": what text of a kind is read as
 
     // the bookmarks and the stash: label, path, label, path
@@ -129,6 +130,7 @@ saved_new() -> *Saved {
     s.searches = make([]string, 0)
     s.keys = make([]string, 0)
     s.renames = make([]string, 0)
+    s.openers = make([]string, 0)
     s.encodings = make([]string, 0)
     s.bookmarks = make([]string, 0)
     s.stash = make([]string, 0)
@@ -302,6 +304,7 @@ state_read(path: string) -> *Saved {
     s.tagged = read_strings(doc, "tagged")
     s.trashed = read_strings(doc, "trashed")
     s.renames = read_strings(doc, "renames")
+    s.openers = read_strings(doc, "openers")
     s.encodings = read_strings(doc, "encodings")
     s.bookmarks = read_strings(doc, "bookmarks")
     s.stash = read_strings(doc, "stash")
@@ -465,6 +468,11 @@ state_write(path: string, s: *Saved) -> string {
         _en = json.push(encs, json.str(s.encodings[i]))
     }
     _ens = json.set(root, "encodings", encs)
+    if s.openers.len > 0 {
+        withs = json.arr()
+        for (i = 0; i < s.openers.len; i++) { _ow = json.push(withs, json.str(s.openers[i])) }
+        _ows = json.set(root, "openers", withs)
+    }
     marks = json.arr()
     for (i = 0; i < s.bookmarks.len; i++) { _bm = json.push(marks, json.str(s.bookmarks[i])) }
     _bms = json.set(root, "bookmarks", marks)

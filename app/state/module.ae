@@ -261,6 +261,8 @@ struct Shared {
     // own takes the nearest ancestor's, which is what "inherited by its
     // subfolders" means without anyone having to save it forty times.
     layouts: ptr            // a std.map of path -> record
+    whole: ui.Widget       // everything in the window: outside it a drag is the system's
+    openers: ptr            // a map: a kind of file to what it was last opened with
     encodings: ptr          // a map: an extension to what its text is read as
     renames: ptr            // a list: the multi-rename's presets
 
@@ -561,6 +563,8 @@ shared_new() -> *Shared {
     s.s_older = 0
     s.layouts = map.map_new()
     s.renames = list.list_new()
+    s.whole = ui.NO_WIDGET
+    s.openers = map.map_new()
     s.encodings = map.map_new()
     s.bookmarks = keeping.shelf_new()
     s.stash = keeping.shelf_new()

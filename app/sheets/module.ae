@@ -5,11 +5,12 @@
 // step to undo. The working-out is in a module of its own beside this one,
 // with no window in it, which is where its rules are tested.
 
-exports(info_sheet, columns_sheet, rename_sheet, sync_sheet, pack_selected, unpack_selected,
+exports(info_sheet, with_sheet, open_all, columns_sheet, rename_sheet, sync_sheet, pack_selected, unpack_selected,
     dups_sheet, sums_sheet, verify_sheet, compare_sheet, compare_step)
 
 import std.string
 import std.list
+import std.map
 import std.fs
 import std.time
 import pathname
@@ -17,6 +18,7 @@ import ui
 import ui (vstack, hstack, text, btn, spacer, textfield, height, width, weight)
 import session
 import renaming
+import opening
 import particulars
 import summing
 import weighing
@@ -1502,4 +1504,118 @@ compare_style(s: *CompareSheet, r: int, c: int) -> string {
     }
     if c >= 2 { return "${style}; ${looks.cell_added(k)}" }
     return "${style}; ${looks.cell_blank(k)}"
+}
+
+// ── Open With ────────────────────────────────────────────────────────
+
+struct WithSheet {
+    app: *session.App
+    all: opening.Program[]
+    paths: string[]
+    kind: string           // what it is remembered by
+    last: string           // the id of the one used last
+    typed: string
+    fits: int[]            // those that show, as places in `all`
+    at: int                // the one that is chosen, a place in `fits`
+    grid: ptr
+    field: ui.Widget
+    line: ui.Widget
+}
+
+const WITH_WIDE = 420
+
+with_sheet(app: *session.App) {
+    if session.keep_out(app) == 1 { return }
+    paths = paths_array(session.selected_paths(app))
+    if paths.len == 0 { session.set_message(app, "Nothing is selected"); return }
+    s = heap.new(WithSheet)
+    s.app = app
+    s.kind = opening.kind_of(paths[0])
+    what = "${paths.len} files"
+    if paths.len == 1 { what = pathname.leaf(paths[0]) }
+    s.paths = paths
+    s.last = ""
+    s.typed = ""
+    s.at = 0
+    s.grid = null
+    s.line = ui.NO_WIDGET
+    s.all = opening.programs()
+    was, werr = map.get_string(app.shared.openers, s.kind)
+    if string.length(werr) == 0 && string.length(was) > 0 {
+        s.last = opening.last_id(was)
+        s.all = opening.programs_at(s.all, s.last, opening.last_name(was))
+    }
+    s.fits = opening.matching(s.all, "", s.last)
+
+    sh = ui.sheet_create("Open With", WITH_WIDE, 420)
+    body = vstack(8) {
+        text("Open ${what} with")
+        f = textfield("Part of its name, or a program") callback |v: string| {
+            s.typed = string.concat(v, "")
+            s.fits = opening.matching(s.all, s.typed, s.last)
+            s.at = 0
+            _n = ui.datagrid_set_rows(s.grid, s.fits.len)
+            _r = ui.datagrid_refresh(s.grid)
+        }
+        s.field = f
+        _s = ui.on_submit(f) callback |_now: string| { with_open(s, sh) }
+        g = ui.datagrid(s.fits.len, 1, 0, 0, 0) {
+            ui.cells() callback |r: int, _c: int| {
+                if r < 0 || r >= s.fits.len { return "" }
+                return s.all[s.fits[r]].name
+            }
+            ui.headers() callback |_c: int| { return "Program" }
+            ui.cell_style() callback |r: int, _c: int| {
+                if r == s.at && r < s.fits.len { return looks.cell_selected(s.app.shared.look) }
+                return looks.cell_plain(s.app.shared.look)
+            }
+            ui.on_cell_click() callback |r: int, _c: int| { with_choose(s, r) }
+            ui.on_cell_activate() callback |r: int, _c: int| { with_choose(s, r); with_open(s, sh) }
+            ui.on_cell_double_click() callback |r: int, _c: int| { with_choose(s, r); with_open(s, sh) }
+        }
+        _w0 = ui.datagrid_set_col_width(g, 0, WITH_WIDE - 40)
+        s.grid = g
+        hstack(8) {
+            height(34)
+            tl = text(" ")
+            s.line = tl
+            spacer()
+            btn("Cancel") callback { session.sheet_close(app.shared, sh) }
+            btn("Open") callback { with_open(s, sh) }
+        }
+    }
+    _in = ui.content_inset(body)
+    looks.dress(body, "ground")
+    looks.look_refresh(app.shared.look, body)
+    _lg = ui.datagrid_refresh(s.grid)
+    ui.sheet_set_body(sh, body)
+    session.sheet_show(app.shared, sh)
+    ui.focus(s.field)
+}
+
+with_choose(s: *WithSheet, r: int) {
+    if r < 0 || r >= s.fits.len { return }
+    s.at = r
+    _r = ui.datagrid_refresh(s.grid)
+}
+
+// What was typed and is in no list is a program all the same, if the system
+// can find it.
+with_open(s: *WithSheet, sh: int) {
+    p = opening.Program { name: string.trim(s.typed), id: string.trim(s.typed) }
+    if s.at < s.fits.len { p = s.all[s.fits[s.at]] }
+    if string.length(p.id) == 0 { return }
+    n = open_all(s.paths, p.id)
+    if n == 0 { ui.set_text(s.line, "${p.name} did not open it"); return }
+    map.map_put(s.app.shared.openers, s.kind, opening.last_pack(p))
+    session.tab_save(s.app)
+    session.sheet_close(s.app.shared, sh)
+    session.set_message(s.app, "Opened with ${p.name}")
+}
+
+// How many of these the program was asked to open.
+open_all(paths: string[], id: string) -> int {
+    n = 0
+    for (i = 0; i < paths.len; i++) { n = n + ui.open_with(pathname.theirs(paths[i]), id) }
+    return n
 }

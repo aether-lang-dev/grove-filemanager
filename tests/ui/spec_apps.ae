@@ -197,11 +197,21 @@ main() {
             spec.assert_eq(settled(at("from there.txt"), 1), 1, "here now")
             spec.assert_eq(fs.exists(at("Elsewhere/from there.txt")), 1, "and there still")
         }
+        spec.it("what another program cut is moved here, and is there to paste no more") callback {
+            _w = fs.write(at("Elsewhere/cut there.txt"), "x")
+            p = string.replace_all(pathname.theirs(at("Elsewhere/cut there.txt")), " ", "%20")
+            uidriver.post_ok("/clipboard/files?paths=${p}&cut=1", "a cut in another program")
+            uidriver.menu_activate_item(paste)
+            spec.assert_eq(settled(at("cut there.txt"), 1), 1, "here now")
+            spec.assert_eq(settled(at("Elsewhere/cut there.txt"), 0), 1, "and not there")
+            spec.assert_eq(string.contains(clip(), "cut there"), 0, "it is off the clipboard")
+        }
         spec.it("knows its own cut from another's copy") callback {
             sleep(300)
             pick("from there.txt")
             uidriver.menu_activate_item(cut)
             sleep(200)
+            spec.assert_str_eq(uidriver.get_body("/clipboard/files/cut"), "1", "another program is told it was cut")
             _w = uidriver.post_body("/widget/${grid_up("Empty Folder")}/click")
             uidriver.window_key("Return")
             sleep(500)

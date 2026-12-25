@@ -9,6 +9,9 @@
 // segment of the path, a folder's row, and the other pane. Files are moved,
 // or copied with Option (Alt) held, by the plans every other command uses.
 // Over anything else, letting go does nothing.
+//
+// Carried out of the window, it becomes the system's drag, for any program that
+// takes files. Brought back, it is let go here as if it had never left.
 
 exports(
     take_dropped,
@@ -19,6 +22,7 @@ exports(
 import std.fs
 import std.list
 import std.string
+import std.time
 import pathname
 import ui
 import model
@@ -68,6 +72,7 @@ struct Carry {
     y: int
     on: int                // 1 once it has moved enough to be a drag
     paths: ptr             // what is carried
+    left: long             // when it was carried out of the window, 0 if not
     // what is under the pointer
     to: int
     dest: string
@@ -130,6 +135,7 @@ carry_of(s: *Shared) -> *Carry {
     d.row = -1
     d.on = 0
     d.paths = list.list_new()
+    d.left = 0
     d.to = TO_NOTHING
     d.dest = ""
     d.box = ui.NO_WIDGET
@@ -155,6 +161,7 @@ carry(a: *App, phase: int, x: int, y: int) {
     if phase == 0 {
         unlight(d)
         d.from = a
+        d.left = 0
         d.on = 0
         d.x = x
         d.y = y
@@ -170,6 +177,7 @@ carry(a: *App, phase: int, x: int, y: int) {
         d.on = 1
     }
     gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(wall.grid_now(a)))
+    if phase == 1 && left_window(a, d, gx + d.x + x, gy + d.y + y) == 1 { return }
     look(a.shared, a, d, gx + d.x + x, gy + d.y + y)
     if phase == 1 {
         light(a.shared, d)
@@ -181,6 +189,60 @@ carry(a: *App, phase: int, x: int, y: int) {
     d.on = 0
     set_status(a, status_text(a))
     let_go(a, d)
+}
+
+// Over the edge, the system has it from there. What is in an archive is no file
+// yet, so it stays.
+left_window(a: *App, d: *Carry, x: int, y: int) -> int {
+    if a.shared.whole == ui.NO_WIDGET { return 0 }
+    wx, wy, ww, wh = ui.widget_rect(a.shared.whole)
+    if ww == 0 || (x >= wx && x < wx + ww && y >= wy && y < wy + wh) { return 0 }
+    n = list.list_size(d.paths)
+    out = make([]string, n)
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(d.paths, i)
+        if inside.is_inside(p) == 1 { return 0 }
+        out[i] = pathname.theirs(string.concat(p, ""))
+    }
+    // Windows calls back with the release, and with a drop here, before
+    // drag_files returns.
+    unlight(d)
+    d.row = -1
+    d.on = 0
+    d.left = time.now_ms()
+    set_status(a, status_text(a))
+    if ui.drag_files(out) == 0 { d.left = 0 }
+    return 1
+}
+
+// Are these what was carried out just now? The same files brought from another
+// program later on are not.
+const BACK_WITHIN = 60000
+
+came_back(d: *Carry, paths: ptr) -> int {
+    if d.left == 0 || d.from == null || time.now_ms() - d.left > BACK_WITHIN { return 0 }
+    n = list.list_size(paths)
+    if n == 0 || n != list.list_size(d.paths) { return 0 }
+    for (i = 0; i < n; i++) {
+        p, _e = list.get_string(paths, i)
+        found = 0
+        for (k = 0; k < n && found == 0; k++) {
+            q, _q = list.get_string(d.paths, k)
+            found = same_file(p, q)
+        }
+        if found == 0 { return 0 }
+    }
+    return 1
+}
+
+// A Mac may say /tmp of what is in /private/tmp.
+same_file(p: string, q: string) -> int {
+    if string.equals(p, q) == 1 { return 1 }
+    if string.equals(pathname.leaf(p), pathname.leaf(q)) == 0 { return 0 }
+    a, _k, a_err = pathname.real(p)
+    b, _j, b_err = pathname.real(q)
+    if string.length(a_err) > 0 || string.length(b_err) > 0 { return 0 }
+    return string.equals(a, b)
 }
 
 // What is carried. The listing may have changed since the press.
@@ -352,6 +414,14 @@ put_down(a: *App, d: *Carry, how: int) {
 // so on they go there, as what is carried from a listing does; anywhere else, or
 // when it is not said where (x is -1), in the pane that is in use.
 take_dropped(a: *App, paths: ptr, x: int, y: int) {
+    c = carry_of(a.shared)
+    if came_back(c, paths) == 1 {
+        c.left = 0
+        if x < 0 { return }
+        look(a.shared, c.from, c, x, y)
+        let_go(c.from, c)
+        return
+    }
     if x >= 0 {
         d = carry_of(a.shared)
         look(a.shared, null, d, x, y)

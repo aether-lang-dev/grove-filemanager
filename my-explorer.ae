@@ -67,11 +67,11 @@ main() {
                "terminal", "cd \${sel.dir}")
         action_when("tools.terminal", "none one", "", "")
 
-        // A program of the user's own: open the selection in TextEdit.
+        // An app by its name: the selection in TextEdit. (On Linux "gedit", say,
+        // and on Windows "notepad".)
         // Only for one file whose name ends .md or .txt — the wildcard
         // reads over every selected name.
-        action("tools.edit_md", "Edit in TextEdit", "", "program",
-               "open -a TextEdit \${sel.path}")
+        action("tools.edit_md", "Edit in TextEdit", "", "app", "TextEdit")
         action_when("tools.edit_md", "one", "file", "*.md")
 
         // One of the app's own, re-listed in the Actions menu under a

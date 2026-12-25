@@ -66,15 +66,19 @@ clip(a: *App, cut: int, did: string) {
     }
     s.cut = cut
     // A path in an archive means nothing to another program.
-    if in_archive(a) == 0 { _w = ui.clipboard_write_files(out) }
-    s.clip_seen = clip_files()
+    if in_archive(a) == 0 {
+        if cut == 1 { _c = ui.clipboard_cut_files(out) } else { _w = ui.clipboard_write_files(out) }
+    }
+    s.clip_seen = clip_there()
     set_message(a, "${did} ${n} item${plural(n)}")
 }
 
-// The files on the system's clipboard, a line each.
-clip_files() -> string {
+// The files on the system's clipboard, a line each, after one that says whether
+// they were cut: "1" when whoever pastes them is to move them.
+clip_there() -> string {
     files = ui.clipboard_read_files()
-    out = ""
+    out = "0\n"
+    if files.len > 0 && ui.clipboard_files_cut() == 1 { out = "1\n" }
     for (i = 0; i < files.len; i++) { out = "${out}${pathname.ours(files[i])}\n" }
     return out
 }
@@ -82,13 +86,13 @@ clip_files() -> string {
 // What was copied last is what a paste is of, here or in another program: when
 // the system's clipboard is not as Grove left it, it is what counts.
 clip_follow(s: *Shared) {
-    now = clip_files()
+    now = clip_there()
     if string.equals(now, s.clip_seen) == 1 { return }
     s.clip_seen = now
-    s.cut = 0
+    s.cut = string.starts_with(now, "1")
     list.list_clear(s.clipboard)
     lines = string.split(now, "\n")
-    for (i = 0; i < string.string_array_size(lines); i++) {
+    for (i = 1; i < string.string_array_size(lines); i++) {
         p = string.string_array_get(lines, i)
         if string.length(p) > 0 { list.list_add(s.clipboard, string.concat(p, "")) }
     }
@@ -135,6 +139,11 @@ release_batch(a: *App) {
         list.list_clear(a.shared.clipboard)
         a.shared.cut = 0
         a.shared.pending_cut = 0
+        // Nor is any other program to paste them, if they are there yet.
+        if string.equals(clip_there(), a.shared.clip_seen) == 1 && string.length(a.shared.clip_seen) > 2 {
+            _w = ui.clipboard_write("")
+            a.shared.clip_seen = clip_there()
+        }
     }
     queue_plan(a, p, 0, 0)
 }

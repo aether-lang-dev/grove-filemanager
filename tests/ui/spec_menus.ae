@@ -58,6 +58,25 @@ marks(label: string, want: int) -> int {
     return 0
 }
 
+all_widgets() -> ptr {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    return v
+}
+
+// The field with this placeholder.
+hinted(hint: string) -> int {
+    v = all_widgets()
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "textfield") == 0 { continue }
+        if string.equals(uidriver.field_str(w, "placeholder"), hint) == 0 { continue }
+        found = uidriver.field_int(w, "id")
+    }
+    json.json_free(v)
+    return found
+}
+
 main() {
     fw = spec.init()
     uidriver.wait_server()
@@ -105,6 +124,41 @@ main() {
             spec.assert_eq(marks(details, 1), 1, "the other is not")
             uidriver.window_key("Primary+backslash")
             spec.assert_eq(marks(panes, 0), 1, "one pane")
+        }
+    }
+    spec.describe(fw, "Open With") {
+        spec.it("opens it with what is typed, though that is in no list") callback {
+            uidriver.click_widget(file_in("notes.txt", 0))
+            sleep(300)
+            uidriver.menu_activate_item("Open With…")
+            sleep(400)
+            f = hinted("Part of its name, or a program")
+            spec.assert_true(f != 0, "the sheet is up")
+            uidriver.post_ok("/widget/${f}/set_text?v=my-own-editor", "type")
+            sleep(200)
+            uidriver.click_widget(uidriver.widget_id_last_of("button", "Open"))
+            sleep(300)
+            got = uidriver.opened_urls()
+            spec.assert_contains(got, "open_with:my-own-editor:", "by that")
+            spec.assert_contains(got, "notes.txt", "that file")
+            spec.assert_eq(hinted("Part of its name, or a program"), 0, "and the sheet is gone")
+        }
+        spec.it("offers it first the next time, for that kind of file") callback {
+            uidriver.menu_activate_item("Open With…")
+            sleep(400)
+            spec.assert_true(uidriver.widget_id_by_text("my-own-editor") != 0, "it is in the list")
+            uidriver.click_widget(uidriver.widget_id_last_of("button", "Open"))
+            sleep(300)
+            spec.assert_eq(uidriver.count_occurrences(uidriver.opened_urls(), "open_with:my-own-editor:"), 2, "and is the one that is chosen")
+        }
+        spec.it("and not for another") callback {
+            uidriver.click_widget(file_in("app.py", 0))
+            sleep(300)
+            uidriver.menu_activate_item("Open With…")
+            sleep(400)
+            spec.assert_eq(uidriver.widget_id_by_text("my-own-editor"), 0, "not in the list")
+            uidriver.click_widget(uidriver.widget_id_last_of("button", "Cancel"))
+            sleep(200)
         }
     }
     spec.describe(fw, "Show in Finder, or its like") {

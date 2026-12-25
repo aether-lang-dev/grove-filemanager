@@ -1,0 +1,83 @@
+// spec_opening — the programs a file can be opened with, as each system keeps
+// them, and which of them is offered first.
+
+import std.spec
+import std.fs
+import std.string
+import opening
+
+names(all: opening.Program[]) -> string {
+    out = ""
+    for (i = 0; i < all.len; i++) { out = "${out}${all[i].name};" }
+    return out
+}
+
+offered(all: opening.Program[], text: string, last: string) -> string {
+    fits = opening.matching(all, text, last)
+    out = ""
+    for (i = 0; i < fits.len; i++) { out = "${out}${all[fits[i]].name};" }
+    return out
+}
+
+main() {
+    fw = spec.init()
+    dir, _e = fs.make_temp_dir("", "grove-open")
+    spec.describe(fw, "the programs there are") {
+        spec.it("on a Mac are the apps in its folders, by name, a person's own once") callback {
+            fs.mkdir_p("${dir}/a/TextEdit.app")
+            fs.mkdir_p("${dir}/a/not one")
+            fs.mkdir_p("${dir}/b/blender.app")
+            fs.mkdir_p("${dir}/b/TextEdit.app")
+            all = opening.mac_programs(["${dir}/a", "${dir}/b", "${dir}/none"])
+            spec.assert_str_eq(names(all), "blender;TextEdit;", "in order")
+            spec.assert_str_eq(all[1].id, "${dir}/a/TextEdit.app", "the first of the two")
+        }
+        spec.it("on Linux are the .desktop files that take a file") callback {
+            fs.mkdir_p("${dir}/d")
+            _1 = fs.write("${dir}/d/org.gnome.gedit.desktop", "[Desktop Entry]\nType=Application\nName=Text Editor\nName[fr]=Éditeur\nExec=gedit %U\n[Desktop Action new]\nName=New Window\nExec=gedit\n")
+            _2 = fs.write("${dir}/d/clock.desktop", "[Desktop Entry]\nType=Application\nName=Clock\nExec=clock\n")
+            _3 = fs.write("${dir}/d/url.desktop", "[Desktop Entry]\nType=Application\nName=Handler\nNoDisplay=true\nExec=x %u\n")
+            _4 = fs.write("${dir}/d/readme.txt", "x")
+            all = opening.linux_programs(["${dir}/d"])
+            spec.assert_str_eq(names(all), "Text Editor;", "only the one")
+            spec.assert_str_eq(all[0].id, "org.gnome.gedit", "by its id")
+        }
+        spec.it("on Windows are the shortcuts of the Start menu, in its folders too") callback {
+            fs.mkdir_p("${dir}/s/Maker")
+            _1 = fs.write("${dir}/s/Firefox.lnk", "")
+            _2 = fs.write("${dir}/s/Maker/GIMP.lnk", "")
+            _3 = fs.write("${dir}/s/Maker/Uninstall GIMP.lnk", "")
+            all = opening.windows_programs(["${dir}/s"])
+            spec.assert_str_eq(names(all), "Firefox;GIMP;Notepad;Paint;", "and those it comes with")
+            spec.assert_str_eq(all[1].id, "${dir}/s/Maker/GIMP.lnk", "by its shortcut")
+        }
+    }
+    spec.describe(fw, "which is offered") {
+        spec.it("the last used first, then what starts so, then what has it") callback {
+            all = make([]opening.Program, 4)
+            all[0] = opening.Program { name: "Keynote", id: "k" }
+            all[1] = opening.Program { name: "Notes", id: "n" }
+            all[2] = opening.Program { name: "Pages", id: "p" }
+            all[3] = opening.Program { name: "Sticky Notes", id: "s" }
+            spec.assert_str_eq(offered(all, "", "p"), "Pages;Keynote;Notes;Sticky Notes;", "all of them")
+            spec.assert_str_eq(offered(all, " NOT", ""), "Notes;Keynote;Sticky Notes;", "by a part")
+            spec.assert_str_eq(offered(all, "not", "s"), "Sticky Notes;Notes;Keynote;", "and the last")
+            spec.assert_str_eq(offered(all, "zz", "s"), "", "none")
+        }
+        spec.it("one used last that is in no folder is in the list") callback {
+            all = make([]opening.Program, 1)
+            all[0] = opening.Program { name: "Pages", id: "p" }
+            kept = opening.last_pack(opening.Program { name: "vim", id: "/opt/vim" })
+            more = opening.programs_at(all, opening.last_id(kept), opening.last_name(kept))
+            spec.assert_str_eq(names(more), "vim;Pages;", "added")
+            spec.assert_eq(opening.programs_at(all, "p", "Pages").len, 1, "and not twice")
+        }
+        spec.it("a file is remembered by its extension, or its name with none") callback {
+            spec.assert_str_eq(opening.kind_of("/a/Photo.JPG"), "jpg", "either case")
+            spec.assert_str_eq(opening.kind_of("/a.b/Makefile"), "makefile", "no extension")
+            spec.assert_str_eq(opening.kind_of("/a/.profile"), ".profile", "a dot in front is not one")
+        }
+    }
+    _r = fs.remove_tree(dir)
+    return spec.run_summary(fw)
+}

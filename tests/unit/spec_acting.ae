@@ -167,7 +167,7 @@ main() {
         spec.it("on a file offers what can be done with one") callback {
             session.set_selected(a, row_named(a, "a.txt"), 1)
             spec.assert_str_eq(offered(c, sh, a, "file", 0),
-                "file.open file.show_there file.info | edit.cut edit.copy edit.duplicate file.link edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url | edit.rename edit.tag stash.add | tools.zip tools.targz tools.checksums | my.one | file.trash",
+                "file.open file.open_with file.show_there file.info | edit.cut edit.copy edit.duplicate file.link edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url | edit.rename edit.tag stash.add | tools.zip tools.targz tools.checksums | my.one | file.trash",
                 "no tab, no extracting, and one line between")
         }
         spec.it("offers more with a key held") callback {
@@ -182,7 +182,7 @@ main() {
             got = offered(c, sh, a, "file", 0)
             spec.assert_eq(string.contains(got, "tools.rename edit.tag"), 1, "rename many, and not one")
             spec.assert_eq(string.contains(got, "tools.compare"), 1, "two files")
-            spec.assert_eq(string.contains(got, "file.open"), 0, "which to open?")
+            spec.assert_eq(string.contains(got, "file.open "), 0, "which to open?")
             spec.assert_eq(string.contains(got, "my.one"), 0, "its own conditions")
             session.clear_selection(a)
         }
@@ -191,7 +191,7 @@ main() {
             spec.assert_true(string.starts_with(offered(c, sh, a, "file", 0), "file.open file.open_tab file.show_there file.info |") == 1, "a folder")
             session.clear_selection(a)
             session.set_selected(a, row_named(a, "pic.png"), 1)
-            spec.assert_true(string.starts_with(offered(c, sh, a, "file", 0), "file.open view.picture file.show_there file.info |") == 1, "a picture")
+            spec.assert_true(string.starts_with(offered(c, sh, a, "file", 0), "file.open file.open_with view.picture file.show_there file.info |") == 1, "a picture")
             session.clear_selection(a)
             session.set_selected(a, row_named(a, "z.zip"), 1)
             spec.assert_eq(string.contains(offered(c, sh, a, "file", 0), "tools.unpack tools.zip"), 1, "an archive")

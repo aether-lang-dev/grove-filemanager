@@ -57,6 +57,10 @@ dark, seven accents, or a theme of your own.
 - **Search** by name, contents, size and date, and keep the searches you repeat.
 - **Tags**, kept on the files themselves. Click one in the sidebar for every file that
   has it, in whatever folder.
+- **Get Info** (Cmd+I): the exact size, the dates, and permissions you can change and undo.
+- **Works with your other apps**: drag files out to them and in from them, copy or cut
+  here and paste there, and open a file with whichever program you choose. Grove
+  remembers it for that kind of file.
 - **The stash**: put files aside from many folders, then copy or move them together.
 
 ![Two versions of a Python file side by side, with what was added in green and what was changed in yellow](docs/compare.png)
@@ -75,8 +79,6 @@ meanwhile: reading, copying, searching and adding up are done beside it.
 Grove is young. Before you move in:
 
 - **There is no installer.** You build it, which is a few commands, below.
-- **Files cannot be dragged out to other apps**, such as Finder or a mail. They can be
-  copied here and pasted there, and dragged in.
 - **The trash is Grove's own affair.** It is the folder `.Trash` in your home, which is
   also the Mac's, but neither Finder's Put Back nor the Recycle Bin knows what Grove
   put there; Grove's Put Back does. A file on another disk is copied over to it.

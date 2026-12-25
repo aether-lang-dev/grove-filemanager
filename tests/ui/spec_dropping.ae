@@ -408,6 +408,30 @@ one_pane() {
             spec.assert_eq(shown("cannot go inside itself"), 1, "it says so")
             spec.assert_eq(fs.exists(at("Empty Folder")), 1, "and it is there")
         }
+        spec.it("carried out of the window it is the system's drag, of all that is selected") callback {
+            pick("file10.txt")
+            uidriver.click_widget_mods(cell_in(left(), "README.md"), 8)
+            sleep(300)
+            c = cell_in(left(), "README.md")
+            g = left()
+            uidriver.post_ok("/widget/${g}/drag?x=${field(c, "x") + 20 - field(g, "x")}&y=${field(c, "y") + 8 - field(g, "y")}&dx=5000&dy=0", "out of it")
+            sleep(300)
+            got = uidriver.opened_urls()
+            spec.assert_eq(uidriver.count_occurrences(got, "drag:"), 1, "one drag")
+            spec.assert_contains(got, "file10.txt", "the one")
+            spec.assert_contains(got, "README.md", "and the other")
+            spec.assert_eq(fs.exists(at("README.md")), 1, "and they are where they were")
+        }
+        spec.it("brought back it is let go as if it had not left: moved") callback {
+            row = grid_up("Documents")
+            uidriver.post_ok("/window/filedrop?paths=${at("file10.txt")}%0A${at("README.md")}&x=${field(row, "x") + 20}&y=${field(row, "y") + 8}", "on Documents")
+            spec.assert_eq(settled(at("Documents/README.md"), 1), 1, "in it")
+            spec.assert_eq(settled(at("README.md"), 0), 1, "and not here")
+            sleep(400)
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(settled(at("README.md"), 1), 1, "back")
+            sleep(500)
+        }
         spec.it("let go over nothing, nothing happens") callback {
             drag(left(), "file10.txt", cell_in(left(), "README.md"), 0)
             spec.assert_eq(fs.exists(at("file10.txt")), 1, "still here")

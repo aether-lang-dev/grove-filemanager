@@ -60,7 +60,8 @@ What is left, in the plan's order:
   the Selection menu, which goes to its folder if need be.
   **Files are dragged** onto the stash, a bookmark, a place or drive, the
   trash, a tab, a segment of the path, a folder's row or the other pane:
-  moved, or copied with Option held. **Bookmarks go in groups** that shut.
+  moved, or copied with Option held. Carried **out of the window** they go to
+  any program that takes files. **Bookmarks go in groups** that shut.
   Archives are read, made and extracted, which is what PROMPT.md asks;
   changing one in place is not in it.
 - **Step 12 — the job queue and operations panel** — done on 2026-12-24
@@ -73,6 +74,8 @@ What is left, in the plan's order:
   another volume. Files dropped in from other apps are copied into the pane
   in use. The folder on the screen is watched, and follows what others do.
   Closing the window on a job asks first, and ends it cleanly.
+- **Open With…** — the programs of the machine, with the one last used for that
+  kind of file first; or any other, by typing its name.
 - **File icons** — in front of every name, drawn here by kind, and large in
   the icon view. The system's own wait on the toolkit (GAPS.md).
 - **Thumbnails** — a picture is itself in the icons and the tiles, read off the
@@ -87,7 +90,7 @@ What is left, in the plan's order:
 - Sorting 100,000 names downwards takes three times as long as upwards (379 ms and
   121, on a worker): the composite key cannot run down a column of text.
 
-Suite on 2026-12-24: **381 unit specs and 327 window specs**, on a Mac.
+Suite on 2026-12-25: **387 unit specs and 333 window specs**, on a Mac.
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.

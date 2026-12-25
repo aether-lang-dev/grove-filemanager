@@ -963,6 +963,7 @@ run_explorer(c: *Config) {
             looks.dress(plainbar, "bar")
         }
         looks.dress(root, "ground")
+        app.shared.whole = root
         content_inset(root)
 
         // The hooks. The breadcrumb and the strip belong to a pane, so each
@@ -2517,6 +2518,7 @@ build_menu_bar(c: *Config, shell: *session.Shell) {
     add_item(filem, c, "file.new_folder")
     add_item(filem, c, "file.new_file")
     add_item(filem, c, "file.open")
+    add_item(filem, c, "file.open_with")
     add_item(filem, c, "file.open_tab")
     add_item(filem, c, "file.info")
     add_item(filem, c, "file.show_there")
@@ -2919,6 +2921,8 @@ declare_commands(c: *Config, shell: *session.Shell) {
 
     register(c, "file.open", "Open", "", "File",
         ui.command("Open", "", || { open_picked(session.shell_active(shell)) }))
+    register(c, "file.open_with", "Open With…", "", "File",
+        ui.command("Open With…", "", || { sheets.with_sheet(session.shell_active(shell)) }))
     register(c, "file.info", "Get Info…", "Cmd+I", "File",
         ui.command("Get Info…", "", || { sheets.info_sheet(session.shell_active(shell)) }))
     register(c, "file.open_tab", "Open in New Tab", "", "File",
@@ -3178,7 +3182,8 @@ cmd_ok(a: *session.App, cm: Cmd) -> int {
 
 // One of the user's own actions, run on what is selected: the argument's
 // templates filled (see `acting`), then the kind does what it says. "terminal"
-// opens a terminal with it; anything else — "program" — is a command line run
+// opens a terminal with it; "app" opens every one that is selected with the
+// program it names ("TextEdit", "gedit", "notepad"); anything else — "program" — is a command line run
 // through the shell.
 //
 // Its conditions are asked again here: a key, the palette and the Tools menu
@@ -3193,6 +3198,10 @@ run_user_action(c: *Config, at: int, shell: *session.Shell) {
     }
     // A path in an archive means nothing to another program.
     if string.contains(cm.arg, "\${sel.") == 1 && session.keep_out(a) == 1 { return }
+    if string.equals(cm.kind, "app") == 1 {
+        if session.keep_out(a) == 1 { return }
+        if session.selected_count(a) == 0 { session.set_message(a, "${cm.label}: nothing is selected"); return }
+    }
     // What it is for is settled now: the listing may move under a question.
     paths = list.list_new()
     sel = session.selected_paths(a)
@@ -3212,6 +3221,16 @@ run_user_action(c: *Config, at: int, shell: *session.Shell) {
 // be reported is that it started.
 start_action(c: *Config, at: int, a: *session.App, paths: ptr, dir: string, answer: string) {
     cm = c.cmds[at]
+    if string.equals(cm.kind, "app") == 1 {
+        files = make([]string, list.list_size(paths))
+        for (i = 0; i < files.len; i++) {
+            p, _e = list.get_string(paths, i)
+            files[i] = string.concat(p, "")
+        }
+        if sheets.open_all(files, cm.arg) == 0 { session.set_message(a, "${cm.arg} could not be opened") }
+        else { session.set_message(a, "Opened with ${cm.arg}") }
+        return
+    }
     line = acting.command_for(cm.arg, paths, dir, cm.each, answer, acting.shell_here())
     err = ""
     if string.equals(cm.kind, "terminal") == 1 {
@@ -3316,7 +3335,7 @@ register_user_actions(c: *Config, shell: *session.Shell) {
 
 // ── The right click ──────────────────────────────────────────────────
 
-const RIGHT_FILE = "file.open file.open_tab view.picture file.reveal file.show_there file.info pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url | edit.rename tools.rename edit.tag edit.untag stash.add stash.take | tools.unpack tools.zip tools.targz tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
+const RIGHT_FILE = "file.open file.open_with file.open_tab view.picture file.reveal file.show_there file.info pane.send_across | edit.cut edit.copy edit.duplicate file.link edit.copy_path edit.copy_name edit.copy_quoted edit.copy_url | edit.rename tools.rename edit.tag edit.untag stash.add stash.take | tools.unpack tools.zip tools.targz tools.compare tools.checksums | pane.copy_over pane.move_over | actions | file.put_back file.trash file.delete"
 const RIGHT_FOLDER = "file.new_folder file.new_file edit.paste | edit.select_all view.toggle_hidden nav.reload | nav.bookmark edit.copy_path file.show_there file.info | actions"
 const RIGHT_TAB = "tab.new tab.duplicate | tab.rename tab.pin tab.lock tab.freeze | tab.close tab.close_others tab.reopen"
 
@@ -3336,6 +3355,7 @@ suits(shell: *session.Shell, a: *session.App, id: string) -> int {
     if string.equals(id, "tools.unpack") == 1 {
         if n != 1 || k == model.KIND_DIR || goes_into(a) == 0 { return 0 }
     }
+    if string.equals(id, "file.open_with") == 1 && (n == 0 || k == model.KIND_DIR) { return 0 }
     if string.equals(id, "file.reveal") == 1 && (n != 1 || nowhere == 0) { return 0 }
     if string.equals(id, "view.picture") == 1 {
         if n != 1 || viewer.looks_like_image(first_picked(a)) == 0 { return 0 }

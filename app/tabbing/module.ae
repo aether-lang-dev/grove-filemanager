@@ -568,6 +568,14 @@ tab_save(a: *App) {
         s.encodings[i] = "${ek}	${ev}"
     }
     map.map_keys_free(ekeys)
+    okeys, _oke = map.keys(a.shared.openers)
+    s.openers = make([]string, map.keys_size(okeys))
+    for (i = 0; i < s.openers.len; i++) {
+        ok = map.keys_get(okeys, i)
+        ov, _ove = map.get_string(a.shared.openers, ok)
+        s.openers[i] = "${ok}\t${ov}"
+    }
+    map.map_keys_free(okeys)
     lkeys, _lke = map.keys(a.shared.layouts)
     s.layouts = make([]string, nl)
     for (i = 0; i < nl && i < map.keys_size(lkeys); i++) {
@@ -700,6 +708,13 @@ memory_restore(a: *App) {
     // not the config's, which were defined before this ran.
     for (i = 0; i < saved.renames.len; i++) {
         list.list_add(a.shared.renames, saved.renames[i])
+    }
+    for (i = 0; i < saved.openers.len; i++) {
+        with = saved.openers[i]
+        cut = string.index_of(with, "\t")
+        if cut <= 0 { continue }
+        map.map_put(a.shared.openers, string.substring(with, 0, cut),
+            string.substring(with, cut + 1, string.length(with)))
     }
     for (i = 0; i < saved.encodings.len; i++) {
         pair = saved.encodings[i]

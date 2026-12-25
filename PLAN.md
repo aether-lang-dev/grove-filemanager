@@ -259,9 +259,6 @@ Found while planning; check each again, the toolkit moves fast:
 - **Move to trash** and restore: not in `std.fs` or aether-ui. On macOS it
   is an AppKit call, on Linux the freedesktop trash spec (implementable in
   Aether over `std.fs`), on Windows a shell call.
-- **Dragging files out** to other apps, and **files on the clipboard**
-  (copy in the app, paste in Finder): `on_file_drop` takes files in; nothing
-  sends them out.
 - **Extended attributes** (where tags could live on disk): none in `std.fs`;
   keep tags in the app's own state keyed by path, updated by the app's own
   moves and renames.

@@ -148,7 +148,7 @@ main() {
         spec.it("on a file selects it, and offers what can be done with it") callback {
             m = right_on(box, "notes.txt")
             t = menu_text(m)
-            spec.assert_contains(t, "\"items\":[\"Open\",\"Show in ", "opening first")
+            spec.assert_contains(t, "\"items\":[\"Open\",\"Open With…\",\"Show in ", "opening first")
             spec.assert_contains(t, "\"Rename  F2\"", "with the keys")
             spec.assert_contains(menu_text(sub_of(m, "Keep")), "Keep a Dated Copy", "the person's own, in the menu they said")
             spec.assert_contains(t, "Move to Trash", "and the trash")
