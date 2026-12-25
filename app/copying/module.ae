@@ -311,6 +311,9 @@ file_step(c: *Copier, i: int) {
         _n, _k, err = fs.copy(s.src, c.part)
         if string.length(err) != 0 { fail(c, fs_why(s.src, err)); return }
         if sound(c, s) == 0 { return }
+        // Windows' own copy takes the permissions and the attributes along,
+        // and to set them again there is a fifth of the time.
+        if pathname.windows() == 0 { as_it_was(c, s) }
         c.done = c.done + s.size
         into_place(c, i)
         return
@@ -346,6 +349,7 @@ file_step(c: *Copier, i: int) {
     c.to = null
     if string.length(cerr) != 0 { fail(c, fs_why(s.dst, cerr)); return }
     if sound(c, s) == 0 { return }
+    as_it_was(c, s)
     into_place(c, i)
 }
 
@@ -364,10 +368,14 @@ sound(c: *Copier, s: Step) -> int {
         fail(c, "${pathname.leaf(s.src)} changed while it was being copied")
         return 0
     }
+    return 1
+}
+
+// The attributes and the permissions of what it is a copy of.
+as_it_was(c: *Copier, s: Step) {
     _n, _k, _e = fs.chmod(c.part, 384)
     attrs(s.src, c.part)
     _n2, _k3, _e2 = fs.chmod(c.part, s.mode & MODE_ALL)
-    return 1
 }
 
 // The extended attributes, the tags among them. The system's copy leaves
