@@ -160,6 +160,7 @@ struct Shared {
     sheet: int             // the sheet that is up, or 0: see sheet_show
     compare: ptr           // the comparison on the screen, or null
     idle: ui.Widget        // a speck in the main window that holds the focus while a key is asked for
+    focus_was: ui.Widget   // what had it before a sheet went up
     viewer: ptr           // the picture that is up on its own, or null
     undos: ptr             // a list of *Job, the last thing done last
     redos: ptr             // the same, of what was undone
@@ -484,6 +485,7 @@ shared_new() -> *Shared {
     s.compare = null
     s.viewer = null
     s.idle = ui.NO_WIDGET
+    s.focus_was = ui.NO_WIDGET
     s.undos = list.list_new()
     s.previewed = ""
     s.preview_split = ui.NO_WIDGET
@@ -732,15 +734,21 @@ struct Shell {
 // Every sheet goes up and comes down through these two, so the keymap knows
 // there is one: keys are heard by the whole app, and Cmd+Backspace in a
 // sheet's field must not trash what is selected behind it.
+//
+// What had the focus has it again after: Windows gives it to nothing when the
+// window that had it goes, and the arrows would do nothing in the list.
 sheet_show(s: *Shared, sh: int) {
+    if s.sheet == 0 { s.focus_was = ui.focused_widget() }
     s.sheet = sh
     ui.sheet_present(sh)
 }
 
 sheet_close(s: *Shared, sh: int) {
     // Another may have gone up from this one's button.
-    if s.sheet == sh { s.sheet = 0 }
+    last = 0
+    if s.sheet == sh { s.sheet = 0; last = 1 }
     ui.sheet_dismiss(sh)
+    if last == 1 && s.focus_was != ui.NO_WIDGET { ui.focus(s.focus_was) }
 }
 
 row_at(a: *App, r: int) -> model.Row {
