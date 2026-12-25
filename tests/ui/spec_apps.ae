@@ -124,7 +124,12 @@ says(t: string) -> int { return uidriver.wait_body_contains("/widgets", t, 40) }
 clip() -> string { return uidriver.get_body("/clipboard/files") }
 
 // A copy that is going on when the window is told to close.
-const MANY = 6000
+// Enough that a job of them lasts, and no more: Windows is some fifty times
+// slower than a Mac at a small file.
+many_files() -> int {
+    if pathname.windows() == 1 { return 1000 }
+    return 6000
+}
 
 // Wait for the job's panel to be up (1), which is a moment after it has begun, or
 // gone (0), which is when it is over.
@@ -242,7 +247,7 @@ main() {
     spec.describe(fw, "closing the window") {
         spec.it("is asked about while files are being written") callback {
             fs.mkdir_p(at("Elsewhere/many"))
-            for (i = 0; i < MANY; i++) { _w = fs.write(at("Elsewhere/many/f${i}"), "x") }
+            for (i = 0; i < many_files(); i++) { _w = fs.write(at("Elsewhere/many/f${i}"), "x") }
             uidriver.window_key("Primary+R")
             sleep(500)
             pick("Elsewhere")
@@ -257,6 +262,7 @@ main() {
             sleep(300)
             spec.assert_true(uidriver.widget_id_by_text("notes.txt") > 0, "and is still here")
             uidriver.menu_activate_item("Pause or resume the job")
+            for (i = 0; i < 6 && panel(0) == 0; i++) { }
             spec.assert_eq(panel(0), 1, "the job ends")
             uidriver.post_ok("/window/1/close", "once it is done")
             for (i = 0; i < 50 && string.contains(uidriver.get_body("/windows"), "\"live\":true") == 1; i++) { sleep(100) }

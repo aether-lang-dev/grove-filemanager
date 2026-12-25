@@ -90,7 +90,7 @@ What is left, in the plan's order:
 - Sorting 100,000 names downwards takes three times as long as upwards (379 ms and
   121, on a worker): the composite key cannot run down a column of text.
 
-Suite on 2026-12-25: **387 unit specs and 333 window specs**, on a Mac.
+Suite on 2026-12-25: **387 unit specs and 334 window specs**, on a Mac.
 `./run_tests.sh` runs both; `./run_tests.sh unit|ui` one half.
 `tools/shot.sh <name>` screenshots the real window, light and dark, into
 `shots/`.

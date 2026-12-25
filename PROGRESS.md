@@ -1483,3 +1483,7 @@ On aether-ui `f37794e4`.
 Specs: `spec_opening`, and more in `spec_menus`, `spec_apps` and `spec_dropping`. The driver
 only writes a drag down, so `tests/real_drag.sh` does one with a real pointer, on Linux:
 one file and then two onto another program's window, and one out and back onto a folder.
+
+Small files are copied in about four fifths of the time on Windows: its own copy brings the
+permissions and the attributes along, and Grove set them again. Most of what is left is
+that copy, at 4 ms a file, and the rename that puts it in its place.

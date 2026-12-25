@@ -10,6 +10,7 @@ import std.fs
 import std.os (os_getenv)
 import uidriver
 import keynames
+import pathname
 
 all_widgets() -> ptr {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -121,7 +122,12 @@ up(t: string) -> int {
 }
 
 
-const MANY = 6000
+// Enough that a job of them lasts, and no more: Windows is some fifty times
+// slower than a Mac at a small file.
+many_files() -> int {
+    if pathname.windows() == 1 { return 1000 }
+    return 6000
+}
 
 count_in(dir: string) -> int {
     lst, _e = fs.list_dir(dir)
@@ -256,7 +262,7 @@ queue_specs() {
     fw = spec.init()
     many = at("Empty Folder")
     to = at("with spaces")
-    for (i = 0; i < MANY; i++) { fs.write("${many}/n${i}.txt", "x") }
+    for (i = 0; i < many_files(); i++) { fs.write("${many}/n${i}.txt", "x") }
 
     spec.describe(fw, "a long job") {
         spec.it("leaves the window answering: it can be paused as soon as it starts") callback {
@@ -274,7 +280,7 @@ queue_specs() {
             sleep(300)
             one = count_in(to)
             // None yet, on a busy machine: it was still being planned.
-            spec.assert_true(one < MANY, "not all of the way (${one})")
+            spec.assert_true(one < many_files(), "not all of the way (${one})")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Paused. ", 20), 1, "and says it is paused")
             quiet()
             spec.assert_eq(count_in(to), one, "nothing is written while it is paused")
@@ -295,21 +301,21 @@ queue_specs() {
                 quiet()
                 two = count_in(to)
             }
-            spec.assert_true(two >= one + 2 && two < MANY, "some more (${one}, then ${two})")
+            spec.assert_true(two >= one + 2 && two < many_files(), "some more (${one}, then ${two})")
         }
         spec.it("stops when told, and undo takes back what it did") callback {
             uidriver.click_widget(uidriver.widget_id_by_text("Stop job"))
             sleep(500)
             spec.assert_eq(panel(0), 1, "the panel goes")
             got = count_in(to)
-            spec.assert_true(got > 0 && got < MANY, "part of the way (${got})")
+            spec.assert_true(got > 0 && got < many_files(), "part of the way (${got})")
             uidriver.menu_activate_item("Undo  ${keynames.here("Cmd+Z")}")
             for (i = 0; i < 200; i++) {
                 if count_in(to) == 0 { break }
                 sleep(50)
             }
             spec.assert_eq(count_in(to), 0, "every one of them")
-            spec.assert_eq(count_in(many), MANY, "and no original")
+            spec.assert_eq(count_in(many), many_files(), "and no original")
         }
     }
     return spec.run_summary(fw)

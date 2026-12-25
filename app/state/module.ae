@@ -735,9 +735,8 @@ struct Shell {
 // there is one: keys are heard by the whole app, and Cmd+Backspace in a
 // sheet's field must not trash what is selected behind it.
 //
-// The toolkit answers what has the focus for the main window alone, so a grid
-// that had it goes on taking the arrows with a sheet up. It is made to let
-// go, and has it back after.
+// On a Mac with no window up, a grid that had the focus goes on taking the
+// arrows with a sheet up. It is made to let go, and has it back after.
 sheet_show(s: *Shared, sh: int) {
     if s.sheet == 0 && s.idle != ui.NO_WIDGET {
         s.focus_was = ui.focused_widget()

@@ -108,6 +108,19 @@ main() {
             spec.assert_str_eq(on_row(), last, "or below the last")
             spec.assert_true(string.equals(first, last) == 0, "and they are two")
         }
+        spec.it("but not while a sheet is up, and again once it is gone") callback {
+            pick("file1.txt")
+            key("Primary%2BI")
+            sleep(400)
+            close = uidriver.widget_id_last_of("button", "Close")
+            spec.assert_true(close != 0, "the sheet is up")
+            key("Down")
+            key("Down")
+            uidriver.click_widget(close)
+            sleep(300)
+            key("Down")
+            spec.assert_str_eq(on_row(), "file2.txt", "only the one that came after")
+        }
         spec.it("past the headings of groups") callback {
             uidriver.menu_activate_item("Group by kind")
             sleep(300)

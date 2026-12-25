@@ -55,8 +55,9 @@ Looked at again on 2026-12-25, against aether-ui `f37794e4` and Aether 0.1029.0.
 
 ### Menus and keys
 
-- **`focused_widget` is only about the main window.** With a sheet up, a grid that had
-  the focus goes on taking the arrows; `sheet_show` puts the focus elsewhere.
+- **On a Mac with no window up (`AETHER_UI_HEADLESS`), a grid that had the focus goes on
+  taking the arrows with a sheet up.** On Linux it no longer does. `sheet_show` puts the
+  focus elsewhere; without that, `spec_keys` fails on a Mac.
 
 ### Grids, tabs and panes
 
