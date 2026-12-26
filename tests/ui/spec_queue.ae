@@ -186,6 +186,8 @@ queue_specs() {
             big(at("huge.bin"), 2048)
             spec.assert_true(grid_up_long("huge.bin") != 0, "it turned up")
             copy_in("huge.bin")
+            // Paused before it has begun, it has nothing on the way.
+            for (i = 0; i < 300 && starts(dir, ".grove-part-") == 0; i++) { sleep(10) }
             uidriver.menu_activate_item("Pause or resume the job")
             spec.assert_eq(panel(1), 1, "the panel is up")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", " of 2.0 GB", 20), 1, "how much of how much")
