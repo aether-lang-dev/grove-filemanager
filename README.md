@@ -98,7 +98,7 @@ Linux needs GTK 4 as well, and Windows needs MSYS2, in whose shell these are typ
 ```sh
 git clone https://github.com/aether-lang-dev/grove-filemanager
 cd grove-filemanager
-git submodule update --init ext/aether-ui
+git submodule update --init --recursive ext/aether-ui
 ./run.sh                  # opens your home folder
 ./run.sh /some/folder
 ```

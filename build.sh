@@ -32,7 +32,12 @@ if [ "$(printf '%s\n' "$AETHER_PIN" "${have:-0}" | sort -V | head -1)" != "$AETH
 fi
 
 if [ ! -d "$UI/ui" ]; then
-    echo "error: ext/aether-ui is missing. Run: git submodule update --init" >&2
+    echo "error: ext/aether-ui is missing. Run: git submodule update --init --recursive ext/aether-ui" >&2
+    exit 1
+fi
+# Its vector drawing is made with a package that is a submodule of its own.
+if [ ! -f "$UI/deps/ae2d/ae2d/scene.ae" ]; then
+    echo "error: ext/aether-ui/deps/ae2d is missing. Run: git submodule update --init --recursive ext/aether-ui" >&2
     exit 1
 fi
 
@@ -53,7 +58,7 @@ NAME="$(basename "$SOURCE" .ae)"
 # tree was copied from another machine. With --if-changed, nothing is built when
 # the last build was of the same.
 MADE="$ROOT/build/.made_$NAME"
-now="$have $({ cksum < "$SOURCE"; cd "$ROOT"; find app build.sh ext/aether-ui/build.sh ext/aether-ui/ui ext/aether-ui/vg ext/aether-ui/vgcore ext/aether-ui/backend ext/extra-cryptography -type f |
+now="$have $({ cksum < "$SOURCE"; cd "$ROOT"; find app build.sh ext/aether-ui/build.sh ext/aether-ui/ui ext/aether-ui/vg ext/aether-ui/deps/ae2d ext/aether-ui/backend ext/extra-cryptography -type f |
     LC_ALL=C sort | tr '\n' '\0' | xargs -0 cksum; } | cksum)"
 if [ -n "$IF_CHANGED" ] && [ -x "$ROOT/build/$NAME" ] && [ "$(cat "$MADE" 2>/dev/null)" = "$now" ]; then exit 0; fi
 rm -f "$MADE"
@@ -61,7 +66,7 @@ rm -f "$MADE"
 # aetherc resolves `import ui`, `import vg` and `import explorer` from
 # AETHER_LIB_DIR (aether #413): the toolkit checkout holds ui/ and vg/, this
 # repo's app/ holds the explorer's own modules.
-export AETHER_LIB_DIR="$ROOT/app:$UI:$ROOT/ext/extra-cryptography"
+export AETHER_LIB_DIR="$ROOT/app:$UI:$UI/deps/ae2d:$ROOT/ext/extra-cryptography"
 
 # The toolkit's build.sh decides which contrib libraries to link by grepping
 # the source's OWN directory for their imports — and a source at the repo
