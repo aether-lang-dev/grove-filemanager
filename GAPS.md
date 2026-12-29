@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-26, against aether-ui `880be9e2` and Aether 0.1029.0.
+Looked at again on 2026-12-29, against aether-ui `b5fa34bc` and Aether 0.1047.0.
 
 ## Aether
 
@@ -39,14 +39,14 @@ Looked at again on 2026-12-26, against aether-ui `880be9e2` and Aether 0.1029.0.
 
 ### The language
 
-- **A name passed on can be taken for another module's.** With an `undo` that `session`
-  had imported and exported, `session.undo(a)` was compiled as `ui.undo`. Two small
-  modules do not show it. Hence `undo_last`, `put_back_picked` and `go_to_file`.
-- **A closure cannot use a `_e` or `_env` of the function round it**: the C made for a
-  closure has locals of those names. A string `_e` crashes, a number reads back wrong,
-  and `_env` does not compile. (To 0.1029.0; mended in Aether, not yet
-  released.) Grove gives the inner one another name.
-
+- **A name passed on can be taken for another module's.** `jobs` has an `undo(a)`,
+  `session` imports it with `import jobs (undo)` and exports it, and `ui`, which
+  `session` also imports, has an `undo()`. Then `session.undo(a)` is compiled as
+  `ui.undo`, and refused for having one argument too many. Where the arguments are
+  the same, the wrong one runs, without a word. Three modules of three lines each show it. The
+  compiler takes the first import that has the name, not the one that lists it, so
+  importing `jobs` above `ui` avoids it. Grove has other names instead: `undo_last`,
+  `put_back_picked` and `go_to_file`.
 - **A closure is taken where a plain `ptr` is wanted**, without a word: `register(c, ...,
   || { ... })` for a parameter that is to be a `ui.command(...)` compiles, and crashes
   when it is used as one.
@@ -56,10 +56,10 @@ Looked at again on 2026-12-26, against aether-ui `880be9e2` and Aether 0.1029.0.
 ### Grids, tabs and panes
 
 - **Icons in cells cost time on Windows**: jumping a screenful in a folder of mixed
-  kinds takes 128 ms on the lab machine there, and 57 without them.
+  kinds takes about 60 ms on the lab machine there, and 36 without them. (It was
+  128 before aether-ui 6622e291.)
 
 ### The driver, for tests
 
 - **On Linux a headless window is never put up**, so nothing can be dropped on it, and no
-  real key reaches it. `run_tests.sh` uses a virtual screen. `/focus` marks a field without real keys reaching it, and
-  `/canvas/{id}/pixel` for one in a sheet needs `w` and `h`.
+  real key reaches it. `run_tests.sh` uses a virtual screen. `/focus` marks a field without real keys reaching it.
