@@ -76,7 +76,7 @@ press(k: string) {
 colour(dx: int, dy: int) -> string {
     x = side("w") / 2 + dx
     y = side("h") / 2 + dy
-    v, _e = json.parse(uidriver.get_body("/canvas/${canvas()}/pixel?x=${x}&y=${y}&w=${side("w")}&h=${side("h")}"))
+    v, _e = json.parse(uidriver.get_body("/canvas/${canvas()}/pixel?x=${x}&y=${y}"))
     p = uidriver.field_int(v, "pixel")
     json.json_free(v)
     b = p & 255

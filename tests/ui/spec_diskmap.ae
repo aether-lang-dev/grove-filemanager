@@ -88,7 +88,7 @@ press(what: string, x: int, y: int) {
 bright(x: int, y: int) -> int {
     w = map_is("w")
     h = map_is("h")
-    v, _e = json.parse(uidriver.get_body("/canvas/${map_is("canvas")}/pixel?x=${w * x / 100}&y=${h * y / 100}&w=${w}&h=${h}"))
+    v, _e = json.parse(uidriver.get_body("/canvas/${map_is("canvas")}/pixel?x=${w * x / 100}&y=${h * y / 100}"))
     p = uidriver.field_int(v, "pixel")
     json.json_free(v)
     return (p & 255) + ((p >> 8) & 255) + ((p >> 16) & 255)

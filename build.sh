@@ -23,8 +23,10 @@ UI="$ROOT/ext/aether-ui"
 # The first release with fs.setxattr, encoding.text_decode and
 # os.spawn_detached was 0.1020.0. 0.1025.0 tells GCC 15 and 16 not to pass one
 # caller's constant to another's call (aether#4111), as they could at -O2. 0.1027.0
-# mends a good deal on Windows, and std.recoverable takes options.
-AETHER_PIN=0.1027.0
+# mends a good deal on Windows, and std.recoverable takes options. 0.1035.0 tells
+# Windows which versions a program knows, without which nothing behind a sheet is
+# dimmed on Windows 11, and lets a closure use a `_e` of the function round it.
+AETHER_PIN=0.1035.0
 have="$(ae version 2>/dev/null | sed -n '1s/^ae \([0-9.]*\).*/\1/p')"
 if [ "$(printf '%s\n' "$AETHER_PIN" "${have:-0}" | sort -V | head -1)" != "$AETHER_PIN" ]; then
     echo "error: Grove needs Aether $AETHER_PIN or later; ${have:-no ae} is on PATH. Try: ae version install v$AETHER_PIN" >&2

@@ -107,7 +107,7 @@ blue_in(t: string, down: int) -> int {
     id = cell(t)
     x = of(id, "x") + of(id, "w") / 2 - canvas("x")
     y = of(id, "y") + down - canvas("y")
-    v, _e = json.parse(uidriver.get_body("/canvas/${canvas("canvas")}/pixel?x=${x}&y=${y}&w=${canvas("w")}&h=${canvas("h")}"))
+    v, _e = json.parse(uidriver.get_body("/canvas/${canvas("canvas")}/pixel?x=${x}&y=${y}"))
     p = uidriver.field_int(v, "pixel")
     json.json_free(v)
     if (p & 255) > ((p >> 16) & 255) + 40 { return 1 }
@@ -121,7 +121,7 @@ face(t: string) -> string {
     if id == 0 { return "no ${t}" }
     x = of(id, "x") + of(id, "w") / 2 - canvas("x")
     y = of(id, "y") + 5 + 22 - canvas("y")
-    v, _e = json.parse(uidriver.get_body("/canvas/${canvas("canvas")}/pixel?x=${x}&y=${y}&w=${canvas("w")}&h=${canvas("h")}"))
+    v, _e = json.parse(uidriver.get_body("/canvas/${canvas("canvas")}/pixel?x=${x}&y=${y}"))
     p = uidriver.field_int(v, "pixel")
     json.json_free(v)
     r = (p >> 16) & 255
