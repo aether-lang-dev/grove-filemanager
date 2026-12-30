@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-29, against aether-ui `b5fa34bc` and Aether 0.1047.0.
+Looked at again on 2026-12-30, against aether-ui `b5fa34bc` and Aether 0.1049.0.
 
 ## Aether
 
@@ -39,14 +39,6 @@ Looked at again on 2026-12-29, against aether-ui `b5fa34bc` and Aether 0.1047.0.
 
 ### The language
 
-- **A name passed on can be taken for another module's.** `jobs` has an `undo(a)`,
-  `session` imports it with `import jobs (undo)` and exports it, and `ui`, which
-  `session` also imports, has an `undo()`. Then `session.undo(a)` is compiled as
-  `ui.undo`, and refused for having one argument too many. Where the arguments are
-  the same, the wrong one runs, without a word. Three modules of three lines each show it. The
-  compiler takes the first import that has the name, not the one that lists it, so
-  importing `jobs` above `ui` avoids it. Grove has other names instead: `undo_last`,
-  `put_back_picked` and `go_to_file`.
 - **A closure is taken where a plain `ptr` is wanted**, without a word: `register(c, ...,
   || { ... })` for a parameter that is to be a `ui.command(...)` compiles, and crashes
   when it is used as one.

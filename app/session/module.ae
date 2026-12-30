@@ -100,6 +100,8 @@ import tabbing (
     saved_search_label, saved_search_save, tab_save, memory_restore,
     tab_restore
 )
+// undo_last and go_to_file, not undo and reveal: ui has those too, and before
+// Aether 0.1049.0 a name passed on from here could run ui's instead.
 import jobs (
     copy_selected, cut_selected, paste, can_paste, run_batch,
     rename_at, rename_path, new_folder, new_file, duplicate_selected, link_selected, trash_selected, clear_parts,
