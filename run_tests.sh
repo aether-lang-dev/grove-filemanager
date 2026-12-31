@@ -21,7 +21,7 @@ set -u
 
 # Headless, GTK never puts the window up, so nothing is under the pointer when
 # a file is let go. A spec that says "needs a window up" has one on Linux, on
-# xvfb's screen when there is no other. The rest stay headless, where a dialog
+# xvfb's screen when there is no other, and is headless in the rest: a dialog
 # or a link is noted and not opened.
 if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null; then
     export GROVE_OWN_SCREENS=1
@@ -111,11 +111,15 @@ ui_one() {     # spec, name, index
     # sample configuration.
     local run="$ROOT/build/grove"
     grep -q "drives my-explorer" "$ROOT/tests/ui/$name.ae" && run="$ROOT/build/my-explorer"
-    if [ "$(uname)" != Darwin ] && grep -q "needs a window up" "$ROOT/tests/ui/$name.ae"; then headless=; fi
+    # GTK can put the window up and be headless in the rest. Windows cannot: its
+    # window is hidden then, and a sheet in it does not keep the keys to itself.
+    if grep -q "needs a window up" "$ROOT/tests/ui/$name.ae"; then
+        case "$(uname)" in Linux) headless=window ;; Darwin) ;; *) headless= ;; esac
+    fi
     # And a screen of its own: a real key goes to whichever app has the X focus,
     # so on one screen two specs take each other's.
     local screen="" shown="${DISPLAY:-}"
-    if [ -z "$headless" ] && [ -n "${GROVE_OWN_SCREENS:-}" ]; then
+    if [ "$headless" = window ] && [ -n "${GROVE_OWN_SCREENS:-}" ]; then
         Xvfb -displayfd 5 -screen 0 1400x1000x24 5> "$own/display" 2>/dev/null &
         screen=$!
         for _ in $(seq 1 100); do [ -s "$own/display" ] && break; sleep 0.1; done

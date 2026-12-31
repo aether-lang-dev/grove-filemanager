@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-31, against aether-ui `c18a4c43` and Aether 0.1055.0.
+Looked at again on 2026-12-31, against aether-ui `5b4f44c5` and Aether 0.1055.0.
 
 ## Aether
 
@@ -45,13 +45,4 @@ Looked at again on 2026-12-31, against aether-ui `c18a4c43` and Aether 0.1055.0.
 
 ## aether-ui
 
-### Grids, tabs and panes
-
-- **Icons in cells cost time on Windows**: jumping a screenful in a folder of mixed
-  kinds takes about 60 ms on the lab machine there, and 36 without them. (It was
-  128 before aether-ui 6622e291.)
-
-### The driver, for tests
-
-- **On Linux a headless window is never put up**, so nothing can be dropped on it, and no
-  real key reaches it. `run_tests.sh` uses a virtual screen. `/focus` marks a field without real keys reaching it.
+Nothing now.
