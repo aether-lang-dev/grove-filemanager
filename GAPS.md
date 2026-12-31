@@ -4,7 +4,7 @@ What Grove needs and cannot have yet, the smallest thing that would mend it, and
 what Grove does meanwhile. None of it is worked round with C. What has been mended
 is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2026-12-31, against aether-ui `56928c93` and Aether 0.1053.0.
+Looked at again on 2026-12-31, against aether-ui `c18a4c43` and Aether 0.1053.0.
 
 ## Aether
 
@@ -50,10 +50,6 @@ Looked at again on 2026-12-31, against aether-ui `56928c93` and Aether 0.1053.0.
 - **Icons in cells cost time on Windows**: jumping a screenful in a folder of mixed
   kinds takes about 60 ms on the lab machine there, and 36 without them. (It was
   128 before aether-ui 6622e291.)
-
-- **On Windows a scroll bar stays white in the dark.** With `set_appearance("dark")`
-  the list's two bars are the light ones; all round them is dark. Seen in a
-  headless `/screenshot`, not yet on a screen.
 
 ### The driver, for tests
 
