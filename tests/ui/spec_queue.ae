@@ -76,11 +76,28 @@ body_of(path: string) -> string {
     return b
 }
 
+// Files come and go here, and a row can have moved on between being found and
+// being clicked: then the one that took its place is picked, and this is
+// clicked again. A cell that is not picked is white.
 pick(name: string) {
-    id = grid_up(name)
-    spec.assert_true(id != 0, "${name} is showing")
-    if id != 0 { uidriver.click_widget(id) }
-    sleep(300)
+    for (n = 0; n < 5; n++) {
+        id = grid_up(name)
+        if id != 0 { uidriver.click_widget(id) }
+        sleep(300)
+        if picked(name) == 1 { return }
+    }
+    spec.assert_true(false, "${name} is picked")
+}
+
+picked(name: string) -> int {
+    id = grid_cell(name)
+    v = all_widgets()
+    if id == 0 || v == null { return 0 }
+    is = 0
+    w = by_id_raw(v, id)
+    if w != null && string.equals(uidriver.field_str(w, "bg"), "#ffffff") == 0 { is = 1 }
+    json.json_free(v)
+    return is
 }
 
 press(label: string) {
