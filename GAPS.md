@@ -51,6 +51,10 @@ Looked at again on 2026-12-31, against aether-ui `56928c93` and Aether 0.1053.0.
   kinds takes about 60 ms on the lab machine there, and 36 without them. (It was
   128 before aether-ui 6622e291.)
 
+- **On Windows a scroll bar stays white in the dark.** With `set_appearance("dark")`
+  the list's two bars are the light ones; all round them is dark. Seen in a
+  headless `/screenshot`, not yet on a screen.
+
 ### The driver, for tests
 
 - **On Linux a headless window is never put up**, so nothing can be dropped on it, and no
