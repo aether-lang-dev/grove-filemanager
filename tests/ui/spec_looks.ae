@@ -100,6 +100,55 @@ field_with(t: string) -> int {
     return found
 }
 
+// One pixel of a canvas, by its number as a canvas and not as a widget; and how
+// far two are apart in what differs most, how see-through they are included.
+pixel(id: int, x: int, y: int) -> int {
+    v, _e = json.parse(uidriver.get_body("/canvas/${id}/pixel?x=${x}&y=${y}"))
+    p = uidriver.field_int(v, "pixel")
+    json.json_free(v)
+    return p
+}
+
+apart(a: int, b: int) -> int {
+    most = 0
+    for (i = 0; i < 4; i++) {
+        d = ((a >> (i * 8)) & 255) - ((b >> (i * 8)) & 255)
+        if d < 0 { d = 0 - d }
+        if d > most { most = d }
+    }
+    return most
+}
+
+// Whether anything is met that is not as its corner is, which is empty in every
+// one of them. Windows reads it on white, where the ink for the dark is 54 off.
+drawn(id: int, wide: int, high: int) -> int {
+    empty = pixel(id, 0, 0)
+    for (y = 1; y < high; y++) {
+        for (x = 1; x < wide; x++) {
+            if apart(pixel(id, x, y), empty) > 40 { return 1 }
+        }
+    }
+    return 0
+}
+
+// How many pictures the toolbar has, and how many have nothing in them.
+pictures(blank: int) -> int {
+    v = all_widgets()
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.equals(uidriver.field_str(w, "type"), "canvas") == 0 { continue }
+        // The button's own height, on Linux, with the picture in the middle.
+        wide = uidriver.field_int(w, "w")
+        high = uidriver.field_int(w, "h")
+        if wide < 16 || wide > 48 || high > 48 { continue }
+        if blank == 1 && drawn(uidriver.field_int(w, "canvas"), wide, high) == 1 { continue }
+        n = n + 1
+    }
+    json.json_free(v)
+    return n
+}
+
 look_specs() {
     fw = spec.init()
     uidriver.wait_server()
@@ -216,6 +265,15 @@ look_specs() {
                 spec.assert_true(id != 0, name)
                 spec.assert_true(uidriver.widget_int_field_by_id(id, "w") < 60, "a picture, not the words")
             }
+        }
+        spec.it("has every picture drawn, in the dark as well") callback {
+            spec.assert_true(pictures(0) > 15, "the pictures are there")
+            spec.assert_eq(pictures(1), 0, "none is blank")
+            uidriver.menu_activate_item("Dark")
+            sleep(500)
+            spec.assert_eq(pictures(1), 0, "nor is one in the dark")
+            uidriver.menu_activate_item("Light")
+            sleep(500)
         }
         spec.it("does what the command does, in the pane being looked at") callback {
             uidriver.click_widget(uidriver.widget_id_of("button", "Back"))
