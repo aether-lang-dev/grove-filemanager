@@ -111,11 +111,8 @@ ui_one() {     # spec, name, index
     # sample configuration.
     local run="$ROOT/build/grove"
     grep -q "drives my-explorer" "$ROOT/tests/ui/$name.ae" && run="$ROOT/build/my-explorer"
-    # GTK can put the window up and be headless in the rest. Windows cannot: its
-    # window is hidden then, and a sheet in it does not keep the keys to itself.
-    if grep -q "needs a window up" "$ROOT/tests/ui/$name.ae"; then
-        case "$(uname)" in Linux) headless=window ;; Darwin) ;; *) headless= ;; esac
-    fi
+    # Only GTK makes a difference of it: to the others it is 1.
+    grep -q "needs a window up" "$ROOT/tests/ui/$name.ae" && headless=window
     # And a screen of its own: a real key goes to whichever app has the X focus,
     # so on one screen two specs take each other's.
     local screen="" shown="${DISPLAY:-}"
