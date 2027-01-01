@@ -3,7 +3,8 @@
 #
 #   tools/shot.sh <name> [ENV=VAL ...]
 #
-# Starts build/grove headless on a free port, waits for the driver to say it
+# Starts build/grove headless (but for GTK's window, whose first picture is often
+# blank when it is never put up: xvfb-run will do) on a free port, waits for the driver to say it
 # is listening, grabs GET /screenshot, and stops the app by its own pid. The
 # picture lands in shots/<name>.png.
 #
@@ -28,7 +29,7 @@ mkdir -p "$ROOT/shots"
 # one in ENV=VAL, which is how "the tabs come back when the app restarts"
 # is photographed: run the app twice over the same file.
 env GROVE_STATE="${GROVE_STATE:-/tmp/grove-shot-state-$$.json}" \
-    "$@" AETHER_UI_TEST_PORT=$PORT AETHER_UI_HEADLESS=1 \
+    "$@" AETHER_UI_TEST_PORT=$PORT AETHER_UI_HEADLESS=window \
     "$ROOT/build/grove" > "$ROOT/build/.shot_$NAME.log" 2>&1 &
 app=$!
 
