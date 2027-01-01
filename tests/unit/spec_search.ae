@@ -12,6 +12,7 @@ import std.fs
 import pathname
 import model
 import search
+import ui.month (NO_DATE)
 
 // ── fixtures ─────────────────────────────────────────────────────────
 
@@ -173,6 +174,33 @@ filters() {
             spec.assert_eq(search.parse_days(""), 0, "empty days are don't care")
             spec.assert_eq(search.parse_days("7"), 7, "7 days")
             spec.assert_eq(search.parse_days("nope"), 0, "garbage days are don't care")
+        }
+        spec.it("the days it was changed between are a bound, either way round") callback {
+            from = search.parse_day("2026-12-01")
+            to = search.parse_day("2026-12-24")
+            spec.assert_eq(to - from, 23, "days as they are written")
+            spec.assert_eq(search.parse_day("2026-02-30"), NO_DATE, "but no such day")
+            spec.assert_eq(search.parse_day(""), NO_DATE, "nor none")
+            spec.assert_eq(search.parse_day("2026-1-001"), NO_DATE, "nor one written otherwise")
+            a = search.criteria_new()
+            search.between(a, from, to)
+            b = search.criteria_new()
+            search.between(b, to, from)
+            spec.assert_eq(a.newer_than, b.newer_than, "from the earlier")
+            spec.assert_eq(a.older_than, b.older_than, "to the later")
+            spec.assert_str_eq(search.describe(a), "changed 2026-12-01 to 2026-12-24", "in words")
+            c = search.criteria_new()
+            search.between(c, from, NO_DATE)
+            spec.assert_eq(c.older_than, 0, "with no end")
+            spec.assert_str_eq(search.describe(c), "changed since 2026-12-01", "and that in words")
+            c.newer_than = 0
+            search.between(c, NO_DATE, to)
+            spec.assert_eq(c.newer_than, 0, "with no beginning")
+            spec.assert_str_eq(search.describe(c), "changed up to 2026-12-24", "and that")
+            late = a.newer_than + 5 * 86400
+            a.newer_than = late
+            search.between(a, from, to)
+            spec.assert_eq(a.newer_than, late, "a nearer bound there is already stays")
         }
         spec.it("describe says what the search is, in words") callback {
             c = search.criteria_new()

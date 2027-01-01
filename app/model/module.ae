@@ -20,7 +20,7 @@ exports(
     KIND_FILE, KIND_DIR, KIND_SYMLINK, KIND_OTHER,
     ROW_ENTRY, ROW_GROUP,
     Entry, entry_blank, entry_is_dir, entry_ext, kind_name,
-    format_size, format_date, hhmm, ymd, day_of, pad2,
+    format_size, format_date, hhmm, ymd, day_of, day_start, pad2,
     Folder, folder_new, folder_find, folder_index_of_path,
     list_folder, list_into, stat_folder, join, read_prefix, tag_read, tag_write,
     flatten_into, FLAT_MAX_DEPTH,
@@ -156,6 +156,14 @@ here(t: long) -> long { return t + time.local_offset(t) }
 
 // Which day it is here, counted from 1970.
 day_of(t: long) -> long { return here(t) / 86400 }
+
+// When that day began here. What the clocks were at is asked twice, as on the
+// day they change midnight has the other of the two.
+day_start(day: long) -> long {
+    at = day * 86400
+    at = at - time.local_offset(at)
+    return day * 86400 - time.local_offset(at)
+}
 
 // "14:02", by the clock on the wall.
 hhmm(t: long) -> string {

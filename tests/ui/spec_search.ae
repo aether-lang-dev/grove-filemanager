@@ -246,8 +246,75 @@ search_specs() {
                 json.json_free(doc)
             }
         }
+        spec.it("finds what was changed between two days") callback {
+            // The search of this week has left its seven days in the bar.
+            uidriver.window_key("Primary+F")
+            fields = search_fields()
+            type_into(fields[0], "*.txt")
+            if day_field("Changed from") == 0 || uidriver.widget_int_field_by_id(day_field("Changed from"), "y") < 1 { click("Details") }
+            pick_day("Changed from", "Today", "")
+            click("Find")
+            spec.assert_true(wait_text("notes.txt", 1) == 1, "made today")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "changed since 20", 20), 1, "and the banner says since when")
+            pick_day("Changed from", "Clear", "")
+            pick_day("to", "", "Left")
+            click("Find")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "0 matches · ", 40), 1, "there was none")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "changed 20", 20), 1, "in the week before today, as it says")
+        }
+        spec.it("a search is saved with its days, its kind and its regex") callback {
+            click("Content: text")
+            click("Kind: everything")
+            click("Find")
+            sleep(500)
+            uidriver.click_widget(by_text("Save search"))
+            sleep(300)
+            f = name_field()
+            type_into(f, "Before")
+            uidriver.post_ok("/widget/${f}/submit", "its name")
+            sleep(500)
+            click("Close results")
+            click("Content: regex")
+            pick_day("to", "Clear", "")
+            uidriver.menu_activate(uidriver.menu_handle_with("Onlytxt"), "Onlytxt")
+            spec.assert_true(wait_text("notes.txt", 1) == 1, "the other has no days")
+            spec.assert_true(by_text("Kind: everything") != 0, "nor a kind")
+            spec.assert_eq(uidriver.widget_id_of("textfield", "-1"), 0, "and no size is an empty field")
+            uidriver.menu_activate(uidriver.menu_handle_with("Before"), "Before")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "0 matches · ", 40), 1, "this one has its day, and finds none")
+            spec.assert_true(string.starts_with(uidriver.widget_str_field_by_id(day_field("to"), "a11y_name"), "to: no") == 0, "which its field shows")
+            spec.assert_true(by_text("Content: regex") != 0, "its regex")
+            spec.assert_true(by_text("Kind: files & folders") != 0, "and its kind")
+            click("Close results")
+        }
     }
     return spec.run_summary(fw)
+}
+
+// The button of a field that holds a day, by the field's name.
+day_field(name: string) -> int {
+    v = all_widgets()
+    found = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.starts_with(uidriver.field_str(w, "a11y_name"), "${name}: ") == 1 { found = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return found
+}
+
+// Opens its month, and presses a button there, or else goes by a key and Return.
+pick_day(field: string, button: string, k: string) {
+    uidriver.click_widget(day_field(field))
+    for (i = 0; i < 40 && uidriver.widget_id_of("button", "Clear") == 0; i++) { sleep(100) }
+    sleep(200)
+    if string.length(button) > 0 { uidriver.click_widget(uidriver.widget_id_of("button", button)) }
+    else {
+        spec.assert_eq(uidriver.type_key(k), 1, "the month took ${k}")
+        spec.assert_eq(uidriver.type_key("Return"), 1, "and Return")
+    }
+    for (i = 0; i < 40 && uidriver.widget_id_of("button", "Clear") != 0; i++) { sleep(100) }
+    sleep(200)
 }
 
 // The name row's field: the row is the one whose label says what is being

@@ -13,7 +13,7 @@ import model
 import search
 import tabs
 import state (
-    App, clear_selection, set_status, status_text, plural_l, active_tab,
+    App, clear_selection, set_status, status_text, plural, es, active_tab,
     tab_of_search, stash_up, tag_up
 )
 import listing (
@@ -156,11 +156,11 @@ finish_search(a: *App, s: ptr) {
     if x.capped == 1 {
         msg = "Search capped at ${search.MAX_RESULTS} matches — narrow it"
     } else if x.stopped == 1 {
-        msg = "Search stopped · ${x.matches} match${plural_l(x.matches)}"
+        msg = "Search stopped · ${x.matches} match${es(x.matches)}"
     } else if string.length(x.error) > 0 {
         msg = x.error
     } else {
-        msg = "Search done · ${x.matches} match${plural_l(x.matches)} · ${x.files_seen} files scanned"
+        msg = "Search done · ${x.matches} match${es(x.matches)} · ${x.files_seen} file${plural(x.files_seen as int)} scanned"
     }
     a.search = null
     // The tab that ran it is done with the struct too: the worker is
@@ -168,7 +168,7 @@ finish_search(a: *App, s: ptr) {
     // something freed.
     t = active_tab(a)
     if t != null { t.search = null }
-    show_res_bar(a, msg)
+    show_res_bar(a, "${msg} · ${a.res_query}")
     set_status(a, msg)
     search.search_free(s)
 }

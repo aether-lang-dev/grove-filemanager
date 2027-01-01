@@ -54,6 +54,9 @@ import pathname
 import ui
 import fsops
 import keeping
+import ui.civildate
+import ui.month (NO_DATE)
+import ui.datefield (date_field, date_field_day, date_field_set, date_field_hint)
 import search
 // The in-block words and the builders, called bare. A dotted `ui.height(40)`
 // inside a block does NOT get the ambient receiver injected — it compiles,
@@ -819,7 +822,8 @@ run_explorer(c: *Config) {
             looks.dress(sbar, "find")
             ui.set_hidden(sbar, 1)
             app.shared.sbar = sbar
-            sadv = hstack(6) {
+            sadv = vstack(0) {
+              hstack(6) {
                 height(34)
                 kb = btn("Kind: everything") callback { cycle_search_kind(session.shell_active(shell)) }
                 app.shared.s_kind_btn = kb
@@ -828,10 +832,20 @@ run_explorer(c: *Config) {
                 text("size") { font_size(11) }
                 textfield_bound("min", app.shared.s_min)
                 textfield_bound("max", app.shared.s_max)
+                spacer()
+              }
+              hstack(6) {
+                height(34)
+                app.shared.s_from = date_field("Changed from", NO_DATE) callback |_d: int| { }
+                app.shared.s_to = date_field("to", NO_DATE) callback |_d: int| { }
+                date_field_hint(app.shared.s_from, "Any day")
+                date_field_hint(app.shared.s_to, "Any day")
                 text("newer (days)") { font_size(11) }
                 textfield_bound("", app.shared.s_newer)
                 text("older (days)") { font_size(11) }
                 textfield_bound("", app.shared.s_older)
+                spacer()
+              }
             }
             looks.dress(sadv, "find")
             ui.set_hidden(sadv, 1)
@@ -1211,7 +1225,8 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
             height(30)
             rl = text("Search results")
             app.res_label = rl
-            spacer()
+            ui.text_truncate(rl, "tail")
+            ui.weight(rl as int, 1)
             btn("Save search") callback { begin_search_name(session.shell_active(shell)) }
             btn("Close results") callback {
                 session.close_results(app)
@@ -2284,19 +2299,32 @@ cycle_search_kind(app: *session.App) {
     } else {
         app.shared.s_kind = search.SK_ALL
     }
+    say_search(app)
+}
+
+// What the two buttons are at.
+say_search(app: *session.App) {
     label = "Kind: everything"
     if app.shared.s_kind == search.SK_FILE + search.SK_DIR { label = "Kind: files & folders" }
     if app.shared.s_kind == search.SK_FILE { label = "Kind: files" }
     if app.shared.s_kind == search.SK_DIR { label = "Kind: folders" }
     if app.shared.s_kind_btn != ui.NO_WIDGET { ui.set_button_label(app.shared.s_kind_btn, label) }
+    label = "Content: text"
+    if app.shared.s_regex == 1 { label = "Content: regex" }
+    if app.shared.s_regex_btn != ui.NO_WIDGET { ui.set_button_label(app.shared.s_regex_btn, label) }
 }
 
 // The content mode: a substring, or a regex.
 cycle_search_regex(app: *session.App) {
     app.shared.s_regex = 1 - app.shared.s_regex
-    label = "Content: text"
-    if app.shared.s_regex == 1 { label = "Content: regex" }
-    if app.shared.s_regex_btn != ui.NO_WIDGET { ui.set_button_label(app.shared.s_regex_btn, label) }
+    say_search(app)
+}
+
+// A day in a saved search: "2026-12-24", or nothing for any.
+day_saved(field: ui.Widget) -> string {
+    d = date_field_day(field)
+    if d == NO_DATE { return "" }
+    return civildate.date_string(d)
 }
 
 do_search(app: *session.App) {
@@ -2322,19 +2350,21 @@ do_search(app: *session.App) {
     if days > 0 { crit.newer_than = now - days * 86400 }
     days2 = search.parse_days(ui.ui_get_s(app.shared.s_older))
     if days2 > 0 { crit.older_than = now - days2 * 86400 }
+    search.between(crit, date_field_day(app.shared.s_from), date_field_day(app.shared.s_to))
     // The record "Save this search" on the results banner saves: the bar
     // as it stands, in the form the menu and the state file read. The
     // days are the days that were typed, not the timestamps they became —
     // a saved search means "newer than a week", not "newer than the
     // instant this one ran".
-    app.shared.last_search = "${crit.name_pat}\t${crit.content}\t${string.from_int(crit.min_size)}\t${string.from_int(crit.max_size)}\t${string.from_int(days)}\t${string.from_int(days2)}"
+    app.shared.last_search = "${crit.name_pat}\t${crit.content}\t${string.from_int(crit.min_size)}\t${string.from_int(crit.max_size)}\t${string.from_int(days)}\t${string.from_int(days2)}\t${day_saved(app.shared.s_from)}\t${day_saved(app.shared.s_to)}\t${crit.want}\t${crit.content_regex}"
     session.start_search(app, crit)
 }
 
 // A saved search: its criteria into the bar's fields, so what runs is what
 // you can see and change, and then off it goes. The record is
-// "label\tpattern\tcontent\tmin\tmax\tnewer\tolder" — the same form the
-// state file and the menu read.
+// "label\tpattern\tcontent\tmin\tmax\tnewer\tolder\tfrom\tto\tkind\tregex" —
+// the same form the state file and the menu read. One saved before there were
+// the last four has any day, every kind and plain text.
 run_saved(app: *session.App, entry: string) {
     if string.length(entry) == 0 { return }
     parts = string.string_split(entry, "\t")
@@ -2343,12 +2373,32 @@ run_saved(app: *session.App, entry: string) {
     if n > 1 { ui.ui_set_s(app.shared.s_name, string.string_array_get(parts, 1)) }
     if n > 2 { ui.ui_set_s(app.shared.s_content, string.string_array_get(parts, 2)) }
     ui.ui_set_s(app.shared.s_root, session.real_folder(app))
-    if n > 3 { ui.ui_set_s(app.shared.s_min, string.string_array_get(parts, 3)) }
-    if n > 4 { ui.ui_set_s(app.shared.s_max, string.string_array_get(parts, 4)) }
-    if n > 5 { ui.ui_set_s(app.shared.s_newer, string.string_array_get(parts, 5)) }
-    if n > 6 { ui.ui_set_s(app.shared.s_older, string.string_array_get(parts, 6)) }
+    if n > 3 { ui.ui_set_s(app.shared.s_min, unless(string.string_array_get(parts, 3), "-1")) }
+    if n > 4 { ui.ui_set_s(app.shared.s_max, unless(string.string_array_get(parts, 4), "-1")) }
+    if n > 5 { ui.ui_set_s(app.shared.s_newer, unless(string.string_array_get(parts, 5), "0")) }
+    if n > 6 { ui.ui_set_s(app.shared.s_older, unless(string.string_array_get(parts, 6), "0")) }
+    from = NO_DATE
+    to = NO_DATE
+    app.shared.s_kind = search.SK_ALL
+    app.shared.s_regex = 0
+    if n > 10 {
+        from = search.parse_day(string.string_array_get(parts, 7))
+        to = search.parse_day(string.string_array_get(parts, 8))
+        k, _e = string.to_int(string.string_array_get(parts, 9))
+        if k > 0 && k <= search.SK_ALL { app.shared.s_kind = k }
+        app.shared.s_regex = string.equals(string.string_array_get(parts, 10), "1")
+    }
+    date_field_set(app.shared.s_from, from)
+    date_field_set(app.shared.s_to, to)
+    say_search(app)
     string.string_array_free(parts)
     do_search(app)
+}
+
+// What says "any" is nothing in its field.
+unless(t: string, any: string) -> string {
+    if string.equals(t, any) == 1 { return "" }
+    return string.concat(t, "")
 }
 
 // One saved search in the Search menu, added after the menu was built —

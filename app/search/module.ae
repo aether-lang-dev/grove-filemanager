@@ -30,7 +30,7 @@ exports(
     Criteria, criteria_new,
     Search, search_new, search_slice, search_free, describe,
     name_allowed, kind_allowed, size_allowed, date_allowed,
-    parse_size, parse_days,
+    parse_size, parse_days, parse_day, between,
     SLICE_MS, MAX_RESULTS
 )
 
@@ -40,6 +40,8 @@ import std.time
 import std.regex
 import std.encoding
 import std.map
+import ui.civildate
+import ui.month (NO_DATE)
 import pathname
 import model
 
@@ -246,6 +248,21 @@ date_allowed(e: model.Entry, c: *Criteria) -> int {
     if c.newer_than != 0 && e.mtime <= c.newer_than { return 0 }
     if c.older_than != 0 && e.mtime >= c.older_than { return 0 }
     return 1
+}
+
+// Only what was changed from the one day to the other, both of them in it.
+// NO_DATE is no bound, and it does not matter which is given first. What the
+// criteria have by then is kept where it is the nearer.
+between(c: *Criteria, from: int, to: int) {
+    if from != NO_DATE && to != NO_DATE && from > to { d = from; from = to; to = d }
+    if from != NO_DATE {
+        at = model.day_start(from as long) - 1
+        if c.newer_than == 0 || at > c.newer_than { c.newer_than = at }
+    }
+    if to != NO_DATE {
+        at2 = model.day_start((to + 1) as long)
+        if c.older_than == 0 || at2 < c.older_than { c.older_than = at2 }
+    }
 }
 
 // ── The content ──────────────────────────────────────────────────────
@@ -466,6 +483,13 @@ describe(c: *Criteria) -> string {
         }
         if string.length(parts) > 0 { parts = "${parts} · ${w}" } else { parts = w }
     }
+    if c.newer_than != 0 || c.older_than != 0 {
+        w = ""
+        if c.older_than == 0 { w = "changed since ${model.ymd(c.newer_than + 1)}" }
+        else if c.newer_than == 0 { w = "changed up to ${model.ymd(c.older_than - 1)}" }
+        else { w = "changed ${model.ymd(c.newer_than + 1)} to ${model.ymd(c.older_than - 1)}" }
+        if string.length(parts) > 0 { parts = "${parts} · ${w}" } else { parts = w }
+    }
     if c.nroots > 0 {
         if string.length(parts) > 0 { parts = "${parts} · in ${c.roots[0]}" } else { parts = "in ${c.roots[0]}" }
     }
@@ -530,4 +554,15 @@ parse_days(text: string) -> int {
     }
     if digits == 0 { return 0 }
     return v
+}
+
+// "2026-12-24" as a day; NO_DATE for anything else.
+parse_day(text: string) -> int {
+    if string.length(text) != 10 || string.char_at(text, 4) != 45 || string.char_at(text, 7) != 45 { return NO_DATE }
+    y, e1 = string.to_int(string.substring(text, 0, 4))
+    m, e2 = string.to_int(string.substring(text, 5, 7))
+    d, e3 = string.to_int(string.substring(text, 8, 10))
+    if string.length(e1) > 0 || string.length(e2) > 0 || string.length(e3) > 0 { return NO_DATE }
+    if civildate.date_valid(y, m, d) == 0 { return NO_DATE }
+    return civildate.date_of(y, m, d)
 }

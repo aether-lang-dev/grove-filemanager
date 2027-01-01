@@ -12,7 +12,7 @@ exports(
     col_sort_of, Shared, App, shared_new, shared_free, app_new, app_free,
     Shell, row_at, sheet_show, sheet_close, entry_at, is_selected, set_selected, clear_selection,
     selected_count, selection_size, cursor_row, selected_paths, entry_of,
-    set_message, plural, set_status, status_text, count_visible, plural_l,
+    set_message, plural, set_status, status_text, count_visible, plural_l, es,
     active_tab, tab_total, tab_active, tab_path_at, tab_name_at,
     tab_label_at, tab_can_close_at, tab_is_pinned_at, tab_is_locked_at,
     tab_is_frozen_at, tab_of_search, stash_up, tag_up, in_archive, keep_out, real_folder
@@ -254,6 +254,8 @@ struct Shared {
     s_max: int
     s_newer: int
     s_older: int
+    s_from: ui.Widget      // and the days it was changed between
+    s_to: ui.Widget
 
     // Per-folder saved layouts: the sort, the grouping, the hidden switch
     // and the view mode, keyed by folder. A folder with no layout of its
@@ -559,6 +561,8 @@ shared_new() -> *Shared {
     s.s_max = 0
     s.s_newer = 0
     s.s_older = 0
+    s.s_from = ui.NO_WIDGET
+    s.s_to = ui.NO_WIDGET
     s.layouts = map.map_new()
     s.renames = list.list_new()
     s.whole = ui.NO_WIDGET
@@ -909,7 +913,7 @@ status_text(a: *App) -> string {
         if a.search != null {
             s = a.search
             x = s as *search.Search
-            return "Searching… ${a.folder.count} match${plural_l(x.matches)} · ${x.files_seen} files scanned"
+            return "Searching… ${a.folder.count} match${es(a.folder.count)} · ${x.files_seen} file${plural_l(x.files_seen)} scanned"
         }
         if stash_up(a) == 1 || string.length(tag_up(a)) > 0 {
             held = "The stash"
@@ -959,6 +963,11 @@ count_visible(a: *App) {
         if a.rows[i].kind == model.ROW_ENTRY { n = n + 1 }
     }
     a.nvis = n
+}
+
+es(n: long) -> string {
+    if n == 1 { return "" }
+    return "es"
 }
 
 plural_l(n: long) -> string {
