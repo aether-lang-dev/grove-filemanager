@@ -28,7 +28,9 @@ import state (App, Shell, entry_at, C_NAME)
 const ICONS_VIEW = 2
 const TILES = 5            // the view that is tiles
 const WALLS = 4            // how many sizes of icon there are
-const BAR = 18             // room for the scroll bar
+// Room for the scroll bar: as much as the grid leaves it before it has seen how
+// wide it is. Any less, and the last column is partly out of sight on Windows.
+const BAR = 24
 const HEAD_H = 26
 const WORTH = 32           // an icon smaller than this is no place for a picture
 const TYPE = 12.0          // how big the names are
