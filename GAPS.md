@@ -1,47 +1,25 @@
 # GAPS.md — what Aether and aether-ui still lack
 
-What Grove needs and cannot have yet, the smallest thing that would mend it, and
-what Grove does meanwhile. None of it is worked round with C. What has been mended
-is taken out; `git log GAPS.md` has it.
+What Grove needs and cannot have yet. None of it is worked round with C. What has
+been mended is taken out; `git log GAPS.md` has it.
 
 Looked at again on 2027-01-01, against aether-ui `4dc81449` and Aether 0.1059.0.
 
 ## Aether
 
-### Files
-
-- **The trash.** Nothing in `std.fs` puts a file in it or takes it out. Grove moves
-  it there itself and remembers where from. So Finder's own Put Back does not know,
-  and a file on another volume is copied to the home disk to go. Wanted: `fs.trash(path)` and
-  `fs.trash_restore(id)`. There is a design in the pull request,
-  `docs/design/fs-trash.md`.
-- **A file's date cannot be set.** A copy, and what comes out of a tar that is being
-  browsed, is dated now. Synchronise therefore reads two files of one size when their
-  dates differ. Wanted: `fs.set_mtime(path, seconds)`, and `fs.copy` able to keep it.
-- **No date of making in `fs.Stat`**, so there can be no Created column.
-- **`fs.copy_tree` stumbles on links**: one to a file is copied as the file, and one
-  to a folder stops the copy. Attributes stay behind. Grove has its own (`copying`).
-- **`fs.mount_options` leaves out `nobrowse`**, which is how a Mac marks the volumes
-  Finder does not show. Grove goes by their names.
-- **Nothing says a drive came or went.** Grove goes on asking `fs.mounts()`.
-- **`fs.watch_open` watches one folder**, so the disk map hears nothing of what others
-  do further down until Reload.
-
-### Archives
-
-- **Zip keeps no permissions, dates or links**, and gives no entry's date. Grove will
-  not zip a folder with a link in it and says to use a tar.gz; the date column is
-  blank. Wanted: the mode and date on `writer_add`, `zip.entry_mtime(ar, i)`, and
-  `preserve_mode` and `preserve_mtime` on `extract`, as `std.tar` has.
-- **gzip only in one piece in memory, with no bound.** `packing` inflates it twice, to
-  see that it is under a gigabyte. A file in several parts is refused. Wanted: a
-  streaming inflate, or `gzip_inflate_max(data, max)`.
-
-### The language
-
-- **A closure is taken where a plain `ptr` is wanted**, without a word: `register(c, ...,
-  || { ... })` for a parameter that is to be a `ui.command(...)` compiles, and crashes
-  when it is used as one.
+- **The trash**: `fs.trash(path)` and `fs.trash_restore(id)`, so that Finder's Put Back
+  knows, and a file on another disk is not copied to this one to go. Design:
+  `docs/design/fs-trash.md` in Aether's pull request.
+- **Setting a file's date**: `fs.set_mtime(path, seconds)`. Copies are dated now.
+- **When a file was made**, in `fs.Stat`, for a Created column.
+- **`fs.copy_tree` and links**: one to a file is copied as the file, one to a folder
+  stops it, and attributes are left behind. Grove has its own (`copying`).
+- **`nobrowse` in `fs.mount_options`**, for the disks Finder does not show.
+- **Word of a drive coming or going**. Grove keeps asking `fs.mounts()`.
+- **`fs.watch_open` for all that is below a folder**, not it alone, for the disk map.
+- **Zip with permissions, dates and links**, as `std.tar` has.
+- **gzip in pieces, or with a bound**: it is inflated whole, in memory.
+- **A closure given where a plain `ptr` is wanted** compiles, and crashes when used.
 
 ## aether-ui
 
