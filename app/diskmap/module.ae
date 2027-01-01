@@ -19,6 +19,7 @@ import std.fs
 import pathname
 import ui
 import ui (vstack, hstack, splitview, text, btn, spacer, height, width, weight, min_width, font_size, font_bold, split_set_position)
+import ui.semantics (semantics, semantics_bounds, semantics_state, semantics_description, semantics_takes)
 import session
 import model
 import looks
@@ -28,6 +29,7 @@ import tiling
 extern free(p: ptr)
 
 const SLICE = 200          // ms of reading at a time
+const SEEN = 6.0           // points: a tile smaller than this is not told of
 const MANY = 200           // so many folders changed, all of it is read again
 
 struct Map {
@@ -150,6 +152,7 @@ furnish(m: *Map) {
             weight(1)
             cv = ui.canvas_create(100, 80)
             m.canvas = cv
+            _n = ui.a11y_label(ui.canvas_widget(cv), "disk map")
             right = vstack(0) {
                 width(280)
                 m.legend = legend_grid(m)
@@ -293,6 +296,32 @@ listen(m: *Map) {
         notes(m)
     })
     ui.canvas_on_key(c, |k: string| { _k = key(m, k) })
+    ui.canvas_semantics(c) callback |all: ptr| { tell(m, all) }
+    ui.canvas_on_semantics(c) callback |id: string, action: string, _v: string| {
+        if string.equals(action, "press") == 0 || m.tree == null { return }
+        i = weighing.tree_find(tree_of(m), id)
+        if i == weighing.NONE { return }
+        clicked(m)
+        choose(m, i)
+    }
+}
+
+// What each tile is, for who cannot see it: a test, and the inspector.
+tell(m: *Map, all: ptr) {
+    if up(m.app) == 0 || m.tree == null || m.root == weighing.NONE { return }
+    t = tree_of(m)
+    on = tiling.map_tiles(t, m.root, m.w, m.h, SEEN)
+    for (k = 0; k < on.n; k++) {
+        i = on.what[k]
+        b = on.box[k]
+        one = semantics(all, weighing.tree_path(t, i), "listitem", weighing.tree_name(t, i))
+        semantics_description(one, says(m, i))
+        semantics_bounds(one, b.x, b.y, b.w, b.h)
+        picked = 0
+        if i == m.pick { picked = 1 }
+        semantics_state(one, "selected", picked)
+        semantics_takes(one, "press")
+    }
 }
 
 // What was picked is the pane's selection by now, wherever it is.

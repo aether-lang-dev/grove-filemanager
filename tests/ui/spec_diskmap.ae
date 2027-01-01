@@ -131,6 +131,27 @@ main() {
             spec.assert_eq(says("${top()}/deep/down/song.mp3"), 1, "and where it is, is said")
             spec.assert_eq(says("1 selected (350.0 KB)"), 1, "the pane has it")
         }
+        spec.it("says what each tile is, and where") callback {
+            v, _e = json.parse(uidriver.get_body("/canvas/${map_is("canvas")}/semantics"))
+            all = json.json_object_get_raw(v, "entries")
+            n = json.json_array_size(all)
+            spec.assert_eq(n, 5, "one for each file")
+            spec.assert_eq(json.json_array_size(json.json_object_get_raw(v, "errors")), 0, "with nothing amiss")
+            for (i = 0; i < n; i++) {
+                e = json.json_array_get_raw(all, i)
+                name = string.concat(uidriver.field_str(e, "name"), "")
+                at = json.json_object_get_raw(e, "bounds")
+                x = json.json_get_number(json.json_array_get_raw(at, 0)) + json.json_get_number(json.json_array_get_raw(at, 2)) / 2.0
+                y = json.json_get_number(json.json_array_get_raw(at, 1)) + json.json_get_number(json.json_array_get_raw(at, 3)) / 2.0
+                uidriver.post_ok("/canvas/${map_is("canvas")}/click?x=${x as int}&y=${y as int}", "in the middle of it")
+                spec.assert_eq(says("${name}  "), 1, "is ${name}")
+            }
+            json.json_free(v)
+            uidriver.press("listitem", "tune.mp3")
+            spec.assert_eq(says("1 selected (120.0 KB)"), 1, "and one is picked by its name")
+            uidriver.press("listitem", "song.mp3")
+            spec.assert_eq(says("1 selected (350.0 KB)"), 1, "and then another")
+        }
         spec.it("lights one kind") callback {
             before = bright(50, 25)
             pick("Mp3")

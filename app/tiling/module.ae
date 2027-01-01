@@ -10,7 +10,7 @@
 // Where a tile is, is worked out again whenever it is asked: from the top
 // down, only what is on the way has to be laid out.
 
-exports(Box, map_paint, map_at, map_box, COLOURS, colour_rgb)
+exports(Box, Tiles, map_paint, map_at, map_box, map_tiles, COLOURS, colour_rgb)
 
 import std.mem
 import std.math
@@ -183,6 +183,40 @@ map_box(t: *weighing.Tree, top: int, w: float, h: float, i: int) -> Box {
         if found == 0 { return nowhere }
     }
     return b
+}
+
+struct Tiles {
+    what: int[]        // by number, in the order they are laid
+    box: Box[]
+    n: int
+}
+
+// What is drawn on it as one tile, but for those narrower or lower than `least`.
+map_tiles(t: *weighing.Tree, top: int, w: float, h: float, least: float) -> Tiles {
+    room = 0
+    if top >= 0 && top < t.n && w > 0.0 && h > 0.0 && least >= 1.0 {
+        // They do not overlap, so there can be no more than this.
+        room = (w * h / (least * least)) as int + 1
+        if room > t.n { room = t.n }
+    }
+    out = Tiles { what: make([]int, room), box: make([]Box, room), n: 0 }
+    if room > 0 { gather(t, top, Box { x: 0.0, y: 0.0, w: w, h: h }, least, &out) }
+    return out
+}
+
+gather(t: *weighing.Tree, d: int, b: Box, least: float, out: *Tiles) {
+    r = rows_new(t, d, b)
+    while rows_next(t, &r) == 1 {
+        while r.at < r.to {
+            i = t.order[r.at]
+            c = tile_next(t, &r)
+            if c.w < least || c.h < least || out.n >= out.what.len { continue }
+            if t.dir[i] == 1 && t.count[i] > 0 { gather(t, i, c, least, out); continue }
+            out.what[out.n] = i
+            out.box[out.n] = c
+            out.n = out.n + 1
+        }
+    }
 }
 
 // ── Painting ─────────────────────────────────────────────────────────

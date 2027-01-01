@@ -71,6 +71,22 @@ main() {
             spec.assert_eq(tiling.map_at(t, 0, 400.0, 300.0, 401.0, 5.0), weighing.NONE, "nothing outside")
             spec.assert_eq(tiling.map_at(t, weighing.tree_find(t, "${d}/empty"), 400.0, 300.0, 5.0, 5.0), weighing.NONE, "nor in an empty one")
         }
+        spec.it("lists what is drawn, each once and where it is") callback {
+            on = tiling.map_tiles(t, 0, 400.0, 300.0, 1.0)
+            wrong = 0
+            sum = 0.0
+            for (k = 0; k < on.n; k++) {
+                b = on.box[k]
+                sum = sum + b.w * b.h
+                if tiling.map_at(t, 0, 400.0, 300.0, b.x + b.w / 2.0, b.y + b.h / 2.0) != on.what[k] { wrong = wrong + 1 }
+            }
+            spec.assert_true(on.n > 2, "there are some")
+            spec.assert_eq(wrong, 0, "each is what is at its middle")
+            spec.assert_eq(near(sum as int, 120000), 1, "and they are all of the map")
+            few = tiling.map_tiles(t, 0, 400.0, 300.0, 100.0)
+            spec.assert_true(few.n > 0 && few.n < on.n, "fewer of the big ones")
+            spec.assert_eq(tiling.map_tiles(t, 0, 0.0, 300.0, 1.0).n, 0, "none with no room")
+        }
         spec.it("is painted with the light on it, and one kind can be lit") callback {
             px = tiling.map_paint(t, 0, 400, 300, weighing.NONE)
             b = tiling.map_box(t, 0, 400.0, 300.0, half)
