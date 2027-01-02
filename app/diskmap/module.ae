@@ -148,7 +148,7 @@ furnish(m: *Map) {
             m.outline = outline_grid(m)
         }
         m.outline_box = left
-        rest = hstack(0) {
+        _rest = hstack(0) {
             weight(1)
             cv = ui.canvas_create(100, 80)
             m.canvas = cv
@@ -296,6 +296,8 @@ listen(m: *Map) {
         notes(m)
     })
     ui.canvas_on_key(c, |k: string| { _k = key(m, k) })
+    // What is said of it is others with the focus there, and is read when it is drawn.
+    _f = ui.on_focus_change(ui.canvas_widget(c)) callback |_inside: int| { ui.canvas_redraw(m.canvas) }
     ui.canvas_semantics(c) callback |all: ptr| { tell(m, all) }
     ui.canvas_on_semantics(c) callback |id: string, action: string, _v: string| {
         if string.equals(action, "press") == 0 || m.tree == null { return }
@@ -306,11 +308,12 @@ listen(m: *Map) {
     }
 }
 
-// What each tile is, for who cannot see it: a test, and the inspector.
+// What each tile is, for who cannot see it: a screen reader, a test, and the inspector.
 tell(m: *Map, all: ptr) {
     if up(m.app) == 0 || m.tree == null || m.root == weighing.NONE { return }
     t = tree_of(m)
     on = tiling.map_tiles(t, m.root, m.w, m.h, SEEN)
+    keys = ui.focus_within(ui.canvas_widget(m.canvas))
     for (k = 0; k < on.n; k++) {
         i = on.what[k]
         b = on.box[k]
@@ -320,6 +323,8 @@ tell(m: *Map, all: ptr) {
         picked = 0
         if i == m.pick { picked = 1 }
         semantics_state(one, "selected", picked)
+        // The arrows go from tile to tile, and a screen reader after them.
+        semantics_state(one, "focused", picked * keys)
         semantics_takes(one, "press")
     }
 }
@@ -686,7 +691,6 @@ frame(c: int, x: float, y: float, w: float, h: float, r: float, g: float, b: flo
 
 words(m: *Map) {
     if m.tree == null { return }
-    t = tree_of(m)
     i = m.pick
     if i == weighing.NONE { i = m.root }
     ui.set_text(m.title, says(m, i))

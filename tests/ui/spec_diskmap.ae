@@ -6,11 +6,18 @@ import std.spec
 import std.string
 import std.json
 import std.fs
-import std.os (os_getenv)
+import std.os (os_getenv, platform)
 import uidriver
 
 fixture() -> string { return os_getenv("GROVE_FIXTURE") }
 top() -> string { return "${fixture()}/map" }
+
+// With nobody logged on, Windows gives the window no screen, and nothing has
+// the focus.
+no_desktop() -> int {
+    if string.equals(platform(), "windows") == 0 { return 0 }
+    return 1 - uidriver.wait_body_contains("/windows", "\"mapped\":true", 20)
+}
 
 // The last widget whose text has `t` in it: its id, or 0.
 having(t: string) -> int {
@@ -94,6 +101,22 @@ bright(x: int, y: int) -> int {
     return (p & 255) + ((p >> 8) & 255) + ((p >> 16) & 255)
 }
 
+// The tile the map says has the focus; "none", or "two" of them.
+focused_tile() -> string {
+    v, _e = json.parse(uidriver.get_body("/canvas/${map_is("canvas")}/semantics"))
+    all = json.json_object_get_raw(v, "entries")
+    name = "none"
+    for (i = 0; i < json.json_array_size(all); i++) {
+        e = json.json_array_get_raw(all, i)
+        st = json.json_object_get_raw(e, "states")
+        f = json.json_object_get_raw(st, "focused")
+        if f == null || json.json_get_bool(f) == 0 { continue }
+        if string.equals(name, "none") == 1 { name = string.concat(uidriver.field_str(e, "name"), "") } else { name = "two" }
+    }
+    json.json_free(v)
+    return name
+}
+
 key(combo: string) { _k = uidriver.window_key(combo); sleep(300) }
 
 main() {
@@ -151,6 +174,15 @@ main() {
             spec.assert_eq(says("1 selected (120.0 KB)"), 1, "and one is picked by its name")
             uidriver.press("listitem", "song.mp3")
             spec.assert_eq(says("1 selected (350.0 KB)"), 1, "and then another")
+        }
+        spec.it_when(no_desktop() == 0, "says which the arrows are at, while it has the keys", "nothing has the focus with nobody logged on") callback {
+            uidriver.focus_widget(map_is("id"))
+            sleep(200)
+            spec.assert_str_eq(focused_tile(), "song.mp3", "the one picked")
+            uidriver.canvas_key_down(map_is("canvas"), "Up", 1)
+            sleep(200)
+            spec.assert_str_eq(focused_tile(), "film.mov", "and then the one above it")
+            uidriver.canvas_key_down(map_is("canvas"), "Down", 1)
         }
         spec.it("lights one kind") callback {
             before = bright(50, 25)
