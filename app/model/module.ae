@@ -622,9 +622,27 @@ tag_write(path: string, tags: string) -> int {
 // ── Natural order ────────────────────────────────────────────────────
 //
 // "file2" before "file10": runs of digits compare as numbers, everything
-// else as text. Case is folded unless the caller says otherwise.
+// else as text. Case is folded unless the caller says otherwise. A letter with
+// an accent is beside the one without, and after it where that is all there is
+// between two names.
 
 natural_cmp(a: string, b: string, fold: int) -> int {
+    if ascii(a) == 1 && ascii(b) == 1 { return natural_bytes(a, b, fold) }
+    x = a
+    y = b
+    if fold == 1 { x = lettering.fold(a); y = lettering.fold(b) }
+    r = natural_bytes(plain(x), plain(y), fold)
+    if r != 0 { return r }
+    return natural_bytes(x, y, fold)
+}
+
+ascii(s: string) -> int {
+    n = string.length(s)
+    for (i = 0; i < n; i++) { if (string.char_at(s, i) & 128) != 0 { return 0 } }
+    return 1
+}
+
+natural_bytes(a: string, b: string, fold: int) -> int {
     i = 0
     j = 0
     la = string.length(a)
@@ -684,6 +702,16 @@ natural_cmp(a: string, b: string, fold: int) -> int {
 // runs wrong against each other; a file name with twenty-one digits in it
 // is not a case worth a slower sort for.
 nat_key(name: string) -> string {
+    if ascii(name) == 1 { return digits_wide(name) }
+    // The accents last, behind what sorts before anything a name can hold but
+    // the end of one.
+    low = lettering.fold(name)
+    bare = plain(low)
+    if string.equals(bare, low) == 1 { return digits_wide(low) }
+    return "${digits_wide(bare)}${string.string_from_char(1)}${digits_wide(low)}"
+}
+
+digits_wide(name: string) -> string {
     n = string.length(name)
     out = ""
     i = 0

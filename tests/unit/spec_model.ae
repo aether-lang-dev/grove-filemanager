@@ -54,6 +54,23 @@ natural_order() {
             spec.assert_true(model.natural_cmp("Apple", "apple", 1) == 0, "folded")
             spec.assert_true(model.natural_cmp("Apple", "apple", 0) != 0, "not folded")
         }
+        spec.it("has a letter with an accent beside the one without") callback {
+            mark = "${string.string_from_char(204)}${string.string_from_char(129)}"
+            inorder = ["eta", "ete", "Été", "ete 2", "été 2", "e${mark}te${mark} 10", "etf", "Öl", "strand", "Straße", "stratus", "zoo", "Жаба", "жук", "日本"]
+            for (i = 0; i < inorder.len; i++) {
+                for (j = 0; j < inorder.len; j++) {
+                    want = 0
+                    if i < j { want = -1 }
+                    if i > j { want = 1 }
+                    r = model.natural_cmp(inorder[i], inorder[j], 1)
+                    k = string.compare(model.nat_key(inorder[i]), model.nat_key(inorder[j]))
+                    if r != 0 { r = if r < 0 { -1 } else { 1 } }
+                    if k != 0 { k = if k < 0 { -1 } else { 1 } }
+                    spec.assert_eq(r, want, "${inorder[i]} and ${inorder[j]}, compared")
+                    spec.assert_eq(k, want, "${inorder[i]} and ${inorder[j]}, by their keys")
+                }
+            }
+        }
         spec.it("is a total order: nothing compares greater than itself") callback {
             names = make([]string, 10)
             names[0] = "a"; names[1] = "a1"; names[2] = "a01"; names[3] = "a10"

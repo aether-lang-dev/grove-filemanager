@@ -40,6 +40,13 @@ main() {
             spec.assert_str_eq(typing(leaping.leap_new(), "b", -1, 5000), "banana.txt", "the first")
             spec.assert_str_eq(typing(leaping.leap_new(), "be", -1, 5000), "Beta", "two letters")
             spec.assert_str_eq(typing(leaping.leap_new(), "BER", -1, 5000), "berry.md", "three")
+            l = leaping.leap_new()
+            on = leaping.leap_key(l, "É", 5000)
+            got = leaping.leap_find(l, rows(), 9, |k: int| { return name(k - 1) }, -1, on)
+            spec.assert_str_eq(name(got - 1), "été.txt", "one with an accent")
+            on = leaping.leap_key(l, "é", 5100)
+            got = leaping.leap_find(l, rows(), 9, |k: int| { return name(k - 1) }, got, on)
+            spec.assert_str_eq(name(got - 1), "édition", "and again")
         }
         spec.it("the same letter again goes to the next, and round") callback {
             l = leaping.leap_new()

@@ -6,6 +6,7 @@
 exports(Leap, leap_new, leap_key, leap_find, PAUSE_MS)
 
 import std.string
+import lettering
 import model
 
 const PAUSE_MS = 1000      // how long after a letter the next begins a new word
@@ -33,22 +34,18 @@ leap_key(l: *Leap, letter: string, now: long) -> int {
 }
 
 begins(name: string, with: string) -> int {
-    n = string.length(with)
-    if n > string.length(name) { return 0 }
-    for (i = 0; i < n; i++) {
-        if model.fold_case_char(string.char_at(name, i)) != model.fold_case_char(string.char_at(with, i)) { return 0 }
-    }
-    return 1
+    return string.starts_with(lettering.fold(name), lettering.fold(with))
 }
 
 // Is it one letter, again and again? How long that letter is, or 0.
-one_letter(t: string) -> int {
+one_letter(s: string) -> int {
+    t = lettering.small(s)
     n = string.length(t)
     w = 1
     // The bytes after a letter's first, in UTF-8.
     while w < n && (string.char_at(t, w) & 192) == 128 { w = w + 1 }
     for (i = w; i < n; i++) {
-        if model.fold_case_char(string.char_at(t, i)) != model.fold_case_char(string.char_at(t, i - w)) { return 0 }
+        if string.char_at(t, i) != string.char_at(t, i - w) { return 0 }
     }
     if n % w != 0 { return 0 }
     return w
