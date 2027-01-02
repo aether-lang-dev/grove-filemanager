@@ -3,7 +3,7 @@
 What Grove needs and cannot have yet. None of it is worked round with C. What has
 been mended is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2027-01-02, against aether-ui `0a8574ca` and Aether 0.1062.0.
+Looked at again on 2027-01-02, against aether-ui `b4f0d714` and Aether 0.1062.0.
 
 ## Aether
 
