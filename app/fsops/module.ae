@@ -46,6 +46,7 @@ import model
 import packing
 import inside
 import copying
+import lettering
 
 // ── What a change does, and what happens on a clash ──────────────────
 
@@ -298,7 +299,7 @@ touch_of(p: *Plan) -> *Touch {
         if string.length(c.dst) > 0 { dir = pathname.parent(c.dst) }
         if c.op == OP_TRASH { dir = trash_dir() }
         if string.length(dir) == 0 { continue }
-        dir = string.to_lower(dir)
+        dir = lettering.fold(dir)
         map.map_put(t.into, dir, "1")
         if c.op == OP_TRASH || c.clash == CLASH_KEEP { map.map_put(t.names, dir, "1") }
     }
@@ -309,7 +310,7 @@ touch_of(p: *Plan) -> *Touch {
 // others the worst of it is a wait.
 note_path(t: *Touch, path: string, wrote: int) {
     if string.length(path) == 0 { return }
-    p = string.to_lower(path)
+    p = lettering.fold(path)
     map.map_put(t.used, p, "1")
     note_above(t.used_up, p)
     if wrote == 0 { return }

@@ -42,6 +42,7 @@ import std.fs
 import std.string
 import std.time
 import std.map
+import lettering
 
 // ── Kinds ────────────────────────────────────────────────────────────
 //
@@ -1248,8 +1249,8 @@ passes_filter(e: Entry, o: *ViewOpts) -> int {
         name = plain(name)
     }
     if o.case_sensitive == 0 {
-        f = string.to_lower(f)
-        name = string.to_lower(name)
+        f = lettering.fold(f)
+        name = lettering.fold(name)
     }
     // A `*` or `?` anywhere makes it a wildcard, for the whole name.
     if string.contains(f, "*") == 1 || string.contains(f, "?") == 1 {

@@ -1,0 +1,48 @@
+// Small letters and capitals, of any alphabet.
+//
+// string.to_lower and to_upper know A to Z. A name is not so limited: with
+// them "café" did not find "CAFÉ", and making it small left the É.
+
+import std.string
+import std.unicode
+
+exports(fold, small, capitals, titled)
+
+// What two spellings of a name that differ in case alone both come to, to
+// compare them by. An accent written as a letter and a mark, as a Mac may keep
+// it, comes to the letter that has it. Not for showing: "ß" comes to "ss".
+// A to Z first, as bytes that are not UTF-8 come back as they were.
+fold(s: string) -> string { return unicode.casefold(string.to_lower(s)) }
+
+small(s: string) -> string { return unicode.lower(string.to_lower(s)) }
+
+capitals(s: string) -> string { return unicode.upper(string.to_upper(s)) }
+
+// A capital to each word, and the rest small. A space, a dash, an underscore,
+// a dot or a bracket starts a word. An apostrophe does not: "Don't".
+titled(s: string) -> string {
+    low = small(s)
+    out = ""
+    from = 0
+    fresh = 1
+    n = string.length(low)
+    i = 0
+    while i < n {
+        c = string.char_at(low, i) & 255
+        to = i + 1
+        while to < n && (string.char_at(low, to) & 192) == 128 { to = to + 1 }
+        if fresh == 1 {
+            was = string.substring(low, i, to)
+            up = capitals(was)
+            // "ß" has no capital of one letter, and "SS" is not how to begin.
+            if string.equals(up, was) == 0 && unicode.grapheme_len(up) == 1 {
+                out = "${out}${string.substring(low, from, i)}${up}"
+                from = to
+            }
+        }
+        fresh = 0
+        if c == 32 || c == 45 || c == 95 || c == 46 || c == 40 { fresh = 1 }
+        i = to
+    }
+    return "${out}${string.substring(low, from, n)}"
+}

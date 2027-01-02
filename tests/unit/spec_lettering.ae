@@ -1,0 +1,36 @@
+// spec_lettering — small letters and capitals, beyond A to Z.
+
+import std.spec
+import std.string
+import lettering
+
+main() {
+    fw = spec.init()
+    spec.describe(fw, "letters") {
+        spec.it("are made small and large in any alphabet") callback {
+            spec.assert_str_eq(lettering.small("CAFÉ ÉTÉ ЖУК ΩΜΕΓΑ 3.TXT"), "café été жук ωμεγα 3.txt", "small")
+            spec.assert_str_eq(lettering.capitals("café été жук ωμεγα 3.txt"), "CAFÉ ÉTÉ ЖУК ΩΜΕΓΑ 3.TXT", "large")
+            spec.assert_str_eq(lettering.capitals("straße"), "STRASSE", "one that comes to two")
+            spec.assert_str_eq(lettering.small("日本 語"), "日本 語", "and where there are none")
+        }
+        spec.it("begin a word, whatever they are") callback {
+            spec.assert_str_eq(lettering.titled("ÉTÉ à l'océan_élan (ñu) жук.ok"), "Été À L'océan_Élan (Ñu) Жук.Ok", "each word")
+            spec.assert_str_eq(lettering.titled("don't 3abc ßa"), "Don't 3abc ßa", "and not where there is nothing to do")
+            spec.assert_str_eq(lettering.titled(""), "", "nor in nothing")
+        }
+        spec.it("are one, to compare") callback {
+            spec.assert_str_eq(lettering.fold("CAFÉ.TXT"), lettering.fold("café.txt"), "large and small")
+            mark = "cafe${string.from_char(204)}${string.from_char(129)}.txt"
+            spec.assert_str_eq(lettering.fold(mark), lettering.fold("CAFÉ.txt"), "an accent of its own, as a Mac may have it")
+            spec.assert_str_eq(lettering.fold("ΟΔΟΣ"), lettering.fold("οδος"), "either end of a Greek word")
+            spec.assert_eq(string.equals(lettering.fold("café"), lettering.fold("cafe")), 0, "but not with an accent and without")
+        }
+        spec.it("of bytes that are not UTF-8 are still A to Z") callback {
+            bad = "AB${string.from_char(255)}C"
+            spec.assert_str_eq(lettering.fold(bad), string.to_lower(bad), "folded")
+            spec.assert_str_eq(lettering.small(bad), string.to_lower(bad), "small")
+            spec.assert_str_eq(lettering.capitals(string.to_lower(bad)), bad, "large")
+        }
+    }
+    return spec.run_summary(fw)
+}

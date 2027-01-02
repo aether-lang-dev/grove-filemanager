@@ -23,6 +23,7 @@ import std.os (os_getenv)
 import pathname
 import model
 import inside
+import lettering
 
 // ── Names for places ─────────────────────────────────────────────────
 
@@ -48,9 +49,9 @@ shorts_add(l: Short[], name: string, path: string) -> Short[] {
 }
 
 shorts_find(l: Short[], name: string) -> int {
-    want = string.to_lower(name)
+    want = lettering.fold(name)
     for (i = 0; i < l.len; i++) {
-        if string.equals(string.to_lower(l[i].name), want) == 1 { return i }
+        if string.equals(lettering.fold(l[i].name), want) == 1 { return i }
     }
     return -1
 }
@@ -262,7 +263,7 @@ struct Offer {
 }
 
 starts_like(name: string, want: string) -> int {
-    return string.starts_with(string.to_lower(name), string.to_lower(want))
+    return string.starts_with(lettering.fold(name), lettering.fold(want))
 }
 
 // The folders in `f` that what is typed could be the start of, at most

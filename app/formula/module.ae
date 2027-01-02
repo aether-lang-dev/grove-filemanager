@@ -38,6 +38,7 @@ import std.string
 import std.regex
 import std.math
 import std.time
+import lettering
 
 struct Facts {
     name: string
@@ -577,7 +578,7 @@ compared(how: string, a: Val, b: Val) -> int {
         if a.num < b.num { way = -1 }
         if a.num > b.num { way = 1 }
     } else {
-        way = string.compare(string.to_lower(said(a)), string.to_lower(said(b)))
+        way = string.compare(lettering.fold(said(a)), lettering.fold(said(b)))
     }
     if string.equals(how, "=") == 1 && way == 0 { return 1 }
     if string.equals(how, "!=") == 1 && way != 0 { return 1 }
@@ -590,8 +591,8 @@ compared(how: string, a: Val, b: Val) -> int {
 
 // "*.jpg|*.png": any of them.
 like(s: string, patterns: string) -> int {
-    low = string.to_lower(s)
-    parts = string.split(string.to_lower(patterns), "|")
+    low = lettering.fold(s)
+    parts = string.split(lettering.fold(patterns), "|")
     for (i = 0; i < string.string_array_size(parts); i++) {
         if string.glob_match(string.trim(string.string_array_get(parts, i)), low) == 1 { return 1 }
     }
@@ -607,9 +608,9 @@ call_of(f: *Formula, i: int, x: Facts) -> Val {
         if holds(a) == 1 { return work(f, ib, x) }
         return work(f, f.nodes[ib].next, x)
     }
-    if string.equals(name, "lower") == 1 { return a_text(string.to_lower(said(a))) }
-    if string.equals(name, "upper") == 1 { return a_text(string.to_upper(said(a))) }
-    if string.equals(name, "title") == 1 { return a_text(titled(said(a))) }
+    if string.equals(name, "lower") == 1 { return a_text(lettering.small(said(a))) }
+    if string.equals(name, "upper") == 1 { return a_text(lettering.capitals(said(a))) }
+    if string.equals(name, "title") == 1 { return a_text(lettering.titled(said(a))) }
     if string.equals(name, "trim") == 1 { return a_text(string.trim(said(a))) }
     if string.equals(name, "len") == 1 { return a_number(letters(said(a)) as float) }
     if string.equals(name, "date") == 1 { return dated(counted(a), 0) }
@@ -650,9 +651,9 @@ call_of(f: *Formula, i: int, x: Facts) -> Val {
         if string.length(said(b)) == 0 { return a_text(s) }
         return a_text(string.string_replace_all(s, said(b), said(work(f, f.nodes[ib].next, x))))
     }
-    if string.equals(name, "contains") == 1 { return a_yes(string.contains(string.to_lower(s), string.to_lower(said(b)))) }
-    if string.equals(name, "starts") == 1 { return a_yes(string.starts_with(string.to_lower(s), string.to_lower(said(b)))) }
-    if string.equals(name, "ends") == 1 { return a_yes(string.ends_with(string.to_lower(s), string.to_lower(said(b)))) }
+    if string.equals(name, "contains") == 1 { return a_yes(string.contains(lettering.fold(s), lettering.fold(said(b)))) }
+    if string.equals(name, "starts") == 1 { return a_yes(string.starts_with(lettering.fold(s), lettering.fold(said(b)))) }
+    if string.equals(name, "ends") == 1 { return a_yes(string.ends_with(lettering.fold(s), lettering.fold(said(b)))) }
     if string.equals(name, "pad") == 1 {
         wide = whole(counted(b), 0, 40)
         sign = ""
@@ -700,24 +701,6 @@ piece(s: string, from: int, many: int) -> string {
     }
     if a < 0 || b <= a { return "" }
     return string.substring(s, a, b)
-}
-
-titled(s: string) -> string {
-    low = string.to_lower(s)
-    out = ""
-    from = 0
-    fresh = 1
-    n = string.length(low)
-    for (i = 0; i < n; i++) {
-        c = string.char_at(low, i)
-        if letter(c) == 1 && fresh == 1 {
-            out = "${out}${string.substring(low, from, i)}${string.to_upper(string.substring(low, i, i + 1))}"
-            from = i + 1
-        }
-        fresh = 0
-        if c == 32 || c == 45 || c == 95 || c == 46 || c == 40 { fresh = 1 }
-    }
-    return "${out}${string.substring(low, from, n)}"
 }
 
 // Seconds as a day: "2026-12-24", or a part of it. Nothing for no date.

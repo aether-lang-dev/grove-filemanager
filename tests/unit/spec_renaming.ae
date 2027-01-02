@@ -83,6 +83,27 @@ main() {
             spec.assert_str_eq(renaming.preview_new(p2, 0), "Holiday Photo.JPG", "each word")
             spec.assert_str_eq(renaming.preview_new(p2, 1), "Don't Panic.txt", "not after an apostrophe")
         }
+        spec.it("an accent keeps its place when the letters change, on the disk too") callback {
+            one = make([]string, 1)
+            one[0] = "CAFÉ de l'été.txt"
+            d, ps = folder(one)
+            r = renaming.recipe_new()
+            r.letters = renaming.CASE_LOWER
+            p = renaming.rename_preview(ps, r)
+            spec.assert_str_eq(renaming.preview_new(p, 0), "café de l'été.txt", "small")
+            spec.assert_str_eq(renaming.preview_problem(p, 0), "", "and nothing is in its way")
+            _w, err = fsops.apply(renaming.rename_plan(p), null)
+            spec.assert_str_eq(err, "", "done")
+            spec.assert_eq(count_in(d), 1, "still one file")
+            l, _e = fs.list_dir(d)
+            spec.assert_str_eq(fs.dir_list_get(l, 0), "café de l'été.txt", "by its new name")
+            fs.dir_list_free(l)
+            spec.assert_str_eq(body_of("${d}/café de l'été.txt"), one[0], "with what was in it")
+            r.letters = renaming.CASE_UPPER
+            ps[0] = "${d}/café de l'été.txt"
+            spec.assert_str_eq(renaming.preview_new(renaming.rename_preview(ps, r), 0), "CAFÉ DE L'ÉTÉ.txt", "large")
+            _z = fs.remove_tree(d)
+        }
         spec.it("a regular expression with groups; a bad one is said, not guessed at") callback {
             r = renaming.recipe_new()
             r.regex = 1

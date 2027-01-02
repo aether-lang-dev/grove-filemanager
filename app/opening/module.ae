@@ -17,6 +17,7 @@ import std.list
 import std.os (os_getenv)
 import pathname
 import model
+import lettering
 
 struct Program {
     name: string
@@ -93,9 +94,9 @@ found_sorted(f: *Found) -> Program[] {
     for (i = 0; i < out.len; i++) {
         n, _e = list.get_string(f.names, i)
         d, _d = list.get_string(f.ids, i)
-        low = string.to_lower(n)
+        low = lettering.fold(n)
         at = i
-        while at > 0 && string.compare(string.to_lower(out[at - 1].name), low) > 0 {
+        while at > 0 && string.compare(lettering.fold(out[at - 1].name), low) > 0 {
             out[at] = out[at - 1]
             at = at - 1
         }
@@ -195,7 +196,7 @@ shortcuts(f: *Found, dir: string, deep: int) {
 // Those with `text` in their names, with the ones that start with it first,
 // and before them all the one that was `last` used, if it is one of them.
 matching(all: Program[], text: string, last: string) -> int[] {
-    q = string.to_lower(string.trim(text))
+    q = lettering.fold(string.trim(text))
     n = 0
     for (i = 0; i < all.len; i++) { if rank(all[i], q, last) >= 0 { n = n + 1 } }
     out = make([]int, n)
@@ -209,7 +210,7 @@ matching(all: Program[], text: string, last: string) -> int[] {
 }
 
 rank(p: Program, q: string, last: string) -> int {
-    low = string.to_lower(p.name)
+    low = lettering.fold(p.name)
     if string.contains(low, q) == 0 { return -1 }
     if string.length(last) > 0 && string.equals(p.id, last) == 1 { return 0 }
     if string.starts_with(low, q) == 1 { return 1 }

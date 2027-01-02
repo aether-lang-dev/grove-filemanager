@@ -63,6 +63,7 @@ main() {
         }
         spec.it("says yes or no") callback {
             spec.assert_eq(is("size > 2 MB and ext = \"pdf\""), 1, "capitals are all one")
+            spec.assert_eq(is("contains(stem, \"été\") and starts(stem, \"ÉTÉ\") and stem like \"*É*\""), 1, "with an accent as well")
             spec.assert_eq(is("size > 2 MB && ext != 'pdf'"), 0, "either quote")
             spec.assert_eq(is("not kind = \"folder\""), 1, "not is of all that follows")
             spec.assert_eq(is("ext = \"doc\" or count >= 3 and n < 8"), 1, "and before or")
@@ -86,6 +87,7 @@ main() {
             spec.assert_str_eq(says("pad(-n, 3)"), "-007", "after the sign")
             spec.assert_str_eq(says("replace(stem, \" \", \"_\")"), "Été_Report", "every one")
             spec.assert_str_eq(says("title(\"the old man\")"), "The Old Man", "a capital each")
+            spec.assert_str_eq(says("upper(stem) & lower(stem) & title(\"à été\")"), "ÉTÉ REPORTété reportÀ Été", "accents and all")
             spec.assert_str_eq(says("if(age < 7, \"new\", \"old\")"), "old", "one or the other")
             spec.assert_str_eq(says("\"say \"\"yes\"\"\""), "say \"yes\"", "a quote in quotes")
             spec.assert_str_eq(says("round(2.567, 1) & \"/\" & round(2.567)"), "2.6/3", "rounded")

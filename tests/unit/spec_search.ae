@@ -285,6 +285,21 @@ tree() {
             spec.assert_eq(has(names2, x2.npending, "small.bin"), 1, "small.bin")
             search.search_free(s2)
         }
+        spec.it("finds a name and words with an accent, large or small") callback {
+            fs.write(join(dir, "MENÜ.txt"), "Ein ÄPFEL")
+            for (i = 0; i < 3; i++) {
+                c = crit_at(dir, "menü")
+                if i == 1 { c.name_pat = "me?ü.*" }
+                if i == 2 { c.name_pat = ""; c.content = "äpfel" }
+                s = run_search(c)
+                x = s as *search.Search
+                names = collect(s)
+                spec.assert_eq(has(names, x.npending, "MENÜ.txt"), 1, "way ${i}")
+                spec.assert_eq(x.matches, 1, "and nothing else")
+                search.search_free(s)
+            }
+            fs.delete(join(dir, "MENÜ.txt"))
+        }
         spec.it("content search finds the needle, skips the binary") callback {
             c = crit_at(dir, "")
             c.content = "needle"

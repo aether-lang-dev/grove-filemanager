@@ -44,6 +44,7 @@ import ui.civildate
 import ui.month (NO_DATE)
 import pathname
 import model
+import lettering
 
 // The kind mask: which kinds a search reports. A bit per kind, AND-ed
 // against the entry's own, so "files and folders" is one number.
@@ -218,10 +219,10 @@ name_allowed(name: string, c: *Criteria) -> int {
         if c.case_sensitive == 1 {
             return string.glob_match(pat, name)
         }
-        return string.glob_match(string.to_lower(pat), string.to_lower(name))
+        return string.glob_match(lettering.fold(pat), lettering.fold(name))
     }
     if c.case_sensitive == 0 {
-        return string.contains(string.to_lower(name), string.to_lower(pat))
+        return string.contains(lettering.fold(name), lettering.fold(pat))
     }
     return string.contains(name, pat)
 }
@@ -310,8 +311,8 @@ content_allowed(path: string, s: ptr) -> int {
     hay = data
     needle = c.content
     if c.case_sensitive == 0 {
-        hay = string.to_lower(hay)
-        needle = string.to_lower(needle)
+        hay = lettering.fold(hay)
+        needle = lettering.fold(needle)
     }
     return string.contains(hay, needle)
 }

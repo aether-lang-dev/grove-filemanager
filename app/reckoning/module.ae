@@ -19,6 +19,7 @@ import model
 import formula
 import columns
 import state (App, Shared, OWN, C_OWN, entry_at, is_selected, in_archive)
+import lettering
 
 // A file's tags, "red,work", or "". Read once per listing: the grid asks
 // for every cell it draws, every time it draws it.
@@ -127,7 +128,7 @@ own_add(s: *Shared, title: string, source: string, fixed: int) -> string {
     }
     at = s.own_n
     for (i = 0; i < s.own_n; i++) {
-        if string.equals(string.to_lower(s.own_titles[i]), string.to_lower(name)) == 1 { at = i }
+        if string.equals(lettering.fold(s.own_titles[i]), lettering.fold(name)) == 1 { at = i }
     }
     if at < s.own_fixed && fixed == 0 {
         formula.formula_free(f)
@@ -152,7 +153,7 @@ own_add(s: *Shared, title: string, source: string, fixed: int) -> string {
 // Put the one that has this title beside the name, where it will be seen.
 own_show(s: *Shared, title: string) {
     for (i = 0; i < s.own_n; i++) {
-        if string.equals(string.to_lower(s.own_titles[i]), string.to_lower(string.trim(title))) == 0 { continue }
+        if string.equals(lettering.fold(s.own_titles[i]), lettering.fold(string.trim(title))) == 0 { continue }
         s.columns = columns.columns_text(columns.columns_by_name(columns.columns_from(s.columns), C_OWN + i))
     }
 }

@@ -257,6 +257,8 @@ views() {
             spec.assert_eq(keeps("cafe", "cafe\xcc\x81.txt", ""), 1, "as a mark of its own")
             spec.assert_eq(keeps("lodz", "Łódź", ""), 1, "Polish")
             spec.assert_eq(keeps("cafe", "café.txt", "accents"), 0, "not when they matter")
+            spec.assert_eq(keeps("CAFÉ", "café.txt", "accents"), 1, "though its capitals do not")
+            spec.assert_eq(keeps("CAFÉ", "café.txt", "accents case"), 0, "till they do")
             spec.assert_str_eq(model.plain("naïve ☕ straße 日本"), "naive ☕ straße 日本", "and nothing else is touched")
         }
         spec.it("several sort keys apply in order") callback {

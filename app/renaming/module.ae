@@ -31,6 +31,7 @@ import pathname
 import model
 import fsops
 import formula
+import lettering
 
 const CASE_KEEP = 0
 const CASE_LOWER = 1
@@ -88,7 +89,7 @@ preview_problem(p: *Preview, i: int) -> string { return p.lines[i].problem }
 // What one spelling of a path is known by. The disk this runs on may fold
 // case, so "A.txt" and "a.txt" are treated as one name everywhere: at worst
 // that refuses a pair a stricter disk would have taken.
-key_of(path: string) -> string { return string.to_lower(path) }
+key_of(path: string) -> string { return lettering.fold(path) }
 
 rename_preview(paths: string[], r: *Recipe) -> *Preview {
     p = heap.new(Preview)
@@ -210,9 +211,9 @@ new_name(path: string, old: string, dir: string, r: *Recipe, re: ptr, i: int,
             stem = string.string_replace_all(stem, r.find, r.put)
         }
     }
-    if r.letters == CASE_LOWER { stem = string.to_lower(stem) }
-    if r.letters == CASE_UPPER { stem = string.to_upper(stem) }
-    if r.letters == CASE_TITLE { stem = title_case(stem) }
+    if r.letters == CASE_LOWER { stem = lettering.small(stem) }
+    if r.letters == CASE_UPPER { stem = lettering.capitals(stem) }
+    if r.letters == CASE_TITLE { stem = lettering.titled(stem) }
 
     // One pass: what a token brings in is never looked at for tokens, so a
     // file really called "{n}.txt" keeps its name.
@@ -273,29 +274,6 @@ padded(v: int, digits: int) -> string {
     s = "${v}"
     while string.length(s) < digits { s = "0${s}" }
     return "${sign}${s}"
-}
-
-title_case(s: string) -> string {
-    low = string.to_lower(s)
-    out = ""
-    from = 0
-    fresh = 1
-    n = string.length(low)
-    for (i = 0; i < n; i++) {
-        c = string.char_at(low, i)
-        letter = 0
-        if c >= 97 && c <= 122 { letter = 1 }
-        if letter == 1 && fresh == 1 {
-            up = string.to_upper(string.substring(low, i, i + 1))
-            out = "${out}${string.substring(low, from, i)}${up}"
-            from = i + 1
-        }
-        // A space, a dash, an underscore, a dot or a bracket starts a word.
-        // An apostrophe does not: "don't", not "Don'T".
-        fresh = 0
-        if c == 32 || c == 45 || c == 95 || c == 46 || c == 40 { fresh = 1 }
-    }
-    return "${out}${string.substring(low, from, n)}"
 }
 
 // ── The plan ─────────────────────────────────────────────────────────

@@ -100,6 +100,7 @@ import sheets
 import tabs
 import acting
 import acting (SelParts, template_expand)
+import lettering
 
 // ── The configuration ────────────────────────────────────────────────
 
@@ -3887,7 +3888,7 @@ columns_called(s: *session.Shared, names: string) -> string {
     for (i = 0; i < string.string_array_size(parts); i++) {
         one = string.trim(string.string_array_get(parts, i))
         for (k = 0; k < session.own_count(s); k++) {
-            if string.equals(string.to_lower(one), string.to_lower(session.own_title(s, k))) == 1 {
+            if string.equals(lettering.fold(one), lettering.fold(session.own_title(s, k))) == 1 {
                 one = columns.column_name(session.C_OWN + k)
                 break
             }
