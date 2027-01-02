@@ -29,7 +29,7 @@ exports(
     Clash, clash_new,
     Plan, plan_new, plan_add, plan_clashes, Touch, touch_of, touch_free, touches_meet, plan_resolve,
     apply, run_slice, plan_close, plan_copied, plan_total, plan_finished, plan_rest, inverse, plan_target,
-    do_rename, do_new_folder, do_new_file, do_copy, do_move, do_trash,
+    do_rename, do_new_folder, do_new_file, do_new_bytes, do_copy, do_move, do_trash,
     do_duplicate, do_delete_permanent,
     unique_name, link_name, trash_dir, put_back,
     describe_plan
@@ -806,6 +806,14 @@ do_new_file(dir: string, name: string) -> (string, string) {
     dst = model.join(dir, unique_name(dir, name))
     err = fs.write(dst, "")
     if string.length(err) != 0 { return "", err }
+    return dst, ""
+}
+
+// The same, with something in it. What could not all be written is not left.
+do_new_bytes(dir: string, name: string, data: byte[]) -> (string, string) {
+    dst = model.join(dir, unique_name(dir, name))
+    err = fs.write_binary(dst, data)
+    if string.length(err) != 0 { _d = fs.delete(dst); return "", err }
     return dst, ""
 }
 

@@ -65,6 +65,7 @@ struct Viewer {
     back: ptr              // squares, for one that can be seen through
     bw: int
     bh: int
+    copying: int           // 1 while it is on its way to the clipboard
     dragging: int
     mx: float
     my: float
@@ -220,6 +221,61 @@ again(v: *Viewer) {
     draw(v)
 }
 
+// ── Copying it ───────────────────────────────────────────────────────
+
+// A picture on its way to the clipboard, packed off the UI thread from pixels
+// of its own.
+struct Copy {
+    px: ptr
+    w: int
+    h: int
+    png: ptr
+    len: int
+    err: string
+}
+
+// As it is turned, all of it, in place of what the clipboard held.
+copy_picture(v: *Viewer) {
+    if !ready(v) || v.copying == 1 { return }
+    k = heap.new(Copy)
+    k.px = picturing.turned(v.now.px, v.now.w, v.now.h, v.look.quarters, v.look.mirrored)
+    k.w = picturing.look_wide(v.look)
+    k.h = picturing.look_tall(v.look)
+    k.png = null
+    k.len = 0
+    k.err = ""
+    v.copying = 1
+    ui.set_text(v.line, "Copying…")
+    send_copy(v as ptr, k as ptr)
+}
+
+send_copy(vp: @keep ptr, kp: @keep ptr) {
+    job = ui.background(|| { pack(kp as *Copy); return null }) callback |_r: ptr| { copied(vp, kp) }
+    if job == 0 { pack(kp as *Copy); copied(vp, kp) }
+}
+
+pack(k: *Copy) {
+    png, n, err = picturing.png_of(k.px, k.w, k.h)
+    k.png = png
+    k.len = n
+    k.err = string.concat(err, "")
+}
+
+copied(vp: @keep ptr, kp: @keep ptr) {
+    v = vp as *Viewer
+    k = kp as *Copy
+    said = k.err
+    if k.png != null {
+        said = "The clipboard would not take it"
+        if ui.clipboard_write_png((k.png as byte[])[0..k.len]) == 1 { said = "Copied, ${k.w} × ${k.h}" }
+        free(k.png)
+    }
+    if k.px != null { free(k.px) }
+    v.copying = 0
+    if v.live == 1 { ui.set_text(v.line, said) }
+    heap.free(k)
+}
+
 // ── Drawing it ───────────────────────────────────────────────────────
 
 draw(v: *Viewer) {
@@ -366,6 +422,7 @@ press(v: *Viewer, k: string) {
     if is(k, "f") { mirror(v, 0) }
     if is(k, "F") || is(k, "v") { mirror(v, 1) }
     if is(k, "u") { upright(v) }
+    if is(k, "c") { copy_picture(v) }
     if is(k, "Left") { arrow(v, -1, 0) }
     if is(k, "Right") { arrow(v, 1, 0) }
     if is(k, "Up") { arrow(v, 0, -1) }
@@ -450,6 +507,7 @@ view_picture_at(app: *session.App, path: string) {
     v.bw = 0
     v.bh = 0
     v.dragging = 0
+    v.copying = 0
     v.mx = 0.0
     v.my = 0.0
     v.canvas = 0
@@ -484,6 +542,7 @@ view_picture_at(app: *session.App, path: string) {
             btn("Upside down") callback { mirror(v, 1); keys_back(v) }
             btn("As it was") callback { upright(v); keys_back(v) }
             spacer()
+            btn("Copy") callback { copy_picture(v); keys_back(v) }
             btn("Close") callback { shut(v) }
         }
     }

@@ -4,6 +4,7 @@
 import std.spec
 import std.string
 import std.mem
+import std.zlib
 import picturing
 
 extern malloc(size: int) -> ptr
@@ -82,6 +83,44 @@ main() {
             k = picturing.look_new(50000, 100, 500.0, 500.0)
             picturing.look_zoom(k, 0.5, 0.0, 0.0)
             near(k.scale, 0.01, "or as small as it fits at")
+        }
+    }
+    spec.describe(fw, "a picture as a file") {
+        spec.it("is a PNG, with every pixel as it was") callback {
+            p = numbered(3, 2)
+            _s = mem.set_int(p, 0, -1)
+            png, n, err = picturing.png_of(p, 3, 2)
+            spec.assert_str_eq(err, "", "made")
+            b = (png as byte[])[0..n]
+            spec.assert_eq(b[0] as int, 137, "what a PNG begins with")
+            spec.assert_eq(b[19] as int * 10 + b[23] as int, 32, "three by two")
+            // What is known of its end, whatever is in it.
+            spec.assert_eq(b[n - 4] as int * 256 + b[n - 3] as int, 0xAE42, "and ends with")
+            raw, m, zerr = zlib.inflate(b[41..n - 16])
+            spec.assert_str_eq(zerr, "", "unpacked")
+            spec.assert_eq(m, 26, "two rows, and a byte for each")
+            r = string.bytes(raw)
+            same = 1
+            for (y = 0; y < 2; y++) {
+                for (i = 0; i < 12; i++) {
+                    v = r[y * 13 + 1 + i] as int
+                    if i >= 4 { v = (v + mem.get_byte(p, y * 12 + i - 4)) & 255 }
+                    if v != mem.get_byte(p, y * 12 + i) { same = 0 }
+                }
+            }
+            spec.assert_eq(same, 1, "every one")
+            free(png)
+            free(p)
+        }
+        spec.it("is not made of nothing, nor of too much") callback {
+            _p, n, err = picturing.png_of(null, 3, 2)
+            spec.assert_eq(n, 0, "none")
+            spec.assert_true(string.length(err) > 0, "and why")
+            p = numbered(1, 1)
+            _q, m, big = picturing.png_of(p, 60000, 60000)
+            spec.assert_eq(m, 0, "none")
+            spec.assert_contains(big, "Too big", "and why")
+            free(p)
         }
     }
     spec.describe(fw, "moving it") {

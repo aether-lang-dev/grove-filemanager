@@ -11,11 +11,13 @@ exports(
     Look, look_new, look_stage, look_fit, look_actual, look_zoom, look_pan,
     look_turn, look_mirror, look_upright, look_box, look_wide, look_tall,
     look_spills, look_percent,
-    turned, halved, see_through, checks, is_picture, smaller, boxed
+    turned, halved, see_through, checks, is_picture, smaller, boxed, png_of
 )
 
 import std.mem
 import std.string
+import std.hash
+import std.zlib
 import model
 
 extern malloc(size: int) -> ptr
@@ -280,6 +282,59 @@ smaller(px: @keep ptr, w: int, h: int, side: int) -> (ptr, int, int) {
         nh = nh / 2
     }
     return now, nw, nh
+}
+
+// ── As a file ────────────────────────────────────────────────────────
+
+const MOST_PIXELS = 100000000  // what is made into a PNG in one piece
+
+// The bytes of a PNG of it, how many, and "" or why there are none.
+png_of(px: ptr, w: int, h: int) -> (ptr, int, string) {
+    if px == null || w < 1 || h < 1 { return null, 0, "There is no picture" }
+    if (w as long) * h > MOST_PIXELS { return null, 0, "Too big to copy as a picture" }
+    line = w * 4 + 1
+    raw = malloc(line * h)
+    if raw == null { return null, 0, "There is not the memory to copy it" }
+    for (y = 0; y < h; y++) {
+        to = y * line
+        from = y * w * 4
+        // Each pixel less the one before it: most come to little, and pack well.
+        _f = mem.set_byte_unchecked(raw, to, 1)
+        for (i = 0; i < w * 4; i++) {
+            b = mem.get_byte_unchecked(px, from + i)
+            if i >= 4 { b = b - mem.get_byte_unchecked(px, from + i - 4) }
+            _s = mem.set_byte_unchecked(raw, to + 1 + i, b & 255)
+        }
+    }
+    packed, n, err = zlib.deflate((raw as byte[])[0..line * h], 3)
+    free(raw)
+    if string.length(err) != 0 { return null, 0, string.concat(err, "") }
+    out = malloc(n + 57)
+    if out == null { return null, 0, "There is not the memory to copy it" }
+    sign = [137, 80, 78, 71, 13, 10, 26, 10]
+    for (i = 0; i < 8; i++) { _b = mem.set_byte_unchecked(out, i, sign[i]) }
+    big_end(out, 16, w as long)
+    big_end(out, 20, h as long)
+    // Eight bits each of red, green, blue and how solid.
+    how = [8, 6, 0, 0, 0]
+    for (i = 0; i < 5; i++) { _b = mem.set_byte_unchecked(out, 24 + i, how[i]) }
+    chunk(out, 8, "IHDR", 13)
+    z = string.bytes(packed)
+    for (i = 0; i < n; i++) { _b = mem.set_byte_unchecked(out, 41 + i, z[i] as int) }
+    chunk(out, 33, "IDAT", n)
+    chunk(out, 45 + n, "IEND", 0)
+    return out, n + 57, ""
+}
+
+// What goes round the `n` bytes that are there already, eight on from `at`.
+chunk(out: ptr, at: int, kind: string, n: int) {
+    big_end(out, at, n as long)
+    for (i = 0; i < 4; i++) { _b = mem.set_byte_unchecked(out, at + 4 + i, string.char_at(kind, i)) }
+    big_end(out, at + 8 + n, hash.crc32((out as byte[])[at + 4..at + 8 + n]))
+}
+
+big_end(out: ptr, at: int, v: long) {
+    for (i = 0; i < 4; i++) { _b = mem.set_byte_unchecked(out, at + i, ((v >> (24 - i * 8)) & 255) as int) }
 }
 
 // How big a picture of w by h is in a square box, and never bigger than it is.

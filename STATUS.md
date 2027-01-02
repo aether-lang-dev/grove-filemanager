@@ -183,7 +183,8 @@ The **image viewer** landed on 2026-12-23: Space on a picture, or a click on
 one in the preview or the gallery. The input's keys (`+ - 0 1 r f` and the
 arrows) and its range of zoom, with next and previous besides. Two
 fingers zoom it since 2027-01-02, and change the size of the icons in the icon
-view; Ctrl with the wheel does the same on Linux and Windows.
+view; Ctrl with the wheel does the same on Linux and Windows. It copies what it
+shows, turned as it is, and a picture on the clipboard is pasted as a file.
 
 The **remembered choice** of encoding landed on 2026-12-23 too: a picker over
 the text in the preview, kept for every file with the same ending.

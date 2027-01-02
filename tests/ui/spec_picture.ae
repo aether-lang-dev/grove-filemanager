@@ -41,6 +41,15 @@ gone(t: string) -> int {
     return 0
 }
 
+// 1 once there is no such file in the folder.
+away(name: string) -> int {
+    for (i = 0; i < 50; i++) {
+        if fs.exists("${fixture()}/${name}") == 0 { return 1 }
+        sleep(100)
+    }
+    return 0
+}
+
 // The picture's canvas: far the biggest there is. Its number, not a widget's.
 canvas() -> int {
     v, _e = json.parse(uidriver.get_body("/widgets"))
@@ -230,6 +239,29 @@ main() {
             spec.assert_eq(says("corner.png  (2 of 3)"), 1, "and the next is no worse for it")
             press("Escape")
             spec.assert_eq(gone("(2 of 3)"), 1, "closed")
+        }
+        spec.it("is copied as it is turned, and pasted as a file") callback {
+            pick("corner.png")
+            look()
+            spec.assert_eq(says("corner.png  (2 of 3)"), 1, "open")
+            press("r")
+            press("c")
+            spec.assert_eq(says("Copied, 60 × 120"), 1, "on its side")
+            press("Escape")
+            uidriver.window_key("Primary+V")
+            spec.assert_eq(says("Pasted the picture as Pasted picture.png"), 1, "and it says where it went")
+            pick("Pasted picture.png")
+            look()
+            spec.assert_eq(says("60 × 120   400%, to fit"), 1, "the size it was copied at")
+            spec.assert_str_eq(colour(45, -90), "red", "its corner at the top right")
+            spec.assert_str_eq(colour(-45, 90), "blue", "and the rest")
+            press("Escape")
+            uidriver.window_key("Primary+V")
+            spec.assert_eq(says("Pasted picture (1).png"), 1, "again is another")
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(away("Pasted picture (1).png"), 1, "undone, and gone")
+            uidriver.window_key("Primary+Z")
+            spec.assert_eq(away("Pasted picture.png"), 1, "and the first")
         }
         spec.it("is not for what is no picture") callback {
             pick("notes.txt")
