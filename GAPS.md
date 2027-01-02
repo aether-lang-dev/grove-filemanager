@@ -3,7 +3,7 @@
 What Grove needs and cannot have yet. None of it is worked round with C. What has
 been mended is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2027-01-02, against aether-ui `243b42a0` and Aether 0.1061.0.
+Looked at again on 2027-01-02, against aether-ui `0a8574ca` and Aether 0.1062.0.
 
 ## Aether
 
@@ -19,7 +19,6 @@ Looked at again on 2027-01-02, against aether-ui `243b42a0` and Aether 0.1061.0.
 - **`fs.watch_open` for all that is below a folder**, not it alone, for the disk map.
 - **Zip with permissions, dates and links**, as `std.tar` has.
 - **gzip in pieces, or with a bound**: it is inflated whole, in memory.
-- **A closure given where a plain `ptr` is wanted** compiles, and crashes when used.
 
 ## aether-ui
 

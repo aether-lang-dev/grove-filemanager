@@ -99,12 +99,12 @@ Windows: builds and runs, and its specs are green (`PROGRESS.md`, "Windows");
 not yet looked at on a screen. Use an MSYS2
 MINGW64 shell.
 
-Aether: 0.1061.0 or later, as released. It is moved on as Aether is: older ones are
+Aether: 0.1062.0 or later, as released. It is moved on as Aether is: older ones are
 not tried. The settings file is `std.recoverable`'s to keep. `build.sh`
 uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was
 built here from its commit, before the release.)
 
-Toolkit state: aether-ui pinned at `243b42a0`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
+Toolkit state: aether-ui pinned at `0a8574ca`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
 because the toolkit's build now leaves the driver out unless asked for it.
 Measured along the way: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, builds its sorted view in 168 ms; the same folder searches end to

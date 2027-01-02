@@ -931,7 +931,7 @@ run_explorer(c: *Config) {
                     // by the same function — the probe said a container built
                     // in a plain function called from a builder block does
                     // attach, so the window is not written twice.
-                    panes = splitview("h") {
+                    _panes = splitview("h") {
                         weight(1)
                         _l = build_pane(c, app, shell)
                         _r = build_pane(c, app2, shell)
@@ -1274,8 +1274,8 @@ build_pane(c: *Config, app: *session.App, shell: *session.Shell) -> Widget {
         ui.on_secondary_click(wbox) callback |x: float, y: float| {
             right_in_grid(c, shell, app, x as int, y as int)
         }
-        gl = views.build_gallery(app)
-        mb = diskmap.map_build(app)
+        _gl = views.build_gallery(app)
+        _mb = diskmap.map_build(app)
     }
     app.pane = p
     return p
@@ -3614,8 +3614,8 @@ row_at_place(a: *session.App, x: int, y: int) -> int {
 right_in_grid(c: *Config, shell: *session.Shell, a: *session.App, x: int, y: int) {
     box = a.grid_box
     if wall.wall_up(a) == 1 { box = a.wall_box }
-    bx, by, _bw, _bh = ui.widget_rect(box)
-    gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(wall.grid_now(a)))
+    _bx, by, _bw, _bh = ui.widget_rect(box)
+    _gx, gy, _gw, _gh = ui.widget_rect(ui.datagrid_widget(wall.grid_now(a)))
     if by + y - gy < HEADERS && wall.wall_up(a) == 0 {
         if a.on_pane_click != null { call(a.on_pane_click, a) }
         ui.menu_popup(shell.shared.cols_menu, a.grid_box)

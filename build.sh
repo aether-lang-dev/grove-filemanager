@@ -26,8 +26,8 @@ UI="$ROOT/ext/aether-ui"
 # mends a good deal on Windows, and std.recoverable takes options. 0.1035.0 tells
 # Windows which versions a program knows, without which nothing behind a sheet is
 # dimmed on Windows 11, and lets a closure use a `_e` of the function round it.
-# 0.1061.0 has unicode.upper.
-AETHER_PIN=0.1061.0
+# 0.1061.0 has unicode.upper. 0.1062.0 warns of a closure given for a plain ptr.
+AETHER_PIN=0.1062.0
 have="$(ae version 2>/dev/null | sed -n '1s/^ae \([0-9.]*\).*/\1/p')"
 if [ "$(printf '%s\n' "$AETHER_PIN" "${have:-0}" | sort -V | head -1)" != "$AETHER_PIN" ]; then
     echo "error: Grove needs Aether $AETHER_PIN or later; ${have:-no ae} is on PATH. Try: ae version install v$AETHER_PIN" >&2
@@ -93,4 +93,6 @@ mkdir -p "$ROOT/build"
 }
 [ -x "$ROOT/build/$NAME" ] || { cat "$ROOT/build/.last_build.log" >&2; exit 1; }
 echo "$now" > "$MADE"
+# What the compiler has to say of Grove's own source, said though it was built.
+awk -v RS= -v ORS='\n\n' '/^warning/ && /\/app\/|\/\.entry\//' "$ROOT/build/.last_build.log" >&2
 echo "built: build/$NAME"

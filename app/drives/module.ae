@@ -57,7 +57,7 @@ drive_name(path: string) -> string {
     if l != null {
         for (i = 0; i < fs.dir_list_count(l); i++) {
             one = fs.dir_list_get(l, i)
-            real, k, _w = pathname.real("/Volumes/${one}")
+            real, _k, _w = pathname.real("/Volumes/${one}")
             if string.equals(real, "/") == 1 { name = string.concat(one, "") }
         }
         fs.dir_list_free(l)
