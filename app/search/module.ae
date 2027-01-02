@@ -529,7 +529,8 @@ parse_size(text: string) -> long {
         } else if string.equals(rest, "gb") == 1 || string.equals(rest, "g") == 1 {
             mult = 1024 * 1024 * 1024
         } else if string.equals(rest, "tb") == 1 || string.equals(rest, "t") == 1 {
-            mult = 1024 * 1024 * 1024 * 1024
+            long gb = 1024 * 1024 * 1024     // all four are more than an int holds
+            mult = gb * 1024
         } else {
             return -1
         }

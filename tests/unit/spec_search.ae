@@ -169,7 +169,9 @@ filters() {
             long gb = 1024 * 1024 * 1024
             spec.assert_eq(search.parse_size("1gb"), gb, "1gb")
             long tb = gb * 1024
-            spec.assert_eq(search.parse_size("1tb"), tb, "1tb")
+            // assert_eq is of ints, and the low half of this is 0.
+            spec.assert_true(search.parse_size("1tb") == tb, "1tb")
+            spec.assert_true(search.parse_size("3 TB") == tb * 3, "3 TB")
             spec.assert_eq(search.parse_size("abc"), -1, "garbage is don't care")
             spec.assert_eq(search.parse_days(""), 0, "empty days are don't care")
             spec.assert_eq(search.parse_days("7"), 7, "7 days")
