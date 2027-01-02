@@ -8,7 +8,7 @@
 // What asks a pane for "the grid" asks here, for it may be this one.
 
 exports(
-    wall_up, wall_ready, wall_fit, wall_make, wall_draw, wall_size_name, wall_cells,
+    wall_up, wall_ready, wall_fit, wall_make, wall_draw, wall_size_name, wall_cells, wall_pinch,
     grid_now, row_under, row_place, cursor_to, WALLS, TILES
 )
 
@@ -31,6 +31,7 @@ const WALLS = 4            // how many sizes of icon there are
 // Room for the scroll bar: as much as the grid leaves it before it has seen how
 // wide it is. Any less, and the last column is partly out of sight on Windows.
 const BAR = 24
+const PINCH = 1.2          // how far two fingers go from one size to the next
 const HEAD_H = 26
 const WORTH = 32           // an icon smaller than this is no place for a picture
 const TYPE = 12.0          // how big the names are
@@ -136,6 +137,20 @@ wall_make(a: *App) {
         a.wall_w = w
         if wall_up(a) == 1 { wall_fit(a); _r = ui.datagrid_refresh(a.wall) }
     })
+}
+
+// Two fingers went `by` over the icons: the size that makes them, which is the
+// one they are until it has come to enough. Tiles have one size.
+wall_pinch(a: *App, by: float) -> int {
+    if a.view_mode != ICONS_VIEW || by <= 0.0 { return a.icon_size }
+    a.pinched = a.pinched * by
+    to = a.icon_size
+    if a.pinched >= PINCH { to = to + 1 }
+    if a.pinched <= 1.0 / PINCH { to = to - 1 }
+    if to == a.icon_size { return to }
+    a.pinched = 1.0
+    if to < 0 || to >= WALLS { return a.icon_size }
+    return to
 }
 
 // How many cells there are to a line, for the grid's style callback to know

@@ -181,8 +181,9 @@ opens a web page or a file beside it and nothing else.
 
 The **image viewer** landed on 2026-12-23: Space on a picture, or a click on
 one in the preview or the gallery. The input's keys (`+ - 0 1 r f` and the
-arrows) and its range of zoom, with next and previous besides. No pinch: the
-toolkit does not pass one on.
+arrows) and its range of zoom, with next and previous besides. Two
+fingers zoom it since 2027-01-02, and change the size of the icons in the icon
+view; Ctrl with the wheel does the same on Linux and Windows.
 
 The **remembered choice** of encoding landed on 2026-12-23 too: a picker over
 the text in the preview, kept for every file with the same ending.

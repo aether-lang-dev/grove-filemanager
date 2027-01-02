@@ -232,6 +232,22 @@ main() {
             spec.assert_eq(sideways(), 0, "and all in sight")
             spec.assert_eq(uidriver.wait_body_contains("/widgets", "Small Icons", 10), 1, "and it says which")
         }
+        spec.it("change size under two fingers") callback {
+            uidriver.menu_activate_item("Medium Icons")
+            sleep(500)
+            was = of(cell("Documents"), "h")
+            g = on_wall("")
+            uidriver.post_ok("/widget/${g}/pinch?scale=1.1&x=60&y=60", "a little")
+            sleep(300)
+            spec.assert_eq(of(cell("Documents"), "h"), was, "is not enough")
+            uidriver.post_ok("/widget/${g}/pinch?scale=1.1&x=60&y=60", "and a little more")
+            spec.assert_eq(uidriver.wait_body_contains("/widgets", "Large Icons", 20), 1, "is the next size")
+            for (i = 0; i < 20 && of(cell("Documents"), "h") <= was; i++) { sleep(100) }
+            spec.assert_true(of(cell("Documents"), "h") > was, "and they are larger")
+            uidriver.post_ok("/widget/${g}/pinch?scale=0.8&x=60&y=60", "closed")
+            for (i = 0; i < 20 && of(cell("Documents"), "h") != was; i++) { sleep(100) }
+            spec.assert_eq(of(cell("Documents"), "h"), was, "as they were")
+        }
         spec.it("are laid out again when there is less room") callback {
             uidriver.menu_activate_item("Medium Icons")
             sleep(300)

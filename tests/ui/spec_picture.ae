@@ -152,6 +152,18 @@ main() {
             uidriver.post_ok("/canvas/${canvas()}/dblclick?x=300&y=300", "two more")
             spec.assert_eq(says("120 × 60   100%"), 1, "its own size")
         }
+        spec.it("zooms under two fingers, about where they are") callback {
+            press("1")
+            spec.assert_eq(says("120 × 60   100%"), 1, "its own size")
+            on = side("id")
+            // In its red corner: the middle, zoomed, would be blue there.
+            at = "x=${side("w") / 2 - 30}&y=${side("h") / 2 - 15}"
+            uidriver.post_ok("/widget/${on}/pinch?scale=16&${at}", "spread")
+            spec.assert_eq(says("120 × 60   1600%"), 1, "sixteen times as big")
+            spec.assert_str_eq(colour(-30, -15), "red", "with the same place under them")
+            uidriver.post_ok("/widget/${on}/pinch?scale=0.0625&${at}", "closed")
+            spec.assert_eq(says("120 × 60   100%"), 1, "and back")
+        }
         spec.it("moves under a drag and the arrows, to its edge") callback {
             press("0")
             for (i = 0; i < 8; i++) { press("plus") }

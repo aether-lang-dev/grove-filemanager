@@ -540,6 +540,8 @@ listen(v: *Viewer) {
         if !ready(v) { return }
         if v.look.fitted == 1 { zoom(v, 1.0 / v.look.scale, x, y) } else { fit(v) }
     })
+    // Spread and closed, or Ctrl with the wheel where that is the same.
+    _p = ui.on_pinch(ui.canvas_widget(c)) callback |by: float, x: float, y: float| { zoom(v, by, x, y) }
     // A wheel zooms. Two fingers on a trackpad move the picture, as they do
     // everywhere else, and zoom with Cmd or Ctrl held.
     ui.canvas_on_scroll(c, |dx: float, dy: float| {

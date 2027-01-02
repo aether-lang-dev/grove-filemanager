@@ -178,6 +178,10 @@ icon_wall(app: *session.App) {
     }
     app.on_wall_draw = |x: ptr| { draw_wall(x as *session.App) }
     wall.wall_make(app)
+    _p = ui.on_pinch(ui.datagrid_widget(app.wall)) callback |by: float, _x: float, _y: float| {
+        to = wall.wall_pinch(app, by)
+        if to != app.icon_size { session.set_icons(app, to) }
+    }
 }
 
 wall_grid(app: *session.App) {

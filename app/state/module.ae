@@ -427,6 +427,7 @@ struct App {
     flat: int              // 1 when the view shows every file below, flat
     view_mode: int         // 0 details, 1 list, 2 icons, 3 gallery, 4 disk map, 5 tiles
     icon_size: int         // how large the second has them: 0 to 3
+    pinched: float         // how far two fingers have gone to the next of those
     wall: ptr              // the grid the icons and the tiles are in: see wall
     wall_box: ui.Widget
     on_wall_draw: fn       // and draw what is on it again
@@ -676,6 +677,7 @@ app_new(path: string, shared: *Shared) -> *App {
     a.flat = 0
     a.view_mode = 0
     a.icon_size = 1
+    a.pinched = 1.0
     a.wall = null
     a.wall_box = ui.NO_WIDGET
     a.on_wall = null
