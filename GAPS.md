@@ -23,4 +23,5 @@ Looked at again on 2027-01-02, against aether-ui `10c859b4` and Aether 0.1060.0.
 
 ## aether-ui
 
-Nothing now.
+- **The words of a Markdown page cannot be selected**, so none can be copied out of
+  the preview but from its source. Asked for on 2027-01-02.
