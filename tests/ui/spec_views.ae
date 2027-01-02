@@ -90,26 +90,35 @@ views_specs() {
             spec.assert_true(grid_cell("README.md") != 0, "and the top is still there")
         }
         spec.it("the status counts the flat list, not the folder") callback {
+            folder = items_said()
+            spec.assert_true(folder > 0, "the folder's own, to begin with")
             uidriver.window_key("Primary+Shift+F")
-            sleep(600)
-            v = all_widgets()
-            big = 0
-            if v != null {
-                for (i = 0; i < json.json_array_size(v); i++) {
-                    w = json.json_array_get_raw(v, i)
-                    t = uidriver.field_str(w, "text")
-                    if string.contains(t, "items") == 0 { continue }
-                    // "20 items" is the folder; the flat list is more.
-                    if string.contains(t, "20 items") == 0 { big = 1 }
-                }
-                json.json_free(v)
-            }
-            spec.assert_true(big == 1, "the count is the flat one")
+            flat = folder
+            for (n = 0; n < 40 && flat <= folder; n++) { sleep(150); flat = items_said() }
+            spec.assert_true(flat > folder, "the count is the flat one")
             uidriver.window_key("Primary+Shift+F")
             sleep(400)
         }
     }
     return spec.run_summary(fw)
+}
+
+// How many items the status line says there are, or 0 while it does not.
+items_said() -> int {
+    v = all_widgets()
+    if v == null { return 0 }
+    n = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        t = uidriver.field_str(json.json_array_get_raw(v, i), "text")
+        at = string.index_of(t, " items")
+        if at < 1 { continue }
+        from = at
+        while from > 0 && string.char_at(t, from - 1) >= 48 && string.char_at(t, from - 1) <= 57 { from = from - 1 }
+        k, e = string.to_int(string.substring(t, from, at))
+        if string.length(e) == 0 { n = k }
+    }
+    json.json_free(v)
+    return n
 }
 
 // ── Tags as chips ────────────────────────────────────────────────────

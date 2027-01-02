@@ -488,8 +488,9 @@ again_specs() {
             uidriver.menu_activate_item("Select the Same Kind")
             spec.assert_eq(shown("${ending(".txt")} selected"), 1, "some")
             uidriver.window_key("Primary+R")
+            // Long enough to be read again, and then as long as a slow machine takes.
             sleep(800)
-            spec.assert_eq(says("${ending(".txt")} selected"), 1, "and the same ones")
+            spec.assert_eq(shown("${ending(".txt")} selected"), 1, "and the same ones")
         }
         spec.it("stays, when something is made or taken away beside it") callback {
             n = ending(".txt")
