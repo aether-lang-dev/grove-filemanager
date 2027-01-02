@@ -170,8 +170,7 @@ md_specs() {
             spec.assert_true(less < more - 90, "then ${less}")
             spec.assert_eq(bold("bold words"), 1, "with everything still there")
         }
-        // On a Mac only a person's click puts the focus in a label.
-        spec.it_when(no_desktop() == 0 && string.equals(platform(), "darwin") == 0, "has the keys for its words while they have the focus", "nothing can give them it here") callback {
+        spec.it_when(no_desktop() == 0, "has the keys for its words while they have the focus", "nothing has the focus with nobody logged on") callback {
             id, _at = span_at("bold words", "", "")
             uidriver.focus_widget(id)
             all_of_it()

@@ -799,23 +799,11 @@ show_markdown(app: *session.App, box: ui.Widget, path: string, from: string) -> 
     return 1
 }
 
-// Is this widget, which has the focus, words that can be read and selected in
-// the preview?
-preview_words(s: *session.Shared, f: ui.Widget) -> int {
-    if f == ui.NO_WIDGET { return 0 }
-    if in_sight_in(f, s.text_view) == 1 { return 1 }
+// Has the preview the focus, in words that can be read and selected?
+preview_words(s: *session.Shared) -> int {
+    if s.text_view != ui.NO_WIDGET && ui.focus_within(s.text_view) == 1 { return 1 }
     if s.md_view == null { return 0 }
-    return in_sight_in(f, markdown.markdown_widget(s.md_view as *markdown.Markdown))
-}
-
-// Is `f` where `box` is? What has the focus is not always the widget that was
-// made: on a Mac it is a part of a text view.
-in_sight_in(f: ui.Widget, box: ui.Widget) -> int {
-    if box == ui.NO_WIDGET { return 0 }
-    px, py, pw, ph = ui.widget_rect(box)
-    x, y, w, h = ui.widget_rect(f)
-    if pw < 1 || x < px || x + w > px + pw { return 0 }
-    return y + h > py && y < py + ph
+    return ui.focus_within(markdown.markdown_widget(s.md_view as *markdown.Markdown))
 }
 
 // A link that was pressed: a web page in the browser, a file beside it in
