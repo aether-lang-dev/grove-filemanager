@@ -312,6 +312,7 @@ struct Shared {
     preview_wide: int      // how wide it is to be when it is next shown
     previewed: string      // what it was last drawn for: see preview_key
     md_view: ptr           // the *markdown.Markdown it shows, while it shows one
+    text_view: ui.Widget   // or the text, or the bytes, as they are
     md_source: int         // 1 to be shown the source instead
     peek_id: int           // bumped by every preview; a late one is dropped
     peeking: int           // 1 while one is being read out of an archive
@@ -492,6 +493,7 @@ shared_new() -> *Shared {
     s.preview_split = ui.NO_WIDGET
     s.preview_wide = 320
     s.md_view = null
+    s.text_view = ui.NO_WIDGET
     s.md_source = 0
     s.redos = list.list_new()
     s.shell = null

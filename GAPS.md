@@ -3,7 +3,7 @@
 What Grove needs and cannot have yet. None of it is worked round with C. What has
 been mended is taken out; `git log GAPS.md` has it.
 
-Looked at again on 2027-01-02, against aether-ui `10c859b4` and Aether 0.1060.0.
+Looked at again on 2027-01-02, against aether-ui `c7ce0916` and Aether 0.1060.0.
 
 ## Aether
 
@@ -23,7 +23,5 @@ Looked at again on 2027-01-02, against aether-ui `10c859b4` and Aether 0.1060.0.
 
 ## aether-ui
 
-- **The words of a Markdown page cannot be selected**, so none can be copied out of
-  the preview but from its source. Asked for on 2027-01-02.
 - **A menu item has no picture**: `PROMPT.md` asks for them, and the toolbar's own,
   drawn here, would do.

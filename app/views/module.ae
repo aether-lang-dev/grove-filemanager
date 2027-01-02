@@ -14,7 +14,7 @@
 
 exports(columns_apply, columns_toggle, columns_reset, columns_changed, column_title,
     details_grid, icon_wall, apply_selection_painting, follow_key, leap_to,
-    preview_pane, refresh_preview, preview_follow, toggle_preview, looks_like_text,
+    preview_pane, refresh_preview, preview_follow, preview_words, toggle_preview, looks_like_text,
     build_gallery, fill_gallery)
 
 import std.string
@@ -596,6 +596,7 @@ preview_follow(app: *session.App) {
 wipe(app: *session.App, box: ui.Widget) {
     if app.shared.md_view != null { markdown.markdown_free(app.shared.md_view as *markdown.Markdown) }
     app.shared.md_view = null
+    app.shared.text_view = ui.NO_WIDGET
     ui.clear_children(box)
 }
 
@@ -798,6 +799,25 @@ show_markdown(app: *session.App, box: ui.Widget, path: string, from: string) -> 
     return 1
 }
 
+// Is this widget, which has the focus, words that can be read and selected in
+// the preview?
+preview_words(s: *session.Shared, f: ui.Widget) -> int {
+    if f == ui.NO_WIDGET { return 0 }
+    if in_sight_in(f, s.text_view) == 1 { return 1 }
+    if s.md_view == null { return 0 }
+    return in_sight_in(f, markdown.markdown_widget(s.md_view as *markdown.Markdown))
+}
+
+// Is `f` where `box` is? What has the focus is not always the widget that was
+// made: on a Mac it is a part of a text view.
+in_sight_in(f: ui.Widget, box: ui.Widget) -> int {
+    if box == ui.NO_WIDGET { return 0 }
+    px, py, pw, ph = ui.widget_rect(box)
+    x, y, w, h = ui.widget_rect(f)
+    if pw < 1 || x < px || x + w > px + pw { return 0 }
+    return y + h > py && y < py + ph
+}
+
 // A link that was pressed: a web page in the browser, a file beside it in
 // Grove. Any other kind is for a program to act on, and none is asked to.
 follow(app: *session.App, beside: string, to: string) {
@@ -942,6 +962,7 @@ show_text_preview(app: *session.App, box: ui.Widget, path: string) {
         encoding_picker(app, box, path, "")
     }
     ta = ui.textarea(box as int, "", null)
+    app.shared.text_view = ta
     ui.textarea_set_text(ta, data)
     ui.textarea_read_only(ta, 1)
     ui.textarea_line_numbers(ta, 1)
@@ -979,6 +1000,7 @@ show_hex(app: *session.App, box: ui.Widget, path: string) {
         out = "${out} ${line}\n"
     }
     ta = ui.textarea(box as int, "", null)
+    app.shared.text_view = ta
     ui.textarea_set_text(ta, out)
     ui.textarea_read_only(ta, 1)
     ui.textarea_font(ta, "monospace", 11.0)

@@ -104,7 +104,7 @@ Windows 11. The settings file is `std.recoverable`'s to keep. `build.sh`
 uses the `ae` on PATH and says so when it is too old. (Until 2026-12-23 it was
 built here from its commit, before the release.)
 
-Toolkit state: aether-ui pinned at `10c859b4`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
+Toolkit state: aether-ui pinned at `c7ce0916`; `build.sh` exports `AETHER_UI_WITH_DRIVER=1`
 because the toolkit's build now leaves the driver out unless asked for it.
 Measured along the way: a folder of 102,000 files lists in 6 ms, stats in
 141 ms, builds its sorted view in 168 ms; the same folder searches end to
@@ -177,7 +177,9 @@ which it was.
 
 The **Markdown preview** landed on 2026-12-23: a page by default, its source
 at a press. HTML is dropped and its words kept, nothing is fetched, and a link
-opens a web page or a file beside it and nothing else.
+opens a web page or a file beside it and nothing else. Its words can be
+selected since 2027-01-02, a paragraph at a time, and copied; while they have the
+focus Cmd+C and Cmd+A are theirs, and not the list's.
 
 The **image viewer** landed on 2026-12-23: Space on a picture, or a click on
 one in the preview or the gallery. The input's keys (`+ - 0 1 r f` and the

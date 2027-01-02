@@ -32,6 +32,62 @@ press(t: string) {
     sleep(500)
 }
 
+// The widget and the place in it of the span that says `t`, whole: 0 and -1
+// when there is none. A paragraph is one text, of spans.
+span_at(t: string, field: string, value: string) -> (int, int) {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    id = 0
+    at = -1
+    for (i = 0; i < json.json_array_size(v) && id == 0; i++) {
+        w = json.json_array_get_raw(v, i)
+        spans, _s = json.object_get(w, "spans")
+        if spans == null { continue }
+        for (k = 0; k < json.json_array_size(spans) && id == 0; k++) {
+            one = json.json_array_get_raw(spans, k)
+            if string.equals(uidriver.field_str(one, "text"), t) == 0 { continue }
+            if string.length(field) > 0 && string.equals(uidriver.field_str(one, field), value) == 0 { continue }
+            id = uidriver.field_int(w, "id")
+            at = k
+        }
+    }
+    json.json_free(v)
+    return id, at
+}
+
+// Is there a span of these words, in bold?
+bold(t: string) -> int {
+    for (i = 0; i < 30; i++) {
+        id, at = span_at(t, "", "")
+        if id != 0 { return string.contains(uidriver.get_body("/widget/${id}"), "\"text\":\"${t}\",\"style\":1") }
+        sleep(100)
+    }
+    return 0
+}
+
+all_of_it() {
+    _k = uidriver.post_body("/window/key?real=1&combo=Primary%2BA")
+    sleep(500)
+}
+
+// The widget that has the file as it is written.
+source() -> int {
+    v, _e = json.parse(uidriver.get_body("/widgets"))
+    id = 0
+    for (i = 0; i < json.json_array_size(v); i++) {
+        w = json.json_array_get_raw(v, i)
+        if string.contains(uidriver.field_str(w, "text"), "**bold words**") == 1 { id = uidriver.field_int(w, "id") }
+    }
+    json.json_free(v)
+    return id
+}
+
+follow(t: string, to: string) {
+    id, at = span_at(t, "link", to)
+    spec.assert_true(id != 0, "${t} is a link to ${to}")
+    uidriver.post_ok("/widget/${id}/follow?i=${at}", "pressed")
+    sleep(500)
+}
+
 says(t: string) -> int { return uidriver.wait_body_contains("/widgets", t, 20) }
 
 pick(name: string) {
@@ -96,7 +152,7 @@ md_specs() {
             uidriver.window_key("Primary+Alt+P")
             sleep(600)
             spec.assert_eq(shows("Top"), 1, "its heading, without the mark")
-            spec.assert_eq(shows("bold words"), 1, "the bold by itself")
+            spec.assert_eq(bold("bold words"), 1, "the bold is bold")
             spec.assert_eq(shows("•"), 1, "an item's mark")
             spec.assert_eq(shows("far"), 1, "a picture from elsewhere is only its words")
             spec.assert_eq(picture(), 64, "and one from here is itself, at its own size")
@@ -112,7 +168,28 @@ md_specs() {
             less = long_wide()
             for (i = 0; i < 40 && less >= more - 90; i++) { sleep(100); less = long_wide() }
             spec.assert_true(less < more - 90, "then ${less}")
-            spec.assert_eq(shows("bold words"), 1, "with everything still there")
+            spec.assert_eq(bold("bold words"), 1, "with everything still there")
+        }
+        // On a Mac only a person's click puts the focus in a label.
+        spec.it_when(no_desktop() == 0 && string.equals(platform(), "darwin") == 0, "has the keys for its words while they have the focus", "nothing can give them it here") callback {
+            id, _at = span_at("bold words", "", "")
+            uidriver.focus_widget(id)
+            all_of_it()
+            spec.assert_gt(count(" 1 selected"), 0, "all the words, and not all the files")
+        }
+        spec.it_when(no_desktop() == 0, "has them in its source as well, and the list has them back", "nothing has the focus with nobody logged on") callback {
+            uidriver.click_widget(uidriver.widget_id_of("button", "Show source"))
+            sleep(500)
+            uidriver.focus_widget(source())
+            all_of_it()
+            spec.assert_gt(count(" 1 selected"), 0, "all the text, and not all the files")
+            uidriver.click_widget(uidriver.widget_id_of("button", "Show as a page"))
+            sleep(500)
+            press("aaa.md")
+            all_of_it()
+            spec.assert_eq(count(" 1 selected"), 0, "from the list it is every file")
+            press("aaa.md")
+            spec.assert_eq(says(" 1 selected"), 1, "and one again")
         }
         spec.it("shows its source, and the page again") callback {
             uidriver.click_widget(uidriver.widget_id_of("button", "Show source"))
@@ -123,12 +200,12 @@ md_specs() {
             spec.assert_eq(count("**"), 0, "and as it is meant")
         }
         spec.it("opens a web link in the browser, and no trick at all") callback {
-            press("the web")
+            follow("the web", "https://example.org/x")
             spec.assert_eq(string.contains(uidriver.opened_urls(), "https://example.org/x"), 1, "asked for")
-            press("a trick")
+            follow("a trick", "javascript:alert")
             spec.assert_eq(says("Grove does not open javascript:alert"), 1, "refused, and said")
             spec.assert_eq(string.contains(uidriver.opened_urls(), "javascript"), 0, "and not asked for")
-            press("nothing")
+            follow("nothing", "gone.txt")
             spec.assert_eq(says("gone.txt is not there"), 1, "a file that is not there")
         }
         spec.it_when(no_desktop() == 0, "draws as much of a long one as anyone will look at, and more if asked", "Windows has no room for so many widgets with nobody logged on") callback {
@@ -157,7 +234,7 @@ md_specs() {
             spec.assert_eq(shows("Top"), 1, "and on to the next")
         }
         spec.it("goes to a file it links to") callback {
-            press("to the notes")
+            follow("to the notes", "notes.txt")
             spec.assert_eq(says("1 selected"), 1, "selected")
             spec.assert_eq(shows("Txt · 5 B"), 1, "and shown in its turn")
         }
